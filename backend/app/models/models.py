@@ -1,0 +1,167 @@
+from sqlalchemy import Column, Integer, String, Float, DateTime, JSON, Text, Boolean, ForeignKey, func
+from sqlalchemy.orm import DeclarativeBase, relationship
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Title(Base):
+    __tablename__ = "titles"
+
+    id = Column(Integer, primary_key=True, index=True)
+    mangadex_id = Column(String, unique=True, index=True, nullable=False)
+    title = Column(String, nullable=False)
+    alt_titles = Column(JSON, default=list)
+    description = Column(Text)
+    cover_image = Column(String)
+    status = Column(String)  # ongoing, completed, hiatus, cancelled
+    type = Column(String)  # manga, manhua, manhwa, onemanga
+    rating = Column(Float, default=0.0)
+    rating_count = Column(Integer, default=0)
+    is_favorite = Column(Boolean, default=False)
+    year = Column(Integer)
+    is_adult = Column(Boolean, default=False)
+
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    # Relationships
+    chapters = relationship("Chapter", back_populates="title", cascade="all, delete-orphan")
+    genres = relationship("Genre", secondary="title_genres", back_populates="titles")
+    authors = relationship("Author", secondary="title_authors", back_populates="titles")
+    user_library = relationship("UserLibrary", back_populates="title")
+    comments = relationship("Comment", back_populates="title", cascade="all, delete-orphan")
+    user_ratings = relationship("UserRating", back_populates="title", cascade="all, delete-orphan")
+
+
+class Chapter(Base):
+    __tablename__ = "chapters"
+
+    id = Column(Integer, primary_key=True, index=True)
+    mangadex_id = Column(String, unique=True, index=True, nullable=False)
+    title_id = Column(Integer, ForeignKey("titles.id"), nullable=False)
+    chapter_number = Column(String, nullable=False)
+    name = Column(String, nullable=True)
+    volume_number = Column(String, nullable=True)
+    translator = Column(String)
+    language = Column(String, nullable=False, default="ru")
+    pages_count = Column(Integer, default=0)
+    hash = Column(String)
+
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    title = relationship("Title", back_populates="chapters")
+    user_read_progress = relationship("UserReadProgress", back_populates="chapter")
+
+
+class Genre(Base):
+    __tablename__ = "genres"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False)
+    slug = Column(String, unique=True, nullable=False, index=True)
+
+    titles = relationship("Title", secondary="title_genres", back_populates="genres")
+
+
+class TitleGenre(Base):
+    __tablename__ = "title_genres"
+    title_id = Column(Integer, ForeignKey("titles.id"), primary_key=True)
+    genre_id = Column(Integer, ForeignKey("genres.id"), primary_key=True)
+
+
+class Author(Base):
+    __tablename__ = "authors"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False)
+    role = Column(String)  # story, art, both
+
+    titles = relationship("Title", secondary="title_authors", back_populates="authors")
+
+
+class TitleAuthor(Base):
+    __tablename__ = "title_authors"
+    title_id = Column(Integer, ForeignKey("titles.id"), primary_key=True)
+    author_id = Column(Integer, ForeignKey("authors.id"), primary_key=True)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String, unique=True, index=True, nullable=False)
+    email = Column(String, unique=True, index=True, nullable=False)
+    hashed_password = Column(String, nullable=False)
+    avatar = Column(String)
+    rating = Column(Integer, default=0)
+    is_active = Column(Boolean, default=True)
+    is_admin = Column(Boolean, default=False)
+
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    library = relationship("UserLibrary", back_populates="user", cascade="all, delete-orphan")
+    read_progress = relationship("UserReadProgress", back_populates="user", cascade="all, delete-orphan")
+    comments = relationship("Comment", back_populates="user", cascade="all, delete-orphan")
+    ratings = relationship("UserRating", back_populates="user", cascade="all, delete-orphan")
+
+
+class UserLibrary(Base):
+    __tablename__ = "user_library"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    title_id = Column(Integer, ForeignKey("titles.id"), nullable=False)
+    status = Column(String, default="reading")  # reading, completed, on_hold, dropped, plan_to_read
+    score = Column(Integer, nullable=True)
+    notes = Column(Text)
+
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    user = relationship("User", back_populates="library")
+    title = relationship("Title", back_populates="user_library")
+
+
+class UserReadProgress(Base):
+    __tablename__ = "user_read_progress"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    chapter_id = Column(Integer, ForeignKey("chapters.id"), nullable=False)
+    read_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    user = relationship("User", back_populates="read_progress")
+    chapter = relationship("Chapter", back_populates="user_read_progress")
+
+
+class Comment(Base):
+    __tablename__ = "comments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title_id = Column(Integer, ForeignKey("titles.id"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    text = Column(Text, nullable=False)
+    parent_id = Column(Integer, ForeignKey("comments.id"), nullable=True)
+    likes_count = Column(Integer, default=0)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    title = relationship("Title", back_populates="comments")
+    user = relationship("User", back_populates="comments")
+    replies = relationship("Comment", back_populates="parent", cascade="all, delete-orphan")
+    parent = relationship("Comment", back_populates="replies", remote_side=[id])
+
+
+class UserRating(Base):
+    __tablename__ = "user_ratings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    title_id = Column(Integer, ForeignKey("titles.id"), nullable=False)
+    score = Column(Integer, nullable=False)
+
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    user = relationship("User", back_populates="ratings")
+    title = relationship("Title", back_populates="user_ratings")
