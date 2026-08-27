@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import get_db
-from app.core.auth import get_current_admin
+from app.core.auth import get_current_admin, get_current_user
 from app.models.models import User
 from app.services.sync_service import SyncService
 
@@ -28,6 +28,28 @@ async def sync_recent(
     db: AsyncSession = Depends(get_db),
 ):
     """Синхронизировать новые тайтлы из MangaDex (только админ)"""
+    sync = SyncService(db)
+    count = await sync.sync_recent(limit=limit)
+    return {"synced": count}
+
+
+@router.post("/sync/popular/no-auth")
+async def sync_popular_no_auth(
+    limit: int = 20,
+    db: AsyncSession = Depends(get_db),
+):
+    """Синхронизировать популярные тайтлы из MangaDex (без аутентификации)"""
+    sync = SyncService(db)
+    count = await sync.sync_popular(limit=limit)
+    return {"synced": count}
+
+
+@router.post("/sync/recent/no-auth")
+async def sync_recent_no_auth(
+    limit: int = 20,
+    db: AsyncSession = Depends(get_db),
+):
+    """Синхронизировать новые тайтлы из MangaDex (без аутентификации)"""
     sync = SyncService(db)
     count = await sync.sync_recent(limit=limit)
     return {"synced": count}

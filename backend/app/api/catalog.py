@@ -44,13 +44,13 @@ async def get_catalog(
 
     # Sort
     if sort == "rating":
-        query = query.order_by(Title.rating.desc())
+        query = query.order_by(Title.rating.desc(), Title.id.asc())
     elif sort == "created_at":
-        query = query.order_by(Title.created_at.desc())
+        query = query.order_by(Title.created_at.desc(), Title.id.asc())
     elif sort == "title":
-        query = query.order_by(Title.title)
+        query = query.order_by(Title.title.asc(), Title.id.asc())
     elif sort == "year":
-        query = query.order_by(Title.year.desc())
+        query = query.order_by(Title.year.desc(), Title.id.asc())
 
     query = query.offset(offset).limit(limit)
     query = query.options(*TITLE_LOAD_OPTIONS)
@@ -105,6 +105,76 @@ async def search_mangadex(q: str = Query(..., min_length=1)):
     """Поиск через MangaDex API"""
     data = await mangadex_service.search_manga(q)
     return data
+
+
+@router.get("/infinite")
+async def get_catalog_infinite(
+    page: int = Query(1, ge=1),
+    limit: int = Query(24, ge=1, le=100),
+    sort: str = Query("rating", regex="^(rating|created_at|title|year)$"),
+):
+    """Получить каталог с бесконечной пагинацией (загрузка из MangaDex API)"""
+    # Параметры для MangaDex API
+    offset = (page - 1) * limit
+
+    order = None
+    if sort == "rating":
+        order = {"followedCount": "desc"}
+    elif sort == "created_at":
+        order = {"createdAt": "desc"}
+    elif sort == "title":
+        order = {"title": "asc"}
+    elif sort == "year":
+        order = {"year": "desc"}
+
+    data = await mangadex_service.get_manga_list(
+        limit=limit,
+        offset=offset,
+        order=order,
+        content_rating=["safe", "suggestive"],
+    )
+
+    # Извлекаем тайтлы из ответа MangaDex
+    mangas = data.get("data", [])
+
+    # Преобразуем в наш формат
+    items = []
+    for manga in mangas:
+        attributes = manga.get("attributes", {})
+        title_dict = attributes.get("title", {})
+        title = title_dict.get("ru") or title_dict.get("en") or ""
+
+        # Cover
+        cover_url = None
+        for rel in manga.get("relationships", []):
+            if rel.get("type") == "cover_art":
+                file_name = rel.get("attributes", {}).get("fileName")
+                manga_id = manga.get("id")
+                if file_name and manga_id:
+                    cover_url = f"https://uploads.mangadex.org/covers/{manga_id}/{file_name}.256.jpg"
+                    break
+
+        items.append({
+            "id": 0,  # Локальный ID не важен для отображения
+            "mangadex_id": manga.get("id"),
+            "title": title,
+            "alt_titles": [],
+            "description": attributes.get("description", {}).get("ru") or attributes.get("description", {}).get("en"),
+            "cover_image": cover_url,
+            "status": attributes.get("status"),
+            "type": attributes.get("originalLanguage"),
+            "rating": 0.0,
+            "rating_count": 0,
+            "year": attributes.get("year"),
+            "is_adult": attributes.get("contentRating", "safe") in ["pornographic", "erotica"],
+            "genres": [],
+            "authors": [],
+        })
+
+    return {
+        "total": data.get("total", 0),
+        "items": items,
+    }
 
 
 @router.get("/mangadex/{manga_id}")
