@@ -88,7 +88,7 @@ class MangaDexService:
         type_filter: Optional[List[str]] = None,
         state: Optional[List[str]] = None,
         ids: Optional[List[str]] = None,
-        created_at_from: Optional[str] = None,
+        created_at_since: Optional[str] = None,
         title: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Получить список манги."""
@@ -113,8 +113,8 @@ class MangaDexService:
             raw_params.append(("status[]", state))
         if ids:
             raw_params.append(("ids[]", ids))
-        if created_at_from:
-            raw_params.append(("createdAtFrom", created_at_from))
+        if created_at_since:
+            raw_params.append(("createdAtSince", created_at_since))
         if title:
             raw_params.append(("title", title))
 

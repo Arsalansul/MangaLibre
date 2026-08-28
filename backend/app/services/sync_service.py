@@ -1,7 +1,10 @@
+import asyncio
 import logging
 from typing import Dict, Any, List
-from datetime import datetime
+from datetime import datetime, timezone
 
+import httpx
+from tenacity import RetryError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -17,6 +20,22 @@ class SyncService:
 
     def __init__(self, db: AsyncSession):
         self.db = db
+
+    @staticmethod
+    def _normalize_created_at_for_mangadex(value: str | None) -> str | None:
+        """MangaDex accepts ISO timestamps without timezone offset in createdAtSince."""
+        if not value:
+            return None
+
+        try:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return value
+
+        if dt.tzinfo is None:
+            return dt.strftime("%Y-%m-%dT%H:%M:%S")
+
+        return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
 
     def _extract_title(self, manga_data: Dict[str, Any]) -> Dict[str, Any]:
         """Извлечь данные тайтла из ответа MangaDex"""
@@ -119,7 +138,12 @@ class SyncService:
         return genre.id
 
     async def sync_manga(self, manga_data: Dict[str, Any]) -> Title:
-        """Синхронизировать один тайтл из MangaDex"""
+        """Синхронизировать один тайтл из MangaDex.
+
+        Для startup seed используется metadata-only подход: тайтл сохраняется
+        без предварительной проверки chapters, потому что это отдельная задача
+        и должна происходить по мере открытия конкретного title.
+        """
         extracted = self._extract_title(manga_data)
         relationships = manga_data.get("relationships", [])
         cover_url = self._extract_cover_url(manga_data, relationships)
@@ -316,3 +340,134 @@ class SyncService:
 
         logger.info(f"Synced {count} recent titles")
         return count
+
+    async def sync_full_catalog(self, limit_per_page: int = 100, max_pages: int | None = None) -> int:
+        """Синхронизировать весь доступный каталог MangaDex по страницам.
+
+        Для MangaDex нельзя бесконечно увеличивать offset: на некоторых выборках API
+        возвращает 400 после примерно 10k. В этом случае мы берём createdAt последнего
+        успешно полученного тайтла, сбрасываем offset в 0 и продолжаем запрос уже через
+        createdAtSince. Так обходим лимит без потери хронологического порядка.
+        """
+        total_synced = 0
+        pages_processed = 0
+        empty_page_retries = 10
+        offset = 0
+        created_at_cursor: str | None = None
+        last_successful_created_at: str | None = None
+        previous_created_at_cursor: str | None = None
+        seen_ids: set[str] = set()
+
+        while True:
+            if max_pages is not None and pages_processed >= max_pages:
+                break
+
+            try:
+                data = await mangadex_service.get_manga_list(
+                    limit=limit_per_page,
+                    offset=offset,
+                    order={"createdAt": "asc"},
+                    created_at_since=created_at_cursor,
+                    content_rating=["safe", "suggestive"],
+                )
+            except (httpx.HTTPStatusError, RetryError) as exc:
+                current_exc = exc
+                if isinstance(exc, RetryError):
+                    last_attempt = getattr(exc, "last_attempt", None)
+                    if last_attempt is not None:
+                        current_exc = last_attempt.exception()
+
+                if isinstance(current_exc, httpx.HTTPStatusError):
+                    response = current_exc.response
+                    if response is not None and response.status_code == 400:
+                        if last_successful_created_at:
+                            if created_at_cursor == last_successful_created_at:
+                                logger.warning(
+                                    "MangaDex createdAtSince cursor did not advance at offset=%s; stopping sync. "
+                                    "Cursor=%s",
+                                    offset,
+                                    created_at_cursor,
+                                )
+                                break
+
+                            logger.warning(
+                                "MangaDex offset limit reached at offset=%s; switching to createdAtSince=%s",
+                                offset,
+                                last_successful_created_at,
+                            )
+                            previous_created_at_cursor = created_at_cursor
+                            created_at_cursor = self._normalize_created_at_for_mangadex(last_successful_created_at)
+                            offset = 0
+                            continue
+                        logger.warning(
+                            "MangaDex returned 400 for offset=%s and no last_created_at available; stopping sync",
+                            offset,
+                        )
+                        break
+                raise
+
+            manga_list = data.get("data", [])
+            if not manga_list:
+                if empty_page_retries > 0:
+                    empty_page_retries -= 1
+                    logger.warning(
+                        "Received empty page from MangaDex for offset=%s createdAtSince=%s. "
+                        "Retrying in 10 seconds (%s retries left)",
+                        offset,
+                        created_at_cursor,
+                        empty_page_retries,
+                    )
+                    await asyncio.sleep(10)
+                    continue
+                logger.warning(
+                    "MangaDex returned empty page for offset=%s createdAtSince=%s after retries; stopping sync",
+                    offset,
+                    created_at_cursor,
+                )
+                break
+
+            empty_page_retries = 10
+            batch_added = 0
+            for manga_data in manga_list:
+                manga_id = manga_data.get("id")
+                if not manga_id or manga_id in seen_ids:
+                    continue
+                seen_ids.add(manga_id)
+                try:
+                    await self.sync_manga(manga_data)
+                    total_synced += 1
+                    batch_added += 1
+                except Exception as e:
+                    logger.error(f"Error syncing full catalog item {manga_id}: {e}")
+
+            pages_processed += 1
+            if len(manga_list) < limit_per_page:
+                break
+
+            last_manga = manga_list[-1]
+            last_created_at = last_manga.get("attributes", {}).get("createdAt")
+            if not last_created_at:
+                break
+
+            normalized_last_created_at = self._normalize_created_at_for_mangadex(last_created_at)
+            if normalized_last_created_at is None:
+                break
+
+            if created_at_cursor is not None and normalized_last_created_at == created_at_cursor:
+                logger.warning(
+                    "MangaDex createdAtSince cursor did not advance; stopping sync. Cursor=%s LastCreatedAt=%s",
+                    created_at_cursor,
+                    normalized_last_created_at,
+                )
+                break
+
+            previous_created_at_cursor = created_at_cursor
+            last_successful_created_at = normalized_last_created_at
+            created_at_cursor = normalized_last_created_at
+            offset = 0
+
+            if batch_added == 0:
+                break
+
+        logger.info(f"Synced full catalog: {total_synced} titles")
+        return total_synced

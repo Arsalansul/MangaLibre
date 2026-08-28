@@ -220,13 +220,32 @@ async def get_title(title_id: int, db: AsyncSession = Depends(get_db)):
 
 @router.get("/{title_id}/chapters", response_model=List[ChapterResponse])
 async def get_title_chapters(title_id: int, db: AsyncSession = Depends(get_db)):
-    """Список глав, отсортированный по номеру (числовой порядок: 1,2,10,100)"""
+    """Список глав, отсортированный по номеру (числовой порядок: 1,2,10,100).
+
+    Если для тайтла ещё нет локальных глав, подгружаем их из MangaDex автоматически.
+    """
+    title_result = await db.execute(select(Title).where(Title.id == title_id))
+    title = title_result.scalar_one_or_none()
+    if not title:
+        raise HTTPException(status_code=404, detail="Тайтл не найден")
+
     result = await db.execute(
         select(Chapter)
         .where(Chapter.title_id == title_id)
         .order_by(Chapter.chapter_number)
     )
     chapters = result.scalars().all()
+
+    if not chapters:
+        sync = SyncService(db)
+        await sync.sync_chapters(title.mangadex_id, title.id)
+
+        result = await db.execute(
+            select(Chapter)
+            .where(Chapter.title_id == title_id)
+            .order_by(Chapter.chapter_number)
+        )
+        chapters = result.scalars().all()
 
     def sort_key(ch: Chapter):
         num_str = (ch.chapter_number or "").strip()

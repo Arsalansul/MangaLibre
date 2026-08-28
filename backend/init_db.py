@@ -43,7 +43,7 @@ async def seed_genres():
 
 
 async def seed_from_mangadex():
-    """Синхронизация популярных тайтлов из MangaDex (только если БД пуста)"""
+    """Первичное наполнение каталога из MangaDex (только если БД пуста)"""
     async with async_session() as db:
         result = await db.execute(select(Title).limit(1))
         if result.scalar_one_or_none() is not None:
@@ -51,8 +51,8 @@ async def seed_from_mangadex():
             return
 
         sync = SyncService(db)
-        count = await sync.sync_popular(limit=25)
-        logger.info(f"Синхронизировано тайтлов из MangaDex: {count}")
+        count = await sync.sync_full_catalog(limit_per_page=100, max_pages=50)
+        logger.info(f"Синхронизировано тайтлов из MangaDex при старте: {count}")
 
 
 async def main():
