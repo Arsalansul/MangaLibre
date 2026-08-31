@@ -1,116 +1,196 @@
-# WebManga — Клон MangaBuff
+# WebManga
 
-Веб-приложение для чтения манги, манхвы и маньхуа онлайн.
+Full-stack приложение для каталога и чтения манги, манхвы и маньхуа. Метаданные, главы и страницы поступают из [MangaDex API](https://api.mangadex.org/docs/), а каталог хранится локально в PostgreSQL.
 
-## Технологии
+## Стек и архитектура
 
-- **Frontend:** Next.js 14 (App Router) + React + TypeScript + TailwindCSS
-- **Backend:** Python FastAPI + SQLAlchemy (async) + Alembic
-- **Database:** PostgreSQL
-- **Cache:** Redis
-- **Контент:** [MangaDex API](https://api.mangadex.org/docs/) — открытый API манги
+- Frontend: Next.js 14 (App Router), React, TypeScript, Tailwind CSS, Axios, Zustand.
+- Backend: FastAPI, async SQLAlchemy, Pydantic, JWT, APScheduler.
+- Данные: PostgreSQL 16.
+- Кеш внешних запросов: Redis 7.
+- Входная точка Docker-стека: Nginx.
+
+Backend импортирует метаданные тайтлов в PostgreSQL, поэтому каталог и основной поиск работают по локальной базе. При первом открытии списка глав он загружает русские главы из MangaDex, а при их отсутствии — английские. Страницы выбранной главы запрашиваются у MangaDex At-Home. Ответы внешнего API кешируются в Redis; при недоступности Redis запросы продолжают работать напрямую.
+
+## Быстрый запуск через Docker
+
+Требуются Docker с Compose и доступ к `api.mangadex.org` / `uploads.mangadex.org`.
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+В PowerShell вместо первой команды:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Перед публичным развёртыванием обязательно замените `SECRET_KEY` в `.env`.
+
+После запуска доступны:
+
+- приложение через Nginx: <http://localhost>;
+- frontend напрямую: <http://localhost:3000>;
+- backend и Swagger UI: <http://localhost:8000> и <http://localhost:8000/api/docs>;
+- health check: <http://localhost:8000/api/health>.
+
+Backend-контейнер сначала выполняет `python init_db.py`: создаёт таблицы и добавляет базовые жанры. После запуска Uvicorn полный импорт MangaDex начинается фоновой задачей, поэтому health/API доступны во время заполнения каталога.
+
+```bash
+docker compose logs -f backend
+docker compose ps
+docker compose down
+```
+
+Данные PostgreSQL и Redis сохраняются в volumes `postgres_data` и `redis_data`; обычный `docker compose down` их не удаляет.
+
+## Локальная разработка
+
+Проще всего оставить инфраструктуру в Docker:
+
+```bash
+docker compose up -d db redis
+```
+
+### Backend
+
+Из каталога `backend`:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+$env:DATABASE_URL = "postgresql+asyncpg://webmanga:webmanga_secret@localhost:5432/webmanga"
+$env:REDIS_URL = "redis://localhost:6379"
+$env:SECRET_KEY = "development-only-secret"
+python init_db.py
+uvicorn app.main:app --reload --port 8000
+```
+
+Для Linux/macOS используйте `source .venv/bin/activate` и `export NAME=value`. Значения `DATABASE_URL` и `REDIS_URL` по умолчанию содержат Docker DNS-имена `db` и `redis`, поэтому при запуске backend на хосте их нужно переопределить.
+
+### Frontend
+
+Из каталога `frontend`:
+
+```bash
+npm ci
+npm run dev
+```
+
+Frontend использует `NEXT_PUBLIC_API_URL` для браузера и `API_URL_INTERNAL` для SSR. Значения по умолчанию подходят для локального запуска (`http://localhost:8000`), а Compose задаёт внутренний SSR-адрес `http://backend:8000`.
+
+```bash
+npm run type-check
+npm run lint
+npm run build
+```
+
+## Поиск и каталог
+
+- `/catalog` показывает локальный каталог, поддерживает фильтры по типу и статусу, сортировку и дозагрузку при прокрутке.
+- Поле поиска в шапке ведёт на `/search?q=...`.
+- `/search` ищет по основному и альтернативным названиям в PostgreSQL.
+- На странице поиска доступны фильтр типа (`manga`, `manhwa`, `manhua`) и постраничная навигация; новый запрос или смена типа начинает выдачу с первой страницы.
+- Внешний поиск MangaDex существует как API-возможность, но основной пользовательский поиск показывает только импортированные тайтлы.
+
+Пример локального поиска:
+
+```text
+GET /api/search/?q=berserk&type=manga&page=1&page_size=24
+```
+
+Дополнительные параметры: `year` и `genre`. Параметр `q` обязателен и не может быть пустым.
+
+## Синхронизация MangaDex
+
+APScheduler создаёт следующие задачи:
+
+- полная идемпотентная синхронизация при каждом старте (она продолжает заполнять и непустой каталог);
+- полная синхронизация каждые 12 часов;
+- популярные и новые тайтлы каждые 3 часа.
+
+`init_db.py` не загружает MangaDex и не ограничивает импорт числом страниц. Полная синхронизация импортирует метаданные без предварительного запроса глав, сохраняет страницу MangaDex одной транзакцией и использует `createdAtSince` как курсор вместо глубоких offset. Пустая страница повторяется дважды; не продвигающийся курсор и ограничения MangaDex завершают проход безопасно.
+
+| Метод | Endpoint | Доступ | Назначение |
+|---|---|---|---|
+| POST | `/api/admin/sync/popular?limit=50` | admin JWT | Популярные тайтлы |
+| POST | `/api/admin/sync/recent?limit=50` | admin JWT | Новые тайтлы |
+| POST | `/api/admin/sync/full-catalog?limit_per_page=100&max_pages=10` | admin JWT | Полный/ограниченный проход |
+| POST | `/api/admin/sync/{mangadex_id}/chapters?title_id=1` | admin JWT | Главы конкретного тайтла |
+| POST | `/api/catalog/{title_id}/chapters/sync` | без auth | Главы локального тайтла |
+
+`max_pages` удобен для пробного импорта, а `limit_per_page` должен быть от 1 до 100.
+
+В проекте также присутствуют `/api/admin/sync/popular/no-auth`, `/recent/no-auth` и `/full-catalog/no-auth`. Они изменяют базу без аутентификации и предназначены только для доверенной среды разработки; не публикуйте их в production без дополнительной защиты или удаления.
+
+## Redis
+
+```dotenv
+REDIS_URL=redis://redis:6379
+MANGADEX_CACHE_TTL=3600
+```
+
+Кешируются списки и поиск тайтлов, последние главы, детали тайтла, feeds глав и ответы At-Home. Ключ включает endpoint и параметры запроса, TTL задаётся в секундах. Ошибки Redis журналируются и не прерывают обращение к MangaDex.
+
+```bash
+docker compose exec redis redis-cli ping
+docker compose exec redis redis-cli --scan --pattern 'mangadex:*'
+```
+
+Во время синхронизации кеш может возвращать прежний ответ до истечения TTL. Планировщик локален каждому процессу: при нескольких Uvicorn workers/репликах каждая реплика создаст собственные задания; распределённой блокировки сейчас нет.
+
+## Тесты
+
+Backend-тесты используют `pytest`, `pytest-asyncio` и моки, поэтому unit-тестам не нужны работающие PostgreSQL, Redis или MangaDex. Тестовые пакеты пока устанавливаются отдельно:
+
+```bash
+cd backend
+pip install -r requirements.txt
+pip install pytest pytest-asyncio
+pytest -q
+```
+
+Проверяются формат параметров MangaDex, кеш-hit и повреждённый кеш, retry/cursor-поведение полной синхронизации, metadata-only импорт, извлечение метаданных, обложек и авторов.
+
+## Основные API
+
+| Группа | Endpoints |
+|---|---|
+| Система | `GET /api/health`, `/api/docs`, `/api/redoc` |
+| Пользователи | `POST /api/users/register`, `POST /api/users/login`, `GET/PUT /api/users/me`, `POST /api/users/refresh` |
+| Каталог | `GET /api/catalog/`, `/popular`, `/new`, `/{id}`, `/{id}/chapters`, `/chapter/{mangadex_id}/pages` |
+| Поиск | `GET /api/search/`, `GET /api/search/mangadex` |
+| Библиотека | `GET/POST /api/library/`, `PUT/DELETE /api/library/{id}`, endpoints прогресса |
+| Рейтинги | `POST/GET /api/ratings/{title_id}`, `GET /api/ratings/user/{title_id}` |
+| Социальное | комментарии тайтла, `/api/social/feed`, `/top-users`, `/active-readers` |
+
+Точные схемы параметров и ответов доступны в Swagger UI.
 
 ## Структура
 
-```
+```text
 WebManga/
-├── frontend/          # Next.js фронтенд
-│   ├── src/
-│   │   ├── app/       # Страницы (App Router)
-│   │   ├── components/# UI-компоненты
-│   │   ├── lib/       # API-клиент, утилиты
-│   │   └── types/     # TypeScript типы
-│   ├── Dockerfile
-│   └── package.json
-│
-├── backend/           # FastAPI бэкенд
-│   ├── app/
-│   │   ├── api/       # REST роуты
-│   │   │   ├── catalog.py     # Каталог, поиск, тайтлы
-│   │   │   ├── users.py       # Регистрация, логин, профиль
-│   │   │   ├── library.py     # Библиотека пользователя, прогресс
-│   │   │   ├── ratings.py     # Оценки тайтлов
-│   │   │   ├── social.py      # Комментарии, лента, топ
-│   │   │   └── admin.py       # Синхронизация с MangaDex
-│   │   ├── services/  # Бизнес-логика
-│   │   │   ├── mangadex_service.py  # Интеграция с MangaDex API
-│   │   │   └── sync_service.py      # Синхронизация в БД
-│   │   ├── models/    # SQLAlchemy модели
-│   │   ├── schemas/   # Pydantic схемы
-│   │   ├── core/      # Конфиг, безопасность, auth
-│   │   └── database/  # Подключение к БД
-│   ├── alembic/       # Миграции
-│   ├── Dockerfile
-│   └── requirements.txt
-│
-├── nginx/             # Reverse proxy
+├── backend/
+│   ├── app/api/        # HTTP-маршруты
+│   ├── app/core/       # конфигурация, JWT и зависимости
+│   ├── app/models/     # SQLAlchemy-модели
+│   ├── app/schemas/    # Pydantic-схемы
+│   ├── app/services/   # MangaDex-клиент и синхронизация
+│   ├── alembic/        # миграции
+│   └── tests/          # backend unit-тесты
+├── frontend/src/       # App Router, компоненты, API-клиент, типы
+├── nginx/nginx.conf
 ├── docker-compose.yml
 └── .env.example
 ```
 
-## Запуск через Docker
+## Эксплуатационные особенности
 
-```bash
-cp .env.example .env
-docker-compose up --build
-```
-
-- Frontend: http://localhost:3000
-- Backend API: http://localhost:8000/api/docs
-- Nginx: http://localhost
-
-## Локальный запуск (разработка)
-
-### Backend
-
-```bash
-cd backend
-python -m venv .venv
-.venv\Scripts\activate    # Windows
-# source .venv/bin/activate  # Linux/Mac
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
-```
-
-### Frontend
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-## Источник контента
-
-Контент берётся из **MangaDex API** — открытого и бесплатного API:
-- База: https://api.mangadex.org
-- Документация: https://api.mangadex.org/docs/
-- Обложки: https://uploads.mangadex.org/covers/
-
-Синхронизация:
-1. Админ вызывает `POST /api/admin/sync/popular` — популярные тайтлы
-2. Админ вызывает `POST /api/admin/sync/recent` — новые тайтлы
-3. Админ вызывает `POST /api/admin/sync/{mangadex_id}/chapters?title_id=X` — главы
-
-## API эндпоинты
-
-| Метод | Путь | Описание |
-|-------|------|----------|
-| GET | `/api/health` | Health check |
-| POST | `/api/users/register` | Регистрация |
-| POST | `/api/users/login` | Вход |
-| GET | `/api/users/me` | Текущий пользователь |
-| GET | `/api/catalog` | Каталог (пагинация, фильтры) |
-| GET | `/api/catalog/popular` | Популярное |
-| GET | `/api/catalog/new` | Новинки |
-| GET | `/api/catalog/{id}` | Страница тайтла |
-| GET | `/api/catalog/{id}/chapters` | Главы тайтла |
-| GET | `/api/catalog/mangadex/search?q=` | Поиск через MangaDex |
-| GET | `/api/library` | Библиотека пользователя |
-| POST | `/api/library` | Добавить в библиотеку |
-| POST | `/api/library/progress/{chapter_id}` | Отметить главу прочитанной |
-| POST | `/api/ratings/{title_id}` | Оценить тайтл |
-| GET | `/api/social/titles/{id}/comments` | Комментарии |
-| GET | `/api/social/feed` | Лента обновлений |
-| GET | `/api/social/top-users` | Топ пользователей |
-| POST | `/api/admin/sync/popular` | Синхронизация (админ) |
+- Таблицы сейчас создаются через `Base.metadata.create_all`; миграции Alembic контейнер автоматически не запускает.
+- Клиент повторяет сетевые ошибки, HTTP 408/425/429 и 5xx до трёх раз, учитывая `Retry-After`.
+- Импорт MangaDex не заполняет локальный рейтинг внешней статистикой.
+- Для чтения доступны главы с реальными страницами MangaDex; внешние главы без страниц пропускаются.
+- CORS, JWT secret, служебные sync-endpoints и публикацию портов PostgreSQL/Redis следует ужесточить перед production.

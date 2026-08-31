@@ -1,9 +1,10 @@
+import hashlib
+import asyncio
 import logging
 import json
+from email.utils import parsedate_to_datetime
+from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any, Tuple
-from urllib.parse import urlencode
-
-from tenacity import retry, stop_after_attempt, wait_exponential
 
 import httpx
 from redis import asyncio as aioredis
@@ -37,8 +38,62 @@ class MangaDexService:
             self._redis = aioredis.from_url(
                 settings.REDIS_URL,
                 decode_responses=True,
+                socket_connect_timeout=1.0,
+                socket_timeout=1.0,
             )
         return self._redis
+
+    @staticmethod
+    def _retry_delay(response: Optional[httpx.Response], attempt: int) -> float:
+        """Return a bounded delay, honoring MangaDex's Retry-After header."""
+        if response is not None:
+            retry_after = response.headers.get("Retry-After")
+            if retry_after:
+                try:
+                    return min(max(float(retry_after), 0.0), 30.0)
+                except ValueError:
+                    try:
+                        retry_at = parsedate_to_datetime(retry_after)
+                        if retry_at.tzinfo is None:
+                            retry_at = retry_at.replace(tzinfo=timezone.utc)
+                        return min(max((retry_at - datetime.now(timezone.utc)).total_seconds(), 0.0), 30.0)
+                    except (TypeError, ValueError):
+                        pass
+        return min(2 ** (attempt - 1), 10.0)
+
+    async def _request_json(
+        self,
+        endpoint: str,
+        params: Optional[List[Tuple[str, str]]] = None,
+    ) -> Dict[str, Any]:
+        """GET JSON with retries limited to network errors, 429 and server errors."""
+        client = await self._get_client()
+        last_error: Optional[Exception] = None
+        for attempt in range(1, 4):
+            response: Optional[httpx.Response] = None
+            try:
+                response = await client.get(endpoint, params=params)
+                response.raise_for_status()
+                return response.json()
+            except (httpx.TimeoutException, httpx.NetworkError) as exc:
+                last_error = exc
+            except httpx.HTTPStatusError as exc:
+                last_error = exc
+                if exc.response.status_code not in {408, 425, 429} and exc.response.status_code < 500:
+                    raise
+
+            if attempt < 3:
+                delay = self._retry_delay(response, attempt)
+                logger.warning(
+                    "MangaDex request %s failed (attempt %s/3); retrying in %.1fs",
+                    endpoint,
+                    attempt,
+                    delay,
+                )
+                await asyncio.sleep(delay)
+
+        assert last_error is not None
+        raise last_error
 
     async def _cache_get(self, key: str) -> Optional[str]:
         try:
@@ -49,16 +104,28 @@ class MangaDexService:
             logger.warning(f"Redis GET error: {e}")
             return None
 
-    async def _cache_set(self, key: str, value: str) -> None:
+    async def _cache_set(self, key: str, value: str, ttl: Optional[int] = None) -> None:
         try:
             redis = await self._get_redis()
-            await redis.set(key, value, ex=self.cache_ttl)
+            await redis.set(key, value, ex=ttl or self.cache_ttl)
         except Exception as e:
             logger.warning(f"Redis SET error: {e}")
 
+    async def _cache_get_json(self, key: str) -> Optional[Dict[str, Any]]:
+        cached = await self._cache_get(key)
+        if not cached:
+            return None
+        try:
+            value = json.loads(cached)
+            return value if isinstance(value, dict) else None
+        except (json.JSONDecodeError, TypeError):
+            logger.warning("Ignoring invalid JSON in MangaDex cache key %s", key)
+            return None
+
     def _cache_key(self, endpoint: str, params: List[Tuple[str, str]] = None) -> str:
-        params_str = urlencode(params or [])
-        return f"mangadex:{endpoint}:{hash(params_str)}"
+        payload = json.dumps(sorted(params or []), separators=(",", ":"))
+        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        return f"mangadex:{endpoint}:{digest}"
 
     def _build_params(self, items: List[Tuple[str, Any]]) -> List[Tuple[str, str]]:
         """Преобразовать параметры в список кортежей для httpx (массивы → повторяющиеся ключи)"""
@@ -76,7 +143,6 @@ class MangaDexService:
                 result.append((key, str(value)))
         return result
 
-    @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10))
     async def get_manga_list(
         self,
         limit: int = 25,
@@ -90,8 +156,13 @@ class MangaDexService:
         ids: Optional[List[str]] = None,
         created_at_since: Optional[str] = None,
         title: Optional[str] = None,
+        use_cache: bool = True,
     ) -> Dict[str, Any]:
         """Получить список манги."""
+        if not 1 <= limit <= 100:
+            raise ValueError("MangaDex manga page limit must be between 1 and 100")
+        if offset < 0:
+            raise ValueError("MangaDex offset must be non-negative")
         raw_params: List[Tuple[str, Any]] = [
             ("limit", limit),
             ("offset", offset),
@@ -121,25 +192,25 @@ class MangaDexService:
         params = self._build_params(raw_params)
 
         cache_key = self._cache_key("/manga", params)
-        cached = await self._cache_get(cache_key)
-        if cached:
-            return json.loads(cached)
+        if use_cache:
+            cached = await self._cache_get_json(cache_key)
+            if cached is not None:
+                return cached
 
-        client = await self._get_client()
-        response = await client.get("/manga", params=params)
-        response.raise_for_status()
-        data = response.json()
+        data = await self._request_json("/manga", params)
 
-        await self._cache_set(cache_key, json.dumps(data))
+        if use_cache:
+            await self._cache_set(cache_key, json.dumps(data))
         return data
 
-    @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10))
     async def get_recent_chapters(
         self,
         limit: int = 50,
         translated_language: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """Последние опубликованные главы в MangaDex (эндпоинт /chapter)"""
+        if not 1 <= limit <= 100:
+            raise ValueError("MangaDex chapter page limit must be between 1 and 100")
         lang = translated_language or ["ru"]
         raw_params: List[Tuple[str, Any]] = [
             ("limit", limit),
@@ -151,19 +222,15 @@ class MangaDexService:
         params = self._build_params(raw_params)
 
         cache_key = self._cache_key("/chapter", params)
-        cached = await self._cache_get(cache_key)
-        if cached:
-            return json.loads(cached)
+        cached = await self._cache_get_json(cache_key)
+        if cached is not None:
+            return cached
 
-        client = await self._get_client()
-        response = await client.get("/chapter", params=params)
-        response.raise_for_status()
-        data = response.json()
+        data = await self._request_json("/chapter", params)
 
         await self._cache_set(cache_key, json.dumps(data))
         return data
 
-    @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10))
     async def get_manga_detail(self, manga_id: str) -> Dict[str, Any]:
         """Получить детальную информацию о тайтле"""
         params = self._build_params([
@@ -171,19 +238,15 @@ class MangaDexService:
         ])
 
         cache_key = self._cache_key(f"/manga/{manga_id}", params)
-        cached = await self._cache_get(cache_key)
-        if cached:
-            return json.loads(cached)
+        cached = await self._cache_get_json(cache_key)
+        if cached is not None:
+            return cached
 
-        client = await self._get_client()
-        response = await client.get(f"/manga/{manga_id}", params=params)
-        response.raise_for_status()
-        data = response.json()
+        data = await self._request_json(f"/manga/{manga_id}", params)
 
         await self._cache_set(cache_key, json.dumps(data))
         return data
 
-    @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10))
     async def get_chapters(
         self,
         manga_id: str,
@@ -191,8 +254,17 @@ class MangaDexService:
         offset: int = 0,
         translated_language: Optional[List[str]] = None,
         order: Optional[Dict[str, str]] = None,
+        fresh: bool = False,
     ) -> Dict[str, Any]:
-        """Получить список глав для тайтла"""
+        """Получить список глав для тайтла.
+
+        ``fresh`` bypasses Redis reads for an explicit refresh, but still replaces
+        the cached page after a successful MangaDex response.
+        """
+        if not 1 <= limit <= 100:
+            raise ValueError("MangaDex chapter page limit must be between 1 and 100")
+        if offset < 0:
+            raise ValueError("MangaDex offset must be non-negative")
         raw_params: List[Tuple[str, Any]] = [
             ("limit", limit),
             ("offset", offset),
@@ -208,19 +280,18 @@ class MangaDexService:
         params = self._build_params(raw_params)
 
         cache_key = self._cache_key(f"/manga/{manga_id}/feed", params)
-        cached = await self._cache_get(cache_key)
-        if cached:
-            return json.loads(cached)
+        if not fresh:
+            cached = await self._cache_get_json(cache_key)
+            if cached is not None:
+                return cached
 
-        client = await self._get_client()
-        response = await client.get(f"/manga/{manga_id}/feed", params=params)
-        response.raise_for_status()
-        data = response.json()
+        data = await self._request_json(f"/manga/{manga_id}/feed", params)
 
-        await self._cache_set(cache_key, json.dumps(data))
+        # Feeds change frequently. Keep ordinary readers reasonably fresh even
+        # when they do not request an explicit cache bypass.
+        await self._cache_set(cache_key, json.dumps(data), ttl=min(self.cache_ttl, 300))
         return data
 
-    @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10))
     async def search_manga(self, title: str) -> Dict[str, Any]:
         """Поиск манги по названию"""
         return await self.get_manga_list(
@@ -229,7 +300,6 @@ class MangaDexService:
             content_rating=["safe", "suggestive"],
         )
 
-    @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10))
     async def get_top_manga(self, limit: int = 25) -> Dict[str, Any]:
         """Получить топ манги по популярности"""
         return await self.get_manga_list(
@@ -238,7 +308,6 @@ class MangaDexService:
             content_rating=["safe", "suggestive"],
         )
 
-    @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10))
     async def get_recent_manga(self, limit: int = 25) -> Dict[str, Any]:
         """Получить недавно добавленную мангу"""
         return await self.get_manga_list(
@@ -247,27 +316,27 @@ class MangaDexService:
             content_rating=["safe", "suggestive"],
         )
 
-    @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10))
     async def get_chapter_pages(self, chapter_id: str) -> Dict[str, Any]:
         """Получить URL сервера и список файлов страниц главы (MangaDex at-home)"""
         cache_key = f"mangadex:at-home:{chapter_id}"
-        cached = await self._cache_get(cache_key)
-        if cached:
-            return json.loads(cached)
+        cached = await self._cache_get_json(cache_key)
+        if cached is not None:
+            return cached
 
-        client = await self._get_client()
-        response = await client.get(f"/at-home/server/{chapter_id}")
-        response.raise_for_status()
-        data = response.json()
+        data = await self._request_json(f"/at-home/server/{chapter_id}")
 
-        await self._cache_set(cache_key, json.dumps(data))
+        # At-home hosts are ephemeral; keep this cache much shorter than
+        # catalog metadata so readers do not retain a stale image server.
+        await self._cache_set(cache_key, json.dumps(data), ttl=min(self.cache_ttl, 900))
         return data
 
     async def close(self):
         if self._http_client:
             await self._http_client.aclose()
+            self._http_client = None
         if self._redis:
-            await self._redis.close()
+            await self._redis.aclose()
+            self._redis = None
 
 
 # Singleton

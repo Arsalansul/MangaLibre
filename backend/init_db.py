@@ -5,8 +5,7 @@ import logging
 from sqlalchemy import select
 
 from app.database.session import engine, async_session
-from app.models.models import Base, Genre, Title, Author
-from app.services.sync_service import SyncService
+from app.models.models import Base, Genre
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -42,23 +41,9 @@ async def seed_genres():
     logger.info(f"Добавлено жанров: {len(genres_data)}")
 
 
-async def seed_from_mangadex():
-    """Первичное наполнение каталога из MangaDex (только если БД пуста)"""
-    async with async_session() as db:
-        result = await db.execute(select(Title).limit(1))
-        if result.scalar_one_or_none() is not None:
-            logger.info("Тайтлы уже есть — синхронизация пропущена")
-            return
-
-        sync = SyncService(db)
-        count = await sync.sync_full_catalog(limit_per_page=100, max_pages=50)
-        logger.info(f"Синхронизировано тайтлов из MangaDex при старте: {count}")
-
-
 async def main():
     await create_tables()
     await seed_genres()
-    await seed_from_mangadex()
     logger.info("Инициализация завершена!")
 
 

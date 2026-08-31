@@ -1,6 +1,8 @@
 import { Header } from "@/components/header";
 import { TitleCard } from "@/components/title-card";
+import { SearchControls } from "@/components/search-controls";
 import { searchTitles } from "@/lib/api";
+import Link from "next/link";
 
 export const dynamic = "force-dynamic";
 
@@ -9,13 +11,27 @@ export default async function SearchPage({
 }: {
   searchParams: { q?: string; type?: string; page?: string };
 }) {
-  const q = searchParams.q || "";
-  const type = searchParams.type || "";
-  const page = Number(searchParams.page) || 1;
+  const q = (searchParams.q || "").trim();
+  const type = ["manga", "manhwa", "manhua"].includes(searchParams.type || "")
+    ? searchParams.type || ""
+    : "";
+  const parsedPage = Number(searchParams.page);
+  const page = Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1;
 
+  let failed = false;
   const data = q
-    ? await searchTitles({ q, type: type || undefined, page, page_size: 24 }).catch(() => null)
+    ? await searchTitles({ q, type: type || undefined, page, page_size: 24 }).catch(() => {
+        failed = true;
+        return null;
+      })
     : null;
+  const totalPages = data ? Math.ceil(data.total / 24) : 0;
+  const pageHref = (targetPage: number) => {
+    const params = new URLSearchParams({ q });
+    if (type) params.set("type", type);
+    if (targetPage > 1) params.set("page", String(targetPage));
+    return `/search?${params.toString()}`;
+  };
 
   return (
     <div className="min-h-screen">
@@ -25,29 +41,13 @@ export default async function SearchPage({
         <h1 className="text-2xl font-bold mb-6">
           {q ? `Результаты поиска: «${q}»` : "Поиск"}
         </h1>
+        <SearchControls initialQuery={q} initialType={type} />
 
-        {/* Type filter */}
-        {q && (
-          <div className="flex gap-3 mb-6">
-            <a
-              href={`/search?q=${encodeURIComponent(q)}`}
-              className={`btn text-sm ${!type ? "btn-primary" : ""}`}
-            >
-              Все типы
-            </a>
-            {["manga", "manhwa", "manhua"].map((t) => (
-              <a
-                key={t}
-                href={`/search?q=${encodeURIComponent(q)}&type=${t}`}
-                className={`btn text-sm ${type === t ? "btn-primary" : ""}`}
-              >
-                {t === "manga" ? "Манга" : t === "manhwa" ? "Манхва" : "Маньхуа"}
-              </a>
-            ))}
+        {failed ? (
+          <div className="text-center py-16 text-muted-foreground" role="alert">
+            <p>Не удалось выполнить поиск. Попробуйте ещё раз.</p>
           </div>
-        )}
-
-        {data && data.items.length > 0 ? (
+        ) : data && data.items.length > 0 ? (
           <>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
               {data.items.map((title) => (
@@ -57,6 +57,19 @@ export default async function SearchPage({
             <p className="text-center text-sm text-muted-foreground mt-6">
               Найдено: {data.total}
             </p>
+            {totalPages > 1 && (
+              <nav className="mt-4 flex items-center justify-center gap-3" aria-label="Страницы результатов">
+                {page > 1 ? (
+                  <Link className="btn text-sm" href={pageHref(page - 1)}>Назад</Link>
+                ) : null}
+                <span className="text-sm text-muted-foreground">
+                  Страница {page} из {totalPages}
+                </span>
+                {page < totalPages ? (
+                  <Link className="btn text-sm" href={pageHref(page + 1)}>Далее</Link>
+                ) : null}
+              </nav>
+            )}
           </>
         ) : q ? (
           <div className="text-center py-16 text-muted-foreground">

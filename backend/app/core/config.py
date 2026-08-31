@@ -9,10 +9,11 @@ class Settings(BaseSettings):
     DEBUG: bool = True
 
     # Database
-    DATABASE_URL: str = "postgresql+asyncpg://webmanga:webmanga_secret@localhost:5432/webmanga"
+    # Docker-only runtime: all app instances must connect to the Compose database.
+    DATABASE_URL: str = "postgresql+asyncpg://webmanga:webmanga_secret@db:5432/webmanga"
 
     # Redis
-    REDIS_URL: str = "redis://localhost:6379"
+    REDIS_URL: str = "redis://redis:6379"
 
     # JWT
     SECRET_KEY: str = "your-secret-key-change-in-production"

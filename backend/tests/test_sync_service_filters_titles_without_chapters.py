@@ -90,8 +90,31 @@ async def test_sync_full_catalog_uses_created_at_cursor_instead_of_deep_offset()
     assert get_manga_list.await_count == 2
     assert get_manga_list.await_args_list[0].kwargs["offset"] == 0
     assert get_manga_list.await_args_list[0].kwargs["order"] == {"createdAt": "asc"}
+    assert get_manga_list.await_args_list[0].kwargs["use_cache"] is False
     assert get_manga_list.await_args_list[1].kwargs["created_at_since"] == "2024-01-02T00:00:00"
     assert sync_manga.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_sync_full_catalog_moves_past_more_than_fifty_pages():
+    sync = SyncService(AsyncMock())
+    page_size = 1
+    pages = [
+        {"data": [{"id": f"manga-{index}", "attributes": {"createdAt": f"2024-01-01T00:{index:02d}:00Z"}}]}
+        for index in range(51)
+    ]
+    pages.extend([{"data": []}, {"data": []}, {"data": []}])
+
+    with patch(
+        "app.services.sync_service.mangadex_service.get_manga_list",
+        AsyncMock(side_effect=pages),
+    ) as get_manga_list:
+        with patch("app.services.sync_service.asyncio.sleep", AsyncMock()):
+            with patch.object(SyncService, "_sync_manga_batch", AsyncMock(return_value=1)):
+                result = await sync.sync_full_catalog(limit_per_page=page_size)
+
+    assert result == 51
+    assert get_manga_list.await_count == 54
 
 
 @pytest.mark.asyncio

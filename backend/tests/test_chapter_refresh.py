@@ -1,0 +1,93 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from app.services.sync_service import SyncService
+from app.api.catalog import get_title_chapters
+
+
+class _Result:
+    def __init__(self, *, scalar=None, rows=None):
+        self._scalar = scalar
+        self._rows = rows or []
+
+    def scalar_one_or_none(self):
+        return self._scalar
+
+    def scalars(self):
+        return SimpleNamespace(all=lambda: self._rows)
+
+
+def _mock_db():
+    db = MagicMock()
+    db.execute = AsyncMock()
+    db.commit = AsyncMock()
+    db.rollback = AsyncMock()
+    return db
+
+
+@pytest.mark.asyncio
+async def test_chapter_fetch_paginates_with_cache_bypass():
+    db = _mock_db()
+    sync = SyncService(db)
+    first_page = {"data": [{"id": str(i)} for i in range(100)], "total": 101}
+    second_page = {"data": [{"id": "last"}], "total": 101}
+
+    with patch(
+        "app.services.sync_service.mangadex_service.get_chapters",
+        AsyncMock(side_effect=[first_page, second_page]),
+    ) as get_chapters:
+        chapters = await sync._fetch_all_chapters("manga-1", "ru")
+
+    assert len(chapters) == 101
+    assert get_chapters.await_args_list[0].kwargs["fresh"] is True
+    assert get_chapters.await_args_list[1].kwargs["offset"] == 100
+
+
+@pytest.mark.asyncio
+async def test_sync_requests_english_even_when_russian_feed_is_not_empty():
+    db = _mock_db()
+    rows = _Result(rows=[])
+    db.execute.return_value = rows
+    sync = SyncService(db)
+    russian = {"id": "ru-1", "attributes": {"chapter": "1", "pages": 10}}
+    english = {"id": "en-2", "attributes": {"chapter": "2", "pages": 10}}
+    sync._fetch_all_chapters = AsyncMock(side_effect=[[russian], [english]])
+
+    count = await sync.sync_chapters("manga-1", 7)
+
+    assert count == 2
+    assert [call.args[1] for call in sync._fetch_all_chapters.await_args_list] == ["ru", "en"]
+    assert db.add.call_count == 2
+    db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_get_title_chapters_refreshes_even_when_saved_chapters_exist():
+    db = _mock_db()
+    title = SimpleNamespace(id=7, mangadex_id="manga-1")
+    saved = SimpleNamespace(chapter_number="1")
+    db.execute.side_effect = [_Result(scalar=title), _Result(rows=[saved])]
+
+    with patch("app.api.catalog.SyncService") as service_cls:
+        service_cls.return_value.sync_chapters = AsyncMock(return_value=0)
+        result = await get_title_chapters(7, db)
+
+    assert result == [saved]
+    service_cls.return_value.sync_chapters.assert_awaited_once_with("manga-1", 7)
+
+
+@pytest.mark.asyncio
+async def test_get_title_chapters_serves_saved_rows_when_refresh_fails():
+    db = _mock_db()
+    title = SimpleNamespace(id=7, mangadex_id="manga-1")
+    saved = SimpleNamespace(chapter_number="2")
+    db.execute.side_effect = [_Result(scalar=title), _Result(rows=[saved])]
+
+    with patch("app.api.catalog.SyncService") as service_cls:
+        service_cls.return_value.sync_chapters = AsyncMock(side_effect=RuntimeError("offline"))
+        result = await get_title_chapters(7, db)
+
+    assert result == [saved]
+    db.rollback.assert_awaited_once()

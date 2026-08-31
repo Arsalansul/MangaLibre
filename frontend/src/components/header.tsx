@@ -1,19 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
-import { Search, Menu, User, BookOpen, LogOut } from "lucide-react";
+import { Menu, User, BookOpen, LogOut } from "lucide-react";
 import { useAuth } from "@/lib/auth";
+import { SearchAutocomplete } from "@/components/search-autocomplete";
 
 export function Header() {
   const router = useRouter();
+  const pathname = usePathname();
   const { isAuthenticated, user, logout, loadFromStorage } = useAuth();
   const [query, setQuery] = useState("");
 
   useEffect(() => {
     loadFromStorage();
   }, [loadFromStorage]);
+
+  useEffect(() => {
+    const currentQuery = new URLSearchParams(window.location.search).get("q") ?? "";
+    setQuery(pathname === "/search" ? currentQuery : "");
+  }, [pathname]);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,16 +58,13 @@ export function Header() {
 
         {/* Search */}
         <form className="flex-1 max-w-md mx-4 hidden sm:block" onSubmit={handleSearch}>
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <input
-              type="text"
-              placeholder="Поиск манги..."
-              className="input w-full pl-9 pr-3 py-1.5 text-sm"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
+          <SearchAutocomplete
+            value={query}
+            onChange={setQuery}
+            onSubmit={(value) => router.push(`/search?q=${encodeURIComponent(value)}`)}
+            onSelect={(title) => router.push(`/title/${title.id}`)}
+            inputClassName="input w-full pl-9 pr-3 py-1.5 text-sm"
+          />
         </form>
 
         {/* Actions */}

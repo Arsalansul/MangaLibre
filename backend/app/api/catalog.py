@@ -1,3 +1,4 @@
+import logging
 import re
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +13,7 @@ from app.services.mangadex_service import mangadex_service
 from app.services.sync_service import SyncService
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 # Общие опции для загрузки связей тайтла (нужны схемам TitleResponse/TitleListResponse)
 TITLE_LOAD_OPTIONS = (selectinload(Title.genres), selectinload(Title.authors))
@@ -222,12 +224,25 @@ async def get_title(title_id: int, db: AsyncSession = Depends(get_db)):
 async def get_title_chapters(title_id: int, db: AsyncSession = Depends(get_db)):
     """Список глав, отсортированный по номеру (числовой порядок: 1,2,10,100).
 
-    Если для тайтла ещё нет локальных глав, подгружаем их из MangaDex автоматически.
+    При каждом запросе обновляем главы из MangaDex. Если источник временно
+    недоступен, возвращаем последний сохранённый локальный список.
     """
     title_result = await db.execute(select(Title).where(Title.id == title_id))
     title = title_result.scalar_one_or_none()
     if not title:
         raise HTTPException(status_code=404, detail="Тайтл не найден")
+
+    try:
+        sync = SyncService(db)
+        await sync.sync_chapters(title.mangadex_id, title.id)
+    except Exception:
+        # A failed flush/request may leave the session unusable until rollback.
+        await db.rollback()
+        logger.warning(
+            "MangaDex chapter refresh failed for title_id=%s; serving saved chapters",
+            title_id,
+            exc_info=True,
+        )
 
     result = await db.execute(
         select(Chapter)
@@ -235,17 +250,6 @@ async def get_title_chapters(title_id: int, db: AsyncSession = Depends(get_db)):
         .order_by(Chapter.chapter_number)
     )
     chapters = result.scalars().all()
-
-    if not chapters:
-        sync = SyncService(db)
-        await sync.sync_chapters(title.mangadex_id, title.id)
-
-        result = await db.execute(
-            select(Chapter)
-            .where(Chapter.title_id == title_id)
-            .order_by(Chapter.chapter_number)
-        )
-        chapters = result.scalars().all()
 
     def sort_key(ch: Chapter):
         num_str = (ch.chapter_number or "").strip()
