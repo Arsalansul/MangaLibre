@@ -80,6 +80,11 @@ class TitleResponse(BaseModel):
     genres: List[GenreResponse] = []
     authors: List[AuthorResponse] = []
 
+    @field_validator("chapter_counts_by_language", mode="before")
+    @classmethod
+    def normalize_missing_chapter_counts(cls, value):
+        return value or {}
+
     class Config:
         from_attributes = True
 

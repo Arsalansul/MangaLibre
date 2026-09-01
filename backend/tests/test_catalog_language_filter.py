@@ -69,7 +69,8 @@ async def test_catalog_language_filter_uses_mangadex_availability_with_legacy_fa
         assert "jsonb_array_length" in query
         assert "EXISTS" in query
         assert "chapters.language" in query
-        assert "localized_titles" not in query
+        where_clause = str(compiled.statement.whereclause)
+        assert "localized_titles" not in where_clause
         assert "ru" in compiled.params.values()
 
 

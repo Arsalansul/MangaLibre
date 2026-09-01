@@ -39,3 +39,25 @@ def test_title_response_serializes_chapter_count_metadata():
 
     assert response.chapter_count_hint == 42
     assert response.chapter_counts_by_language == {"ru": 12, "en": 42}
+
+
+def test_title_response_normalizes_null_chapter_counts():
+    title = Title(
+        id=1,
+        mangadex_id="manga-1",
+        title="Example",
+        localized_titles={},
+        alt_titles=[],
+        available_chapter_languages=[],
+        chapter_count_hint=None,
+        chapter_counts_by_language=None,
+        rating=0.0,
+        rating_count=0,
+        is_adult=False,
+        genres=[],
+        authors=[],
+    )
+
+    response = TitleResponse.model_validate(title)
+
+    assert response.chapter_counts_by_language == {}

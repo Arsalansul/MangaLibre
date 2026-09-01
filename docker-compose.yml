@@ -51,6 +51,19 @@ services:
       redis:
         condition: service_healthy
 
+  backend-test:
+    profiles: ["test"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: test
+    environment:
+      DATABASE_URL: sqlite+aiosqlite:////tmp/webmanga-test.db
+      REDIS_URL: redis://127.0.0.1:6379/15
+      SECRET_KEY: test-only-secret-key
+      DEBUG: "False"
+    command: ["python", "-m", "pytest", "-q"]
+
   frontend:
     build:
       context: ./frontend

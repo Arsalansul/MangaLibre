@@ -170,13 +170,27 @@ docker compose exec redis redis-cli --scan --pattern 'mangadex:*'
 
 ## Тесты
 
-Backend-тесты используют `pytest`, `pytest-asyncio` и моки, поэтому unit-тестам не нужны работающие PostgreSQL, Redis или MangaDex. Тестовые пакеты пока устанавливаются отдельно:
+Backend-тесты используют `pytest`, `pytest-asyncio`, SQLite и моки, поэтому им не нужны работающие PostgreSQL, Redis или MangaDex. Тестовые зависимости хранятся в `backend/requirements-dev.txt` и устанавливаются только в Docker target `test`, поэтому production-образ backend не увеличивается.
+
+Запуск в изолированном Docker-окружении (профиль не публикует порты и не подключает production-хранилища):
+
+```bash
+docker compose --profile test build backend-test
+docker compose --profile test run --rm backend-test
+```
+
+Исходники копируются в образ при сборке, поэтому после изменений кода запускайте с `--build`:
+
+```bash
+docker compose --profile test run --rm --build backend-test
+```
+
+Локальный запуск через Python:
 
 ```bash
 cd backend
-pip install -r requirements.txt
-pip install pytest pytest-asyncio
-pytest -q
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
 ```
 
 Проверяются формат параметров MangaDex, кеш-hit и повреждённый кеш, retry/cursor-поведение полной синхронизации, metadata-only импорт, извлечение метаданных, обложек и авторов.
