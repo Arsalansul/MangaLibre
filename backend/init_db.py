@@ -27,6 +27,30 @@ async def create_tables():
             "ALTER TABLE titles ADD COLUMN IF NOT EXISTS "
             "available_chapter_languages JSON NOT NULL DEFAULT '[]'::json"
         ))
+        await conn.execute(text(
+            "ALTER TABLE titles ADD COLUMN IF NOT EXISTS chapter_count_hint INTEGER"
+        ))
+        await conn.execute(text(
+            "ALTER TABLE titles ADD COLUMN IF NOT EXISTS "
+            "chapter_counts_by_language JSON NOT NULL DEFAULT '{}'::json"
+        ))
+        # Preserve already downloaded chapters when introducing aggregate
+        # counters: existing Docker volumes should become exact immediately.
+        await conn.execute(text("""
+            UPDATE titles AS title
+            SET chapter_counts_by_language = aggregates.counts_by_language
+            FROM (
+                SELECT title_id, json_object_agg(language, chapter_count) AS counts_by_language
+                FROM (
+                    SELECT title_id, language, COUNT(DISTINCT chapter_number)::integer AS chapter_count
+                    FROM chapters
+                    GROUP BY title_id, language
+                ) AS language_counts
+                GROUP BY title_id
+            ) AS aggregates
+            WHERE title.id = aggregates.title_id
+              AND title.chapter_counts_by_language::jsonb = '{}'::jsonb
+        """))
     logger.info("Таблицы созданы")
 
 

@@ -1,6 +1,7 @@
 import json
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from app.services.mangadex_service import MangaDexService
@@ -13,6 +14,24 @@ class FakeResponse:
 
     def json(self):
         return self.payload
+
+
+@pytest.mark.asyncio
+async def test_request_json_retries_remote_protocol_errors(monkeypatch):
+    service = MangaDexService()
+    client = AsyncMock()
+    request = httpx.Request("GET", "https://api.mangadex.org/manga")
+    client.get.side_effect = [
+        httpx.RemoteProtocolError("disconnected", request=request),
+        FakeResponse({"data": [{"id": "recovered"}]}),
+    ]
+    service._get_client = AsyncMock(return_value=client)
+    monkeypatch.setattr("app.services.mangadex_service.asyncio.sleep", AsyncMock())
+
+    result = await service._request_json("/manga")
+
+    assert result == {"data": [{"id": "recovered"}]}
+    assert client.get.await_count == 2
 
 
 @pytest.mark.asyncio

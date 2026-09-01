@@ -75,7 +75,7 @@ class MangaDexService:
                 response = await client.get(endpoint, params=params)
                 response.raise_for_status()
                 return response.json()
-            except (httpx.TimeoutException, httpx.NetworkError) as exc:
+            except httpx.RequestError as exc:
                 last_error = exc
             except httpx.HTTPStatusError as exc:
                 last_error = exc

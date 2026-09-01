@@ -40,6 +40,7 @@ def test_extract_title_prefers_russian_and_maps_language_and_content_rating():
         "year": 2020,
         "is_adult": True,
         "available_chapter_languages": ["en", "pt-br", "ru"],
+        "chapter_count_hint": None,
         "genre_names": ["Экшен", "Drama"],
     }
 
@@ -60,12 +61,21 @@ def test_extract_title_treats_invalid_available_languages_as_empty():
     assert extracted["available_chapter_languages"] == []
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("12", 12), ("12.5", 13), (7, 7), (" 3.0 ", 3), (None, None), ("1a", None), (-1, None), (True, None)],
+)
+def test_parse_chapter_count_hint(value, expected):
+    assert SyncService._parse_chapter_count_hint(value) == expected
+
+
 @pytest.mark.asyncio
 async def test_sync_manga_replaces_languages_from_authoritative_payload():
     existing_title = SimpleNamespace(
         id=42,
         title="Old title",
         available_chapter_languages=["ru", "pt-br"],
+        chapter_count_hint=17,
     )
     result = SimpleNamespace(scalar_one_or_none=lambda: existing_title)
     db = AsyncMock()
@@ -78,12 +88,14 @@ async def test_sync_manga_replaces_languages_from_authoritative_payload():
             "attributes": {
                 "title": {"en": "Updated title"},
                 "availableTranslatedLanguages": ["EN"],
+                "lastChapter": None,
             },
         }
     )
 
     assert synced is existing_title
     assert existing_title.available_chapter_languages == ["en"]
+    assert existing_title.chapter_count_hint == 17
     db.flush.assert_awaited_once()
 
 

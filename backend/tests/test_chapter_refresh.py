@@ -153,6 +153,23 @@ async def test_sync_keeps_same_chapter_number_in_different_languages():
 
 
 @pytest.mark.asyncio
+async def test_sync_updates_unique_chapter_counts_per_language():
+    db = _mock_db()
+    title = SimpleNamespace(chapter_counts_by_language={})
+    db.execute.side_effect = [_Result(rows=[]), _Result(scalar=title)]
+    sync = SyncService(db)
+    ru_1 = {"id": "ru-1", "attributes": {"chapter": "1", "pages": 10, "translatedLanguage": "ru"}}
+    ru_1_alt = {"id": "ru-1-alt", "attributes": {"chapter": "1", "pages": 11, "translatedLanguage": "ru"}}
+    en_1 = {"id": "en-1", "attributes": {"chapter": "1", "pages": 12, "translatedLanguage": "en"}}
+    en_2 = {"id": "en-2", "attributes": {"chapter": "2", "pages": 12, "translatedLanguage": "en"}}
+    sync._fetch_all_chapters = AsyncMock(side_effect=[[ru_1, ru_1_alt], [en_1, en_2], [], [], []])
+
+    await sync.sync_chapters("manga-1", 7)
+
+    assert title.chapter_counts_by_language == {"en": 2, "ru": 1}
+
+
+@pytest.mark.asyncio
 async def test_get_title_chapters_can_filter_by_translation_language():
     db = _mock_db()
     title = SimpleNamespace(id=7, mangadex_id="manga-1")

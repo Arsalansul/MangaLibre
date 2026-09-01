@@ -2,7 +2,7 @@ import logging
 import re
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_, or_, cast
+from sqlalchemy import select, func, and_, or_, cast, Integer
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import selectinload
 from typing import Annotated, Optional, List
@@ -64,13 +64,49 @@ async def get_catalog(
         filters.append(Title.is_adult.is_(True))
     if min_rating is not None:
         filters.append(Title.rating >= min_rating)
-    if min_chapters is not None:
-        chapter_count = select(func.count(Chapter.id)).where(Chapter.title_id == Title.id).correlate(Title).scalar_subquery()
-        filters.append(chapter_count >= min_chapters)
     # `title_language` was the original, misleading public parameter name. Keep
     # it as an alias for bookmarked URLs/API clients, with the new name taking
     # precedence if both are supplied.
     requested_chapter_language = chapter_language or title_language
+    if min_chapters is not None:
+        local_count_conditions = [Chapter.title_id == Title.id]
+        if requested_chapter_language:
+            local_count_conditions.append(
+                Chapter.language == requested_chapter_language
+            )
+        legacy_local_count = (
+            select(func.count(func.distinct(Chapter.chapter_number)))
+            .where(*local_count_conditions)
+            .correlate(Title)
+            .scalar_subquery()
+        )
+
+        stored_counts = cast(Title.chapter_counts_by_language, JSONB)
+        if requested_chapter_language:
+            # JSON `null`/a missing key becomes SQL NULL, allowing progressively
+            # enriched metadata to fall back to MangaDex's lastChapter hint.
+            exact_count = cast(
+                stored_counts[requested_chapter_language].astext,
+                Integer,
+            )
+        else:
+            count_rows = func.jsonb_each_text(stored_counts).table_valued(
+                "language", "chapter_count"
+            ).render_derived()
+            exact_count = (
+                select(func.max(cast(count_rows.c.chapter_count, Integer)))
+                .select_from(count_rows)
+                .correlate(Title)
+                .scalar_subquery()
+            )
+
+        effective_chapter_count = func.coalesce(
+            exact_count,
+            Title.chapter_count_hint,
+            legacy_local_count,
+            0,
+        )
+        filters.append(effective_chapter_count >= min_chapters)
     if requested_chapter_language:
         has_stored_chapter = (
             select(Chapter.id)

@@ -20,7 +20,9 @@ class _Result:
 
 
 @pytest.mark.asyncio
-async def _catalog_query(*, chapter_language=None, title_language=None):
+async def _catalog_query(
+    *, chapter_language=None, title_language=None, min_chapters=None
+):
     db = MagicMock()
     db.execute = AsyncMock(
         side_effect=[_Result(rows=[]), _Result(scalar=0)]
@@ -36,7 +38,7 @@ async def _catalog_query(*, chapter_language=None, title_language=None):
         year=None,
         age=None,
         min_rating=None,
-        min_chapters=None,
+        min_chapters=min_chapters,
         chapter_language=chapter_language,
         title_language=title_language,
         sort="rating",
@@ -86,3 +88,31 @@ async def test_chapter_language_takes_precedence_over_deprecated_alias():
     ):
         assert "ru" in compiled.params.values()
         assert "en" not in compiled.params.values()
+
+
+@pytest.mark.asyncio
+async def test_min_chapters_uses_exact_count_for_requested_language():
+    for compiled in await _catalog_query(
+        chapter_language="ru",
+        min_chapters=50,
+    ):
+        query = str(compiled)
+        assert "chapter_counts_by_language" in query
+        assert "chapter_count_hint" in query
+        assert "count(distinct(chapters.chapter_number))" in query.lower()
+        assert "chapters.language" in query
+        assert "coalesce" in query.lower()
+        assert "ru" in compiled.params.values()
+        assert 50 in compiled.params.values()
+
+
+@pytest.mark.asyncio
+async def test_min_chapters_without_language_uses_maximum_translation_count():
+    for compiled in await _catalog_query(min_chapters=100):
+        query = str(compiled).lower()
+        assert "jsonb_each_text" in query
+        assert "max(" in query
+        assert "chapter_count_hint" in query
+        assert "count(distinct(chapters.chapter_number))" in query
+        # Counting chapter rows would add translations of the same chapter.
+        assert "count(chapters.id)" not in query

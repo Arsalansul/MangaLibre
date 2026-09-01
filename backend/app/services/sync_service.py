@@ -1,5 +1,7 @@
 import asyncio
 import logging
+import re
+from decimal import Decimal, InvalidOperation, ROUND_CEILING
 from typing import Dict, Any, List
 from datetime import datetime, timezone
 
@@ -54,6 +56,22 @@ class SyncService:
             if isinstance(value, str) and value.strip()
         }
         return sorted(normalized)
+
+    @staticmethod
+    def _parse_chapter_count_hint(value: Any) -> int | None:
+        """Convert MangaDex ``lastChapter`` to a bounded integer estimate."""
+        if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+            return None
+        raw = str(value).strip()
+        if not re.fullmatch(r"\d+(?:\.\d+)?", raw):
+            return None
+        try:
+            parsed = Decimal(raw)
+        except InvalidOperation:
+            return None
+        if not parsed.is_finite() or parsed < 0 or parsed > 2_147_483_647:
+            return None
+        return int(parsed.to_integral_value(rounding=ROUND_CEILING))
 
     def _extract_title(self, manga_data: Dict[str, Any]) -> Dict[str, Any]:
         """Извлечь данные тайтла из ответа MangaDex"""
@@ -120,6 +138,11 @@ class SyncService:
             if raw_available_languages is not None
             else None
         )
+        chapter_count_hint = (
+            self._parse_chapter_count_hint(attributes.get("lastChapter"))
+            if attributes.get("lastChapter") is not None
+            else None
+        )
 
         return {
             "mangadex_id": manga_data.get("id"),
@@ -132,6 +155,7 @@ class SyncService:
             "year": year,
             "is_adult": is_adult,
             "available_chapter_languages": available_chapter_languages,
+            "chapter_count_hint": chapter_count_hint,
             "genre_names": genre_names,
         }
 
@@ -189,7 +213,7 @@ class SyncService:
 
         if title:
             for key, val in extracted.items():
-                if key == "available_chapter_languages" and val is None:
+                if key in {"available_chapter_languages", "chapter_count_hint"} and val is None:
                     # Some reduced MangaDex payloads omit this aggregate. Such
                     # a response must not erase languages learned previously.
                     continue
@@ -310,6 +334,9 @@ class SyncService:
             for ch in existing_chapters
         }
         existing_by_mangadex_id = {ch.mangadex_id: ch for ch in existing_chapters}
+        chapter_numbers_by_language: dict[str, set[str]] = {}
+        for chapter in existing_chapters:
+            chapter_numbers_by_language.setdefault(chapter.language, set()).add(chapter.chapter_number)
         seen = set()  # (volume_number, chapter_number, translated_language)
 
         for ch_data in chapters_data:
@@ -333,6 +360,7 @@ class SyncService:
             if key in seen:
                 continue
             seen.add(key)
+            chapter_numbers_by_language.setdefault(translated_language, set()).add(key[1])
 
             # Глава с таким номером уже есть в БД — оставляем её, обновляя название
             existing_chapter = existing_by_key.get(key)
@@ -379,6 +407,13 @@ class SyncService:
             self.db.add(chapter)
             count += 1
 
+        title_result = await self.db.execute(select(Title).where(Title.id == title_id))
+        title = title_result.scalar_one_or_none()
+        if title is not None:
+            title.chapter_counts_by_language = {
+                language: len(numbers)
+                for language, numbers in sorted(chapter_numbers_by_language.items())
+            }
         await self.db.commit()
         logger.info(f"Synced {count} chapters for title_id={title_id}")
         return count
