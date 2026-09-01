@@ -24,6 +24,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("mode") === "register") setMode("register");
     if (isAuthenticated) router.replace(getSafeReturnPath());
   }, [isAuthenticated, router]);
 

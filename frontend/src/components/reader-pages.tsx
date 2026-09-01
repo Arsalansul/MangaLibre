@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, BookOpen, ChevronLeft, ChevronRight, ExternalLink, Languages, List, PanelLeftClose, PanelRightClose } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, ChevronLeft, ChevronRight, ExternalLink, Languages, List, MessageCircle, PanelLeftClose, PanelRightClose } from "lucide-react";
 import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
 import { useUiLocale, type UiLocale } from "@/stores/ui-locale";
 import { markChapterRead } from "@/lib/api";
 import { AddToLibraryButton } from "@/components/add-to-library-button";
+import { CommentsSection } from "@/components/comments-section";
 import type { Chapter, ChapterPages, Title } from "@/types/types";
 
 interface Props {
@@ -29,6 +30,7 @@ const readerMessages = {
     openExternal: "Открыть внешнюю главу", pagesUnavailableTitle: "Страницы сейчас недоступны", pagesUnavailable: "MangaDex не вернул страницы этой главы. Попробуйте обновить её позже.",
     chapterMissing: "Эта глава не найдена в сохранённом списке.", backToChapters: "Вернуться к главам", emptyTitle: "В этой главе нет страниц",
     emptyBody: "MangaDex вернул пустую главу. Вернитесь к списку и выберите другую или попробуйте обновить данные позже.", chaptersList: "К списку глав",
+    comments: "Комментарии", jumpToComments: "Перейти к комментариям главы",
   },
   en: {
     titleFallback: "Title", chapter: "Chapter", unavailableChapter: "Chapter unavailable", skipToPages: "Skip to chapter pages",
@@ -42,6 +44,7 @@ const readerMessages = {
     openExternal: "Open external chapter", pagesUnavailableTitle: "Pages are currently unavailable", pagesUnavailable: "MangaDex did not return pages for this chapter. Try refreshing it later.",
     chapterMissing: "This chapter was not found in the saved list.", backToChapters: "Back to chapters", emptyTitle: "This chapter has no pages",
     emptyBody: "MangaDex returned an empty chapter. Choose another chapter or try refreshing the data later.", chaptersList: "Chapter list",
+    comments: "Comments", jumpToComments: "Jump to chapter comments",
   },
 } as const;
 
@@ -197,6 +200,7 @@ export function ReaderPages({ title, titleId, chapters, currentChapter, previous
           : pages.length ? <div className="flex flex-col gap-4 sm:gap-5">{pages.map((src, index) => <figure key={src} className="min-h-[35vh] overflow-hidden bg-[#eadfc8] sm:rounded-[10px] sm:border sm:border-[#b69c76] sm:p-3 sm:shadow-[0_10px_28px_rgba(63,43,23,.18)]"><img src={src} alt={t("pageAlt", { page: index + 1, total: pages.length })} className="block h-auto w-full" loading={index === 0 ? "eager" : "lazy"} decoding={index ? "async" : "sync"} /></figure>)}</div>
           : <ReaderState icon={<BookOpen className="h-9 w-9" />} title={t("emptyTitle")} body={t("emptyBody")}><Link href={`/title/${titleId}`} className="mt-7 inline-flex h-11 items-center border border-[#6b5e4e] px-5 text-sm font-medium hover:bg-black/5">{t("chaptersList")}</Link></ReaderState>}
         </div>
+        {currentChapter && !currentChapter.external_url && <CommentsSection target={{ type: "chapter", id: currentChapter.id }} lazy tone="reader" />}
       </main>
 
       <aside className={`fixed inset-y-0 right-0 z-40 hidden border-l border-white/10 bg-[#0b0d0c] transition-[width] duration-300 xl:flex xl:flex-col ${rightOpen ? "w-[324px]" : "w-16"}`} aria-label={t("readingInfo")}>
@@ -205,7 +209,7 @@ export function ReaderPages({ title, titleId, chapters, currentChapter, previous
           <div className="border-b border-white/10 py-5 [&_.btn]:h-11 [&_.btn]:w-full [&_.btn]:justify-center [&_.btn]:border-white/20 [&_.btn]:bg-transparent [&_.btn]:text-[#e8e4dc] [&_.btn:hover]:border-white/40 [&_.btn:hover]:bg-white/[0.05] [&_.btn-secondary]:shadow-none">
             <AddToLibraryButton titleId={titleId} />
           </div>
-          <dl className="space-y-6 border-b border-white/10 py-7 text-sm"><div><dt className="flex items-center gap-2 text-[#89867f]"><Languages className="h-4 w-4" />{t("readingLanguage")}</dt><dd className="mt-3"><select value={readingLanguage} onChange={(event) => changeReadingLanguage(event.target.value)} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseTranslation")}>{availableLanguages.map((language) => <option key={language} value={language}>{languageLabel(language, locale)}</option>)}</select></dd><dd className="mt-2 text-xs leading-5 text-[#77746f]">{t("onlyAvailableLanguages")}</dd></div><div><dt className="text-[#89867f]">{t("translation")}</dt><dd className="mt-2 leading-6 text-[#d7d1c8]">{currentChapter?.translator || t("translatorMissing")}</dd></div></dl>
+          <dl className="space-y-6 border-b border-white/10 py-7 text-sm"><div><dt className="flex items-center gap-2 text-[#89867f]"><Languages className="h-4 w-4" />{t("readingLanguage")}</dt><dd className="mt-3"><select value={readingLanguage} onChange={(event) => changeReadingLanguage(event.target.value)} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseTranslation")}>{availableLanguages.map((language) => <option key={language} value={language}>{languageLabel(language, locale)}</option>)}</select></dd><dd className="mt-2 text-xs leading-5 text-[#77746f]">{t("onlyAvailableLanguages")}</dd></div><div><dt className="text-[#89867f]">{t("translation")}</dt><dd className="mt-2 leading-6 text-[#d7d1c8]">{currentChapter?.translator || t("translatorMissing")}</dd></div><div><a href="#chapter-comments" className="flex h-11 items-center gap-2 border border-white/15 px-3 text-[#d7d1c8] hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("jumpToComments")}><MessageCircle className="h-4 w-4" />{t("comments")}</a></div></dl>
           <div className="mt-auto border-t border-white/10 pt-6"><p className="text-sm text-[#89867f]">{t("nextChapter")}</p><p className="mt-2 text-xl font-semibold">{languageNextChapter ? `${t("chapter")} ${languageNextChapter.chapter_number}` : t("lastChapter")}</p>{nextHref && <Link href={nextHref} className="mt-5 flex h-12 items-center justify-between bg-[#b7352d] px-5 text-sm font-medium hover:bg-[#c83c33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]">{t("nextChapter")}<ChevronRight className="h-4 w-4" /></Link>}</div>
           <button onClick={() => setRightOpen(false)} className="mt-6 flex h-11 items-center justify-center gap-2 border border-white/15 text-sm text-[#b8b3aa] hover:border-white/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]"><PanelRightClose className="h-4 w-4" />{t("collapsePanel")}</button>
         </div> : <button onClick={() => setRightOpen(true)} className="m-auto grid h-11 w-11 place-items-center border border-white/15 text-[#aaa69f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("expandInfo")}><Languages className="h-4 w-4" /></button>}

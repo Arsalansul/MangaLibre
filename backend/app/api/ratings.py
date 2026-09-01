@@ -18,11 +18,13 @@ async def rate_title(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    if score < 0 or score > 10:
-        raise HTTPException(status_code=400, detail="Оценка должна быть от 0 до 10")
+    if score < 1 or score > 10:
+        raise HTTPException(status_code=400, detail="Оценка должна быть от 1 до 10")
 
     # Check title exists
-    title_result = await db.execute(select(Title).where(Title.id == title_id))
+    # Serialize rating upserts and aggregate recalculation per title. Without
+    # this lock concurrent commits can publish stale average/count values.
+    title_result = await db.execute(select(Title).where(Title.id == title_id).with_for_update())
     title = title_result.scalar_one_or_none()
     if not title:
         raise HTTPException(status_code=404, detail="Тайтл не найден")
@@ -61,7 +63,7 @@ async def rate_title(
     title.rating_count = count or 0
     await db.commit()
 
-    return {"message": "Оценка сохранена", "new_rating": title.rating}
+    return {"title_id": title_id, "average_score": title.rating, "total_votes": title.rating_count, "user_score": score}
 
 
 @router.get("/{title_id}")
@@ -73,7 +75,7 @@ async def get_ratings(title_id: int, db: AsyncSession = Depends(get_db)):
     avg_score, count = result.fetchone()
     return {
         "title_id": title_id,
-        "average_score": round(float(avg_score or 0), 1),
+        "average_score": round(float(avg_score), 1) if avg_score is not None else None,
         "total_votes": count or 0,
     }
 

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, DateTime, JSON, Text, Boolean, ForeignKey, func
+from sqlalchemy import CheckConstraint, Column, Integer, String, Float, DateTime, JSON, Text, Boolean, ForeignKey, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, relationship
 
 
@@ -110,6 +110,8 @@ class User(Base):
     read_progress = relationship("UserReadProgress", back_populates="user", cascade="all, delete-orphan")
     comments = relationship("Comment", back_populates="user", cascade="all, delete-orphan")
     ratings = relationship("UserRating", back_populates="user", cascade="all, delete-orphan")
+    favorites = relationship("UserFavorite", back_populates="user", cascade="all, delete-orphan")
+    comment_reactions = relationship("CommentReaction", back_populates="user", cascade="all, delete-orphan")
     refresh_sessions = relationship("RefreshSession", back_populates="user", cascade="all, delete-orphan")
 
 
@@ -143,6 +145,19 @@ class UserLibrary(Base):
     title = relationship("Title", back_populates="user_library")
 
 
+class UserFavorite(Base):
+    __tablename__ = "user_favorites"
+    __table_args__ = (UniqueConstraint("user_id", "title_id", name="uq_user_favorite"),)
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    title_id = Column(Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    user = relationship("User", back_populates="favorites")
+    title = relationship("Title")
+
+
 class UserReadProgress(Base):
     __tablename__ = "user_read_progress"
 
@@ -157,23 +172,54 @@ class UserReadProgress(Base):
 
 class Comment(Base):
     __tablename__ = "comments"
+    __table_args__ = (
+        CheckConstraint(
+            "(title_id IS NOT NULL AND chapter_id IS NULL) OR "
+            "(title_id IS NULL AND chapter_id IS NOT NULL)",
+            name="ck_comment_exactly_one_target",
+        ),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
-    title_id = Column(Integer, ForeignKey("titles.id"), nullable=False)
+    title_id = Column(Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=True)
+    chapter_id = Column(Integer, ForeignKey("chapters.id", ondelete="CASCADE"), nullable=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     text = Column(Text, nullable=False)
     parent_id = Column(Integer, ForeignKey("comments.id"), nullable=True)
     likes_count = Column(Integer, default=0)
+    dislikes_count = Column(Integer, default=0)
+    is_spoiler = Column(Boolean, default=False, nullable=False)
+    is_deleted = Column(Boolean, default=False, nullable=False)
+    edited_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     title = relationship("Title", back_populates="comments")
     user = relationship("User", back_populates="comments")
     replies = relationship("Comment", back_populates="parent", cascade="all, delete-orphan")
     parent = relationship("Comment", back_populates="replies", remote_side=[id])
+    reactions = relationship("CommentReaction", back_populates="comment", cascade="all, delete-orphan")
+
+
+class CommentReaction(Base):
+    __tablename__ = "comment_reactions"
+    __table_args__ = (
+        UniqueConstraint("user_id", "comment_id", name="uq_comment_reaction"),
+        CheckConstraint("value IN (-1, 1)", name="ck_comment_reaction_value"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    comment_id = Column(Integer, ForeignKey("comments.id", ondelete="CASCADE"), nullable=False, index=True)
+    value = Column(Integer, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    user = relationship("User", back_populates="comment_reactions")
+    comment = relationship("Comment", back_populates="reactions")
 
 
 class UserRating(Base):
     __tablename__ = "user_ratings"
+    __table_args__ = (UniqueConstraint("user_id", "title_id", name="uq_user_rating"),)
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)

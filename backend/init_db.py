@@ -34,6 +34,38 @@ async def create_tables():
             "ALTER TABLE titles ADD COLUMN IF NOT EXISTS "
             "chapter_counts_by_language JSON NOT NULL DEFAULT '{}'::json"
         ))
+        await conn.execute(text("ALTER TABLE comments ALTER COLUMN title_id DROP NOT NULL"))
+        await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS chapter_id INTEGER REFERENCES chapters(id) ON DELETE CASCADE"))
+        await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS dislikes_count INTEGER NOT NULL DEFAULT 0"))
+        await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS is_spoiler BOOLEAN NOT NULL DEFAULT false"))
+        await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false"))
+        await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ"))
+        await conn.execute(text("""
+            DO $$ BEGIN
+                ALTER TABLE comments ADD CONSTRAINT ck_comment_exactly_one_target
+                CHECK ((title_id IS NOT NULL AND chapter_id IS NULL)
+                    OR (title_id IS NULL AND chapter_id IS NOT NULL));
+            EXCEPTION WHEN duplicate_object THEN NULL;
+            END $$
+        """))
+        await conn.execute(text("""
+            DO $$ BEGIN
+                ALTER TABLE comment_reactions ADD CONSTRAINT ck_comment_reaction_value
+                CHECK (value IN (-1, 1));
+            EXCEPTION WHEN duplicate_object THEN NULL;
+            END $$
+        """))
+        await conn.execute(text("""
+            DELETE FROM user_ratings AS older
+            USING user_ratings AS newer
+            WHERE older.user_id = newer.user_id
+              AND older.title_id = newer.title_id
+              AND older.id < newer.id
+        """))
+        await conn.execute(text("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_user_rating
+            ON user_ratings (user_id, title_id)
+        """))
         # Preserve already downloaded chapters when introducing aggregate
         # counters: existing Docker volumes should become exact immediately.
         await conn.execute(text("""

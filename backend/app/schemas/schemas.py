@@ -223,20 +223,38 @@ class LibraryResponse(BaseModel):
 # --- Comment Schemas ---
 
 class CommentCreate(BaseModel):
-    title_id: int
-    text: str
+    title_id: Optional[int] = None
+    text: str = Field(min_length=1, max_length=5000)
     parent_id: Optional[int] = None
+    is_spoiler: bool = False
+
+
+class CommentUpdate(BaseModel):
+    text: str = Field(min_length=1, max_length=5000)
+    is_spoiler: bool = False
+
+
+class CommentReactionUpdate(BaseModel):
+    value: int
 
 
 class CommentResponse(BaseModel):
     id: int
-    title_id: int
+    title_id: Optional[int]
+    chapter_id: Optional[int]
     user_id: int
     text: str
     parent_id: Optional[int]
     likes_count: int
+    dislikes_count: int
+    score: int
+    my_reaction: Optional[int] = None
+    is_spoiler: bool
+    is_deleted: bool
+    edited_at: Optional[datetime]
     created_at: datetime
     username: str
+    replies: list["CommentResponse"] = Field(default_factory=list)
 
     class Config:
         from_attributes = True

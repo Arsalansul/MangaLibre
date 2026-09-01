@@ -9,6 +9,10 @@ import type {
   Comment,
   ChapterPages,
   LibraryStatus,
+  FavoriteState,
+  RatingSummary,
+  UserRating,
+  CommentReactionState,
 } from "@/types/types";
 
 // Browser → localhost:8000, SSR (inside container) → backend:8000
@@ -224,23 +228,86 @@ export async function removeFromLibrary(libraryId: number): Promise<void> {
   await api.delete(`/api/library/${libraryId}`);
 }
 
+export async function fetchFavorites(): Promise<Title[]> {
+  const { data } = await api.get<Title[]>("/api/library/favorites");
+  return data;
+}
+
+export async function fetchFavoriteState(titleId: number): Promise<FavoriteState> {
+  const { data } = await api.get<FavoriteState>(`/api/library/favorites/${titleId}`);
+  return data;
+}
+
+export async function addFavorite(titleId: number): Promise<FavoriteState> {
+  const { data } = await api.put<FavoriteState>(`/api/library/favorites/${titleId}`);
+  return data;
+}
+
+export async function removeFavorite(titleId: number): Promise<void> {
+  await api.delete(`/api/library/favorites/${titleId}`);
+}
+
 // ─── Ratings ───
 
-export async function rateTitle(titleId: number, score: number): Promise<void> {
-  await api.post(`/api/ratings/${titleId}`, null, { params: { score } });
+export async function fetchRatingSummary(titleId: number): Promise<RatingSummary> {
+  const { data } = await api.get<RatingSummary>(`/api/ratings/${titleId}`);
+  return data;
+}
+
+export async function fetchUserRating(titleId: number): Promise<UserRating> {
+  const { data } = await api.get<UserRating>(`/api/ratings/user/${titleId}`);
+  return data;
+}
+
+export async function rateTitle(titleId: number, score: number): Promise<RatingSummary> {
+  const { data } = await api.post<RatingSummary>(`/api/ratings/${titleId}`, null, { params: { score } });
+  return data;
 }
 
 // ─── Comments ───
 
-export async function fetchComments(titleId: number): Promise<Comment[]> {
-  const { data } = await api.get<Comment[]>(`/api/social/titles/${titleId}/comments`);
+export type CommentSort = "newest" | "popular";
+export type CommentTarget = { type: "title"; id: number } | { type: "chapter"; id: number };
+
+function commentPath(target: CommentTarget) {
+  return target.type === "title"
+    ? `/api/social/titles/${target.id}/comments`
+    : `/api/social/chapters/${target.id}/comments`;
+}
+
+export async function fetchComments(titleId: number, sort: CommentSort = "newest"): Promise<Comment[]> {
+  const { data } = await api.get<Comment[]>(`/api/social/titles/${titleId}/comments`, { params: { sort } });
+  return data;
+}
+
+export async function fetchTargetComments(target: CommentTarget, sort: CommentSort = "newest"): Promise<Comment[]> {
+  const { data } = await api.get<Comment[]>(commentPath(target), { params: { sort } });
   return data;
 }
 
 export async function addComment(titleId: number, text: string): Promise<Comment> {
-  const { data } = await api.post<Comment>(`/api/social/titles/${titleId}/comments`, {
-    title_id: titleId,
-    text,
-  });
+  return createComment({ type: "title", id: titleId }, { text });
+}
+
+export async function createComment(target: CommentTarget, payload: { text: string; parent_id?: number; is_spoiler?: boolean }): Promise<Comment> {
+  const { data } = await api.post<Comment>(commentPath(target), payload);
   return data;
+}
+
+export async function editComment(commentId: number, payload: { text: string; is_spoiler: boolean }): Promise<Comment> {
+  const { data } = await api.patch<Comment>(`/api/social/comments/${commentId}`, payload);
+  return data;
+}
+
+export async function deleteComment(commentId: number): Promise<void> {
+  await api.delete(`/api/social/comments/${commentId}`);
+}
+
+export async function reactToComment(commentId: number, value: 1 | -1): Promise<CommentReactionState> {
+  const { data } = await api.put<CommentReactionState>(`/api/social/comments/${commentId}/reaction`, { value });
+  return data;
+}
+
+export async function removeCommentReaction(commentId: number): Promise<void> {
+  await api.delete(`/api/social/comments/${commentId}/reaction`);
 }

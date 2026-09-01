@@ -3,13 +3,14 @@ import { Header } from "@/components/header";
 import { LocalizedTitle } from "@/components/localized-title";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchTitle, fetchTitleChapters, fetchComments } from "@/lib/api";
-import { Star } from "lucide-react";
 import { TYPE_LABELS, STATUS_LABELS } from "@/types/types";
 import { AddToLibraryButton } from "@/components/add-to-library-button";
+import { FavoriteButton } from "@/components/favorite-button";
+import { TitleRating } from "@/components/title-rating";
 import { ChapterList } from "@/components/chapter-list";
 import { UiText } from "@/components/ui-text";
 import { UiMetadataValue } from "@/components/ui-metadata-value";
-import { UiDate } from "@/components/ui-date";
+import { CommentsSection } from "@/components/comments-section";
 import styles from "./title-page.module.css";
 
 export const dynamic = "force-dynamic";
@@ -77,14 +78,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
             </div>
 
             {/* Rating */}
-            <div className="flex items-center gap-3 mb-4">
-              <div className="flex items-center gap-1">
-                <Star className="w-5 h-5 text-yellow-400 fill-yellow-400" />
-                <span className="text-yellow-400 text-xl font-bold">{title.rating.toFixed(1)}</span>
-                <span className="text-muted-foreground text-sm">/ 10</span>
-              </div>
-              <span className="text-muted-foreground text-sm">({title.rating_count} <UiText ru="оценок" en="ratings" />)</span>
-            </div>
+            <div className="mb-4"><TitleRating titleId={title.id} initialAverage={title.rating} initialVotes={title.rating_count} /></div>
 
             {/* Actions */}
             <div className="flex flex-wrap gap-3 mb-6">
@@ -99,6 +93,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
                 </Link>
               )}
               <AddToLibraryButton titleId={title.id} />
+              <FavoriteButton titleId={title.id} />
             </div>
 
             {/* Description */}
@@ -147,25 +142,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
           </TabsContent>
 
           <TabsContent value="comments" className="mt-4">
-            {comments.length > 0 ? (
-              <div className="space-y-3">
-                {comments.map((c) => (
-                  <div key={c.id} className="p-3 rounded-md bg-muted/40">
-                    <div className="flex items-center gap-2 mb-1 text-sm">
-                      <span className="font-medium text-primary">{c.username}</span>
-                      <span className="text-xs text-muted-foreground">
-                        <UiDate value={c.created_at} />
-                      </span>
-                    </div>
-                    <p className="text-sm">{c.text}</p>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="text-center py-12 text-muted-foreground">
-                <p><UiText ru="Комментариев пока нет" en="No comments yet" /></p>
-              </div>
-            )}
+            <CommentsSection target={{ type: "title", id: title.id }} initialComments={comments} />
           </TabsContent>
         </Tabs>
       </main>

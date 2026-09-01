@@ -1,0 +1,64 @@
+.section { --ink:#e8e4dc; --muted:#96928a; --surface:#101311; --line:rgba(255,255,255,.1); --accent:#d33b31; color:var(--ink); max-width:54rem; padding:2rem 0 4rem; }
+.headingRow { display:flex; align-items:end; justify-content:space-between; gap:1.5rem; margin-bottom:1.5rem; }
+.headingRow h2 { font-size:clamp(1.6rem,3vw,2.25rem); font-weight:600; letter-spacing:-.03em; }
+.headingRow p { margin-top:.3rem; color:var(--muted); font-size:.82rem; }
+.sort { display:flex; border-bottom:1px solid var(--line); }
+.sort button { padding:.65rem .8rem; color:var(--muted); font-size:.78rem; text-transform:uppercase; letter-spacing:.08em; transition:color .18s,border-color .18s; border-bottom:2px solid transparent; }
+.sort button[aria-pressed="true"] { color:var(--ink); border-color:var(--accent); }
+.composer { border:1px solid var(--line); background:var(--surface); }
+.composer textarea,.editor textarea,.replyComposer textarea { width:100%; resize:vertical; background:transparent; padding:1rem; color:var(--ink); outline:none; line-height:1.6; }
+.composer textarea::placeholder,.editor textarea::placeholder,.replyComposer textarea::placeholder { color:#706d67; }
+.composer:focus-within,.editor:focus-within,.replyComposer:focus-within { outline:2px solid color-mix(in srgb,var(--accent) 70%,transparent); outline-offset:2px; }
+.composerBar { min-height:3.25rem; display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:.55rem .7rem .55rem 1rem; border-top:1px solid var(--line); }
+.composerBar label,.replyComposer label { display:flex; align-items:center; gap:.5rem; color:var(--muted); font-size:.78rem; cursor:pointer; }
+.composerBar label svg { width:1rem; }
+.composerBar button,.replyComposer button:last-child,.editor button:last-child { display:flex; align-items:center; gap:.5rem; min-height:2.3rem; background:var(--accent); padding:0 1rem; color:white; font-size:.8rem; font-weight:600; }
+.composerBar button svg { width:.9rem; }
+.composerBar button:disabled,.replyComposer button:disabled { opacity:.45; cursor:not-allowed; }
+.thread { margin-top:2.2rem; }
+.comment { padding:1.4rem 0; border-top:1px solid var(--line); }
+.comment header { display:flex; align-items:center; gap:.75rem; }
+.comment header div { display:flex; flex-direction:column; gap:.12rem; }
+.comment header strong { font-size:.88rem; }
+.comment header time { color:var(--muted); font-size:.7rem; }
+.avatar { width:2.25rem; height:2.25rem; display:grid; place-items:center; background:#27241f; color:#e9c9ae; font-family:Georgia,serif; }
+.body,.deleted { max-width:72ch; margin:.9rem 0 .8rem 3rem; white-space:pre-wrap; color:#d4d0c8; font-size:.9rem; line-height:1.65; }
+.body small { margin-left:.55rem; color:var(--muted); font-size:.68rem; font-style:italic; }
+.deleted { color:var(--muted); font-style:italic; }
+.actions { display:flex; flex-wrap:wrap; align-items:center; gap:.25rem; margin-left:2.65rem; }
+.actions button { display:flex; align-items:center; gap:.35rem; min-height:2rem; padding:0 .45rem; color:var(--muted); font-size:.72rem; }
+.actions button:hover,.actions button[aria-pressed="true"] { color:var(--accent); }
+.actions svg { width:.85rem; height:.85rem; }
+.spoiler { display:flex; width:calc(100% - 3rem); max-width:42rem; align-items:center; gap:.8rem; margin:.9rem 0 .8rem 3rem; padding:1rem; border:1px dashed #575149; color:var(--muted); text-align:left; }
+.spoiler svg { width:1.1rem; }
+.spoiler span { display:flex; flex-direction:column; gap:.15rem; font-size:.75rem; }
+.spoiler strong { color:var(--ink); }
+.replies { margin:.8rem 0 0 3rem; padding-left:1.25rem; border-left:1px solid var(--line); }
+.reply { padding:.95rem 0; }
+.replyComposer,.editor { margin:.8rem 0 .8rem 3rem; border:1px solid var(--line); background:var(--surface); }
+.replyComposer>div,.editor>div { display:flex; align-items:center; justify-content:flex-end; gap:.65rem; padding:.5rem .65rem; border-top:1px solid var(--line); }
+.replyComposer label { margin-right:auto; }
+.replyComposer button,.editor button { min-height:2rem; padding:0 .65rem; color:var(--muted); font-size:.75rem; }
+.empty { display:grid; justify-items:center; padding:3.5rem 1rem; color:var(--muted); text-align:center; }
+.empty svg { width:2rem; height:2rem; margin-bottom:1rem; opacity:.5; }
+.empty p { color:var(--ink); font-size:1rem; }
+.empty span { margin-top:.35rem; font-size:.8rem; }
+.loading { display:flex; justify-content:center; gap:.45rem; padding:4rem; }
+.loading span { width:.35rem; height:.35rem; background:var(--accent); animation:pulse 1s ease-in-out infinite; }
+.loading span:nth-child(2){animation-delay:.15s}.loading span:nth-child(3){animation-delay:.3s}
+.error { margin:1rem 0; color:#ff8d86; font-size:.8rem; }
+.overlay { position:fixed; inset:0; z-index:90; background:rgba(3,5,4,.78); animation:fade .18s ease-out; }
+.dialog { position:fixed; left:50%; top:50%; z-index:91; width:min(92vw,29rem); transform:translate(-50%,-50%); border:1px solid #3c3832; background:#111310; padding:2rem; color:#e8e4dc; box-shadow:0 24px 80px rgba(0,0,0,.5); }
+.dialog h2 { padding-right:2rem; font:600 1.75rem/1.15 Georgia,serif; letter-spacing:-.02em; }
+.dialog p { margin-top:.8rem; color:#aaa69e; font-size:.9rem; line-height:1.6; }
+.dialog>div { display:flex; gap:.7rem; margin-top:1.6rem; }
+.dialog a { display:flex; min-height:2.7rem; align-items:center; justify-content:center; padding:0 1rem; border:1px solid #514b43; font-size:.82rem; }
+.dialog a:first-child { border-color:var(--accent); background:var(--accent); color:white; }
+.close { position:absolute; right:.85rem; top:.85rem; display:grid; width:2rem; height:2rem; place-items:center; color:#8e8a82; }
+.close svg { width:1rem; }
+.reader { --surface:#0b0d0c; background:#090b0a; padding:3rem clamp(1rem,4vw,3rem) 8rem; }
+.reader.section { max-width:none; }
+@keyframes pulse{0%,100%{opacity:.25;transform:translateY(0)}50%{opacity:1;transform:translateY(-3px)}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@media (max-width:640px){.headingRow{align-items:start;flex-direction:column}.sort{width:100%}.sort button{flex:1}.composerBar{align-items:stretch;flex-direction:column}.composerBar button{justify-content:center}.body,.deleted,.spoiler,.replyComposer,.editor{margin-left:0;width:100%}.actions{margin-left:-.35rem}.replies{margin-left:.5rem;padding-left:.8rem}.dialog>div{flex-direction:column}}
+@media (prefers-reduced-motion:reduce){.overlay,.loading span{animation:none}}

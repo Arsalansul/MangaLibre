@@ -70,15 +70,47 @@ export interface LibraryEntry {
   title: Title;
 }
 
+export interface FavoriteState {
+  title_id: number;
+  is_favorite: boolean;
+}
+
+export interface RatingSummary {
+  title_id: number;
+  average_score: number | null;
+  total_votes: number;
+  user_score?: number | null;
+}
+
+export interface UserRating {
+  title_id: number;
+  score: number | null;
+}
+
 export interface Comment {
   id: number;
-  title_id: number;
+  title_id: number | null;
+  chapter_id: number | null;
   user_id: number;
   text: string;
   parent_id: number | null;
+  is_spoiler: boolean;
+  is_deleted: boolean;
   likes_count: number;
+  dislikes_count: number;
+  score: number;
+  my_reaction: 1 | -1 | null;
+  edited_at: string | null;
   created_at: string;
   username: string;
+  replies: Comment[];
+}
+
+export interface CommentReactionState {
+  comment_id: number;
+  value: 1 | -1;
+  likes_count: number;
+  dislikes_count: number;
 }
 
 export interface ChapterPages {

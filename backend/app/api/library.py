@@ -6,8 +6,8 @@ from typing import List
 
 from app.database.session import get_db
 from app.core.auth import get_current_user
-from app.models.models import User, UserLibrary, Title, UserReadProgress, Chapter
-from app.schemas.schemas import LibraryCreate, LibraryUpdate, LibraryResponse
+from app.models.models import User, UserFavorite, UserLibrary, Title, UserReadProgress, Chapter
+from app.schemas.schemas import LibraryCreate, LibraryUpdate, LibraryResponse, TitleResponse
 
 router = APIRouter()
 
@@ -16,6 +16,47 @@ _LIBRARY_LOAD_OPTIONS = (
     selectinload(UserLibrary.title).selectinload(Title.genres),
     selectinload(UserLibrary.title).selectinload(Title.authors),
 )
+
+
+@router.get("/favorites", response_model=List[TitleResponse])
+async def get_favorites(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    result = await db.execute(
+        select(Title).join(UserFavorite, UserFavorite.title_id == Title.id)
+        .where(UserFavorite.user_id == current_user.id)
+        .options(selectinload(Title.genres), selectinload(Title.authors))
+        .order_by(UserFavorite.created_at.desc())
+    )
+    return result.scalars().all()
+
+
+@router.get("/favorites/{title_id}")
+async def get_favorite(title_id: int, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    favorite = await db.scalar(select(UserFavorite.id).where(
+        UserFavorite.user_id == current_user.id, UserFavorite.title_id == title_id))
+    return {"title_id": title_id, "is_favorite": favorite is not None}
+
+
+@router.put("/favorites/{title_id}")
+async def add_favorite(title_id: int, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    # Locking the title serializes duplicate requests for the same user/title;
+    # the database unique constraint remains the final integrity boundary.
+    if not await db.scalar(select(Title.id).where(Title.id == title_id).with_for_update()):
+        raise HTTPException(404, "Тайтл не найден")
+    favorite = await db.scalar(select(UserFavorite).where(
+        UserFavorite.user_id == current_user.id, UserFavorite.title_id == title_id))
+    if not favorite:
+        db.add(UserFavorite(user_id=current_user.id, title_id=title_id))
+        await db.commit()
+    return {"title_id": title_id, "is_favorite": True}
+
+
+@router.delete("/favorites/{title_id}", status_code=204)
+async def remove_favorite(title_id: int, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    favorite = await db.scalar(select(UserFavorite).where(
+        UserFavorite.user_id == current_user.id, UserFavorite.title_id == title_id))
+    if favorite:
+        await db.delete(favorite)
+        await db.commit()
 
 
 @router.get("/", response_model=List[LibraryResponse])
