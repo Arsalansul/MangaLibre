@@ -42,7 +42,7 @@ class SyncService:
         attributes = manga_data.get("attributes", {})
 
         # Title: prefer ru, then en, then first available
-        title_dict = attributes.get("title", {})
+        title_dict = dict(attributes.get("title", {}))
         title = title_dict.get("ru") or title_dict.get("en") or ""
         if not title and title_dict:
             title = list(title_dict.values())[0]
@@ -53,6 +53,10 @@ class SyncService:
         for alt in alt_titles_raw:
             for lang, val in alt.items():
                 alt_titles.append(val)
+                # MangaDex often keeps translations (including Russian) only
+                # in altTitles. Preserve the first canonical value per language
+                # so display and catalog filtering use the complete title set.
+                title_dict.setdefault(lang, val)
 
         # Description
         description_dict = attributes.get("description", {})
@@ -95,6 +99,7 @@ class SyncService:
         return {
             "mangadex_id": manga_data.get("id"),
             "title": title,
+            "localized_titles": title_dict,
             "alt_titles": alt_titles,
             "description": description,
             "status": status_map.get(status, "ongoing"),
@@ -227,9 +232,7 @@ class SyncService:
             raise
         return count
 
-    async def _fetch_all_chapters(
-        self, manga_id: str, language: str, *, fresh: bool = True
-    ) -> List[Dict[str, Any]]:
+    async def _fetch_all_chapters(self, manga_id: str, language: str) -> List[Dict[str, Any]]:
         """Fetch a complete feed within MangaDex's 100-record page limit."""
         result: List[Dict[str, Any]] = []
         offset = 0
@@ -241,7 +244,6 @@ class SyncService:
                 order={"chapter": "asc"},
                 limit=page_limit,
                 offset=offset,
-                fresh=fresh,
             )
             page = data.get("data", [])
             result.extend(page)
@@ -274,9 +276,12 @@ class SyncService:
             attributes = ch_data.get("attributes", {})
             mangadex_ch_id = ch_data.get("id")
 
-            # Главы с внешними ссылками (webnovel, tappytoon и т.п.) не имеют
-            # страниц на MangaDex — такие главы нельзя открыть в читалке.
-            if not attributes.get("pages"):
+            # Licensed chapters often have no MangaDex pages but do provide a
+            # publisher URL (for example MangaPlus). Preserve those entries so
+            # they can be opened externally. Truly unavailable placeholders are
+            # still omitted.
+            external_url = attributes.get("externalUrl")
+            if not attributes.get("pages") and not external_url:
                 continue
 
             key = (attributes.get("volume"), attributes.get("chapter") or "0")
@@ -294,6 +299,9 @@ class SyncService:
                 chapter_name_attr = attributes.get("title") or None
                 if existing_chapter and chapter_name_attr and existing_chapter.name != chapter_name_attr:
                     existing_chapter.name = chapter_name_attr
+                if existing_chapter:
+                    existing_chapter.pages_count = attributes.get("pages", 0)
+                    existing_chapter.external_url = external_url
                 continue
 
             result = await self.db.execute(
@@ -307,6 +315,8 @@ class SyncService:
                 # Обновляем название, если оно появилось/изменилось
                 if chapter_name and chapter.name != chapter_name:
                     chapter.name = chapter_name
+                chapter.pages_count = attributes.get("pages", 0)
+                chapter.external_url = external_url
                 continue  # Уже синхронизирован
 
             # Extract translator from relationships
@@ -326,6 +336,7 @@ class SyncService:
                 language=attributes.get("translatedLanguage", "ru"),
                 pages_count=attributes.get("pages", 0),
                 hash=attributes.get("hash"),
+                external_url=external_url,
             )
             self.db.add(chapter)
             count += 1

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Header } from "@/components/header";
+import { LocalizedTitle } from "@/components/localized-title";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchTitle, fetchTitleChapters, fetchComments } from "@/lib/api";
 import { Star } from "lucide-react";
@@ -49,7 +50,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
 
           {/* Info */}
           <div className="flex-1">
-            <h1 className="text-2xl sm:text-3xl font-bold mb-2">{title.title}</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold mb-2"><LocalizedTitle title={title} /></h1>
             {title.alt_titles?.length > 0 && (
               <p className="text-muted-foreground text-sm mb-4">{title.alt_titles[0]}</p>
             )}
@@ -85,7 +86,9 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
             <div className="flex flex-wrap gap-3 mb-6">
               {chapters.length > 0 && (
                 <Link
-                  href={`/read/${title.id}/${chapters[0].id}`}
+                  href={chapters[0].external_url || `/read/${title.id}/${chapters[0].id}`}
+                  target={chapters[0].external_url ? "_blank" : undefined}
+                  rel={chapters[0].external_url ? "noopener noreferrer" : undefined}
                   className="btn btn-primary"
                 >
                   📖 Читать с начала

@@ -2,7 +2,7 @@
 import asyncio
 import logging
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.database.session import engine, async_session
 from app.models.models import Base, Genre
@@ -14,6 +14,15 @@ logger = logging.getLogger(__name__)
 async def create_tables():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # create_all does not add columns to an existing Docker volume. Keep the
+        # lightweight development startup compatible with pre-migration data.
+        await conn.execute(text(
+            "ALTER TABLE chapters ADD COLUMN IF NOT EXISTS external_url VARCHAR"
+        ))
+        await conn.execute(text(
+            "ALTER TABLE titles ADD COLUMN IF NOT EXISTS "
+            "localized_titles JSON NOT NULL DEFAULT '{}'::json"
+        ))
     logger.info("Таблицы созданы")
 
 

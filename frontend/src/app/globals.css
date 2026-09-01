@@ -4,42 +4,161 @@
 
 @layer base {
   :root {
-    --background: #0f0f1a;
-    --foreground: #cdd6f4;
+    color-scheme: dark;
+    --background: #0e1512;
+    --foreground: #e9e7d9;
+    --primary: #a23a25;
+    --primary-foreground: #fff8ec;
+    --secondary: #242722;
+    --secondary-foreground: #e9e7d9;
+    --card: #151a17;
+    --card-foreground: #e9e7d9;
+    --sidebar: #101512;
+    --sidebar-foreground: #e9e7d9;
+    --muted: #252a26;
+    --muted-foreground: #aaa99f;
+    --border: #3e3b34;
+    --paper: #e7e1d2;
+    --paper-ink: #171713;
+    --focus: #d56447;
   }
 
   * {
     @apply border-border;
+    scrollbar-color: #5a5045 #101512;
+    scrollbar-width: thin;
   }
 
   body {
     @apply bg-background text-foreground;
-    font-family: 'Inter', system-ui, sans-serif;
+    min-width: 320px;
+    font-family: "PT Sans", "Segoe UI", sans-serif;
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
   }
 
   a {
-    @apply text-primary hover:text-primary/80 transition-colors;
+    @apply transition-colors;
+    text-underline-offset: 0.2em;
+  }
+
+  ::selection {
+    background: #a23a25;
+    color: #fff8ec;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 3px;
+  }
+
+  h1, h2, h3, .display-type {
+    font-family: "Amethysta", "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+    letter-spacing: -0.025em;
+  }
+
+  html {
+    background: var(--background);
+  }
+
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: #101512;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: #5a5045;
+    border: 3px solid #101512;
   }
 }
 
 @layer components {
   .card {
-    @apply bg-card rounded-lg border border-border overflow-hidden;
+    @apply overflow-hidden bg-card;
+    border-radius: 2px;
   }
 
   .btn {
-    @apply px-4 py-2 rounded-md font-medium transition-colors cursor-pointer;
+    @apply cursor-pointer px-4 py-2 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+    border-radius: 2px;
   }
 
   .btn-primary {
-    @apply bg-primary text-primary-foreground hover:bg-primary/90;
+    @apply bg-primary text-primary-foreground hover:bg-[#b94a31];
   }
 
   .btn-secondary {
-    @apply bg-secondary text-secondary-foreground hover:bg-secondary/90;
+    @apply border border-border bg-secondary text-secondary-foreground hover:border-[#726658];
   }
 
   .input {
-    @apply bg-muted border border-border rounded-md px-3 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary;
+    @apply border border-border bg-[#111613] px-3 py-2 text-foreground placeholder:text-muted-foreground focus:border-[#8c7966] focus:outline-none;
+    border-radius: 2px;
+  }
+
+  .site-header {
+    background: rgba(12, 18, 15, 0.97);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .brand-mark {
+    color: var(--foreground);
+    font-family: "Amethysta", "Iowan Old Style", Georgia, serif;
+    font-size: 1.5rem;
+    letter-spacing: -0.025em;
+    white-space: nowrap;
+  }
+
+  .brand-mark span {
+    color: var(--primary);
+  }
+
+  .nav-link {
+    color: #c8c5b8;
+    position: relative;
+  }
+
+  .nav-link:hover {
+    color: #fff8ec;
+  }
+
+  .header-action {
+    @apply flex items-center gap-2 px-2 py-2 text-sm text-[#c8c5b8] hover:text-[#fff8ec];
+  }
+
+  .language-select {
+    align-items: center;
+    gap: 0.6rem;
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+  }
+
+  .language-select select {
+    min-width: 7.5rem;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    background: #111613;
+    color: var(--foreground);
+    padding: 0.45rem 1.8rem 0.45rem 0.65rem;
+  }
+
+  .mobile-navigation {
+    border-top: 1px solid var(--border);
+    background: #0c120f;
+    padding: 1rem;
+  }
+
+  .mobile-navigation nav {
+    display: grid;
+    gap: 0.25rem;
+    margin-bottom: 1rem;
+  }
+
+  .mobile-navigation nav a {
+    @apply flex items-center gap-2 px-2 py-2 text-sm text-foreground;
   }
 }

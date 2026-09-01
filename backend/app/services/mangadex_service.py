@@ -254,12 +254,11 @@ class MangaDexService:
         offset: int = 0,
         translated_language: Optional[List[str]] = None,
         order: Optional[Dict[str, str]] = None,
-        fresh: bool = False,
     ) -> Dict[str, Any]:
-        """Получить список глав для тайтла.
+        """Получить актуальную страницу feed глав.
 
-        ``fresh`` bypasses Redis reads for an explicit refresh, but still replaces
-        the cached page after a successful MangaDex response.
+        Feed намеренно не кешируется в Redis: PostgreSQL уже хранит последний
+        успешный снимок, а Redis между ним и MangaDex делал refresh устаревшим.
         """
         if not 1 <= limit <= 100:
             raise ValueError("MangaDex chapter page limit must be between 1 and 100")
@@ -279,18 +278,7 @@ class MangaDexService:
 
         params = self._build_params(raw_params)
 
-        cache_key = self._cache_key(f"/manga/{manga_id}/feed", params)
-        if not fresh:
-            cached = await self._cache_get_json(cache_key)
-            if cached is not None:
-                return cached
-
-        data = await self._request_json(f"/manga/{manga_id}/feed", params)
-
-        # Feeds change frequently. Keep ordinary readers reasonably fresh even
-        # when they do not request an explicit cache bypass.
-        await self._cache_set(cache_key, json.dumps(data), ttl=min(self.cache_ttl, 300))
-        return data
+        return await self._request_json(f"/manga/{manga_id}/feed", params)
 
     async def search_manga(self, title: str) -> Dict[str, Any]:
         """Поиск манги по названию"""
@@ -318,7 +306,8 @@ class MangaDexService:
 
     async def get_chapter_pages(self, chapter_id: str) -> Dict[str, Any]:
         """Получить URL сервера и список файлов страниц главы (MangaDex at-home)"""
-        cache_key = f"mangadex:at-home:{chapter_id}"
+        # Versioned key avoids reusing entries written with the former 15-minute TTL.
+        cache_key = f"mangadex:at-home:v2:{chapter_id}"
         cached = await self._cache_get_json(cache_key)
         if cached is not None:
             return cached
@@ -327,7 +316,7 @@ class MangaDexService:
 
         # At-home hosts are ephemeral; keep this cache much shorter than
         # catalog metadata so readers do not retain a stale image server.
-        await self._cache_set(cache_key, json.dumps(data), ttl=min(self.cache_ttl, 900))
+        await self._cache_set(cache_key, json.dumps(data), ttl=min(self.cache_ttl, 60))
         return data
 
     async def close(self):

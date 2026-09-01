@@ -32,6 +32,7 @@ class AuthorResponse(AuthorBase):
 class TitleCreate(BaseModel):
     mangadex_id: str
     title: str
+    localized_titles: dict[str, str] = {}
     alt_titles: Optional[List[str]] = []
     description: Optional[str] = None
     cover_image: Optional[str] = None
@@ -57,6 +58,7 @@ class TitleResponse(BaseModel):
     id: int
     mangadex_id: str
     title: str
+    localized_titles: dict[str, str] = {}
     alt_titles: List[str]
     description: Optional[str]
     cover_image: Optional[str]
@@ -89,6 +91,7 @@ class ChapterCreate(BaseModel):
     language: str = "ru"
     pages_count: int = 0
     hash: Optional[str] = None
+    external_url: Optional[str] = None
 
 
 class ChapterResponse(BaseModel):
@@ -101,6 +104,7 @@ class ChapterResponse(BaseModel):
     translator: Optional[str]
     language: str
     pages_count: int
+    external_url: Optional[str] = None
 
     class Config:
         from_attributes = True

@@ -1,47 +1,41 @@
+"use client";
+
 import Link from "next/link";
 import { Star } from "lucide-react";
 import type { Title } from "@/types/types";
 import { TYPE_LABELS } from "@/types/types";
+import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
 
-interface TitleCardProps {
-  title: Title;
-}
+interface TitleCardProps { title: Title; featured?: boolean }
 
-export function TitleCard({ title }: TitleCardProps) {
-  const cover = title.cover_image || `https://placehold.co/300x420/1e1e2e/f97316?text=No+Cover`;
+export function TitleCard({ title, featured = false }: TitleCardProps) {
+  const language = useTitleLanguage((state) => state.language);
+  const displayTitle = getLocalizedTitle(title, language);
+  const cover = title.cover_image || "https://placehold.co/600x840/171917/b8aa93?text=WebManga";
   const typeLabel = title.type ? TYPE_LABELS[title.type] ?? title.type : "Манга";
-  const genre = title.genres?.[0]?.name ?? "";
+  const genre = title.genres?.[0]?.name ?? typeLabel;
 
   return (
-    <Link href={`/title/${title.id}`} className="group block">
-      <div className="card hover:border-primary/50 transition-all duration-200 hover:shadow-lg hover:shadow-primary/10">
-        {/* Cover */}
-        <div className="relative aspect-[3/4] overflow-hidden">
-          <img
-            src={cover}
-            alt={title.title}
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-            loading="lazy"
-          />
-          {/* Rating badge */}
-          <div className="absolute top-2 left-2 bg-black/70 backdrop-blur-sm rounded px-1.5 py-0.5 flex items-center gap-1">
-            <Star className="w-3 h-3 text-yellow-400 fill-yellow-400" />
-            <span className="text-xs font-bold text-yellow-400">{title.rating.toFixed(1)}</span>
-          </div>
-          {/* Type badge */}
-          <div className="absolute top-2 right-2 bg-primary/90 rounded px-1.5 py-0.5">
-            <span className="text-xs font-bold text-white">{typeLabel}</span>
-          </div>
+    <Link
+      href={`/title/${title.id}`}
+      className={`group block min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c4534d] focus-visible:ring-offset-4 focus-visible:ring-offset-[#101211] ${featured ? "col-span-2 row-span-2" : ""}`}
+    >
+      <article>
+        <div className={`relative overflow-hidden bg-[#191b19] ${featured ? "aspect-[4/5] sm:aspect-[3/4]" : "aspect-[3/4]"}`}>
+          <img src={cover} alt={`Обложка «${displayTitle}»`} className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.025]" loading="lazy" />
+          <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/80 to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100" aria-hidden="true" />
+          {title.rating > 0 && (
+            <div className="absolute left-2 top-2 flex items-center gap-1 bg-[#111310]/90 px-2 py-1 text-xs font-medium tabular-nums text-[#eadfc9]">
+              <Star className="h-3 w-3 fill-[#b4433e] text-[#b4433e]" aria-hidden="true" />{title.rating.toFixed(1)}
+            </div>
+          )}
+          <span className="absolute right-2 top-2 bg-[#8f302e]/95 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#fff5e6]">{typeLabel}</span>
         </div>
-
-        {/* Info */}
-        <div className="p-2">
-          <h3 className="text-sm font-medium line-clamp-2 leading-tight group-hover:text-primary transition-colors">
-            {title.title}
-          </h3>
-          {genre && <p className="text-xs text-muted-foreground mt-1">{genre}</p>}
+        <div className={featured ? "pt-4" : "pt-3"}>
+          <h2 className={`line-clamp-2 font-serif font-normal leading-tight text-[#e8dfd0] transition-colors group-hover:text-[#c95a54] ${featured ? "text-2xl sm:text-3xl" : "text-base"}`}>{displayTitle}</h2>
+          <p className="mt-1.5 truncate text-xs text-[#8f887d]">{[genre, title.year].filter(Boolean).join(" · ")}</p>
         </div>
-      </div>
+      </article>
     </Link>
   );
 }

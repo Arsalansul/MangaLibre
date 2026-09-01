@@ -28,7 +28,7 @@ def _mock_db():
 
 
 @pytest.mark.asyncio
-async def test_chapter_fetch_paginates_with_cache_bypass():
+async def test_chapter_fetch_paginates_all_feed_pages():
     db = _mock_db()
     sync = SyncService(db)
     first_page = {"data": [{"id": str(i)} for i in range(100)], "total": 101}
@@ -41,7 +41,6 @@ async def test_chapter_fetch_paginates_with_cache_bypass():
         chapters = await sync._fetch_all_chapters("manga-1", "ru")
 
     assert len(chapters) == 101
-    assert get_chapters.await_args_list[0].kwargs["fresh"] is True
     assert get_chapters.await_args_list[1].kwargs["offset"] == 100
 
 
@@ -61,6 +60,39 @@ async def test_sync_requests_english_even_when_russian_feed_is_not_empty():
     assert [call.args[1] for call in sync._fetch_all_chapters.await_args_list] == ["ru", "en"]
     assert db.add.call_count == 2
     db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_sync_keeps_external_chapter_without_mangadex_pages():
+    db = _mock_db()
+    db.execute.return_value = _Result(rows=[])
+    sync = SyncService(db)
+    external = {
+        "id": "external-1",
+        "attributes": {
+            "chapter": "1",
+            "pages": 0,
+            "externalUrl": "https://mangaplus.shueisha.co.jp/viewer/1",
+        },
+    }
+    sync._fetch_all_chapters = AsyncMock(side_effect=[[], [external]])
+
+    assert await sync.sync_chapters("manga-1", 7) == 1
+    saved = db.add.call_args.args[0]
+    assert saved.pages_count == 0
+    assert saved.external_url == external["attributes"]["externalUrl"]
+
+
+@pytest.mark.asyncio
+async def test_sync_skips_unavailable_chapter_without_pages_or_external_url():
+    db = _mock_db()
+    db.execute.return_value = _Result(rows=[])
+    sync = SyncService(db)
+    unavailable = {"id": "missing-1", "attributes": {"chapter": "1", "pages": 0}}
+    sync._fetch_all_chapters = AsyncMock(side_effect=[[], [unavailable]])
+
+    assert await sync.sync_chapters("manga-1", 7) == 0
+    db.add.assert_not_called()
 
 
 @pytest.mark.asyncio

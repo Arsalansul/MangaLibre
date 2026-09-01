@@ -86,7 +86,9 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
           {chapters.map((ch) => (
             <Link
               key={ch.id}
-              href={`/read/${titleId}/${ch.id}`}
+              href={ch.external_url || `/read/${titleId}/${ch.id}`}
+              target={ch.external_url ? "_blank" : undefined}
+              rel={ch.external_url ? "noopener noreferrer" : undefined}
               className="flex items-center justify-between p-3 rounded-md hover:bg-muted transition-colors"
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -103,7 +105,9 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
           {chapters.map((ch) => (
             <Link
               key={ch.id}
-              href={`/read/${titleId}/${ch.id}`}
+              href={ch.external_url || `/read/${titleId}/${ch.id}`}
+              target={ch.external_url ? "_blank" : undefined}
+              rel={ch.external_url ? "noopener noreferrer" : undefined}
               className="card hover:border-primary/50 transition-all p-3 text-center group"
             >
               <div className="text-lg font-bold text-primary group-hover:scale-110 transition-transform">

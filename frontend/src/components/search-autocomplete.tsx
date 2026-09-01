@@ -4,6 +4,7 @@ import { searchTitles } from "@/lib/api";
 import type { Title } from "@/types/types";
 import { Search } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
 
 const MIN_QUERY_LENGTH = 2;
 const DEBOUNCE_MS = 200;
@@ -29,6 +30,7 @@ export function SearchAutocomplete({
   placeholder = "Поиск по названию...",
 }: SearchAutocompleteProps) {
   const listboxId = useId();
+  const titleLanguage = useTitleLanguage((state) => state.language);
   const requestId = useRef(0);
   const [suggestions, setSuggestions] = useState<Title[]>([]);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -156,7 +158,7 @@ export function SearchAutocomplete({
                   onMouseEnter={() => setActiveIndex(index)}
                   onClick={() => choose(title)}
                 >
-                  <span className="block truncate font-medium">{title.title}</span>
+                  <span className="block truncate font-medium">{getLocalizedTitle(title, titleLanguage)}</span>
                   {(title.year || title.type) && (
                     <span className="block text-xs text-muted-foreground">
                       {[title.type, title.year].filter(Boolean).join(" · ")}

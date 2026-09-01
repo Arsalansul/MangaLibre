@@ -28,6 +28,7 @@ def test_extract_title_prefers_russian_and_maps_language_and_content_rating():
     assert extracted == {
         "mangadex_id": "manga-1",
         "title": "Русское",
+        "localized_titles": {"en": "English", "ru": "Русское", "ja-ro": "Romaji"},
         "alt_titles": ["Romaji", "Alternative"],
         "description": "Описание",
         "status": "hiatus",

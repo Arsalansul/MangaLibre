@@ -2,7 +2,8 @@ import logging
 import re
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_
+from sqlalchemy import select, func, and_, or_, cast
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import selectinload
 from typing import Optional, List
 
@@ -26,7 +27,14 @@ async def get_catalog(
     type: Optional[str] = None,
     status: Optional[str] = None,
     genre: Optional[str] = None,
+    tag: Optional[str] = None,
+    year: Optional[int] = Query(None, ge=1900, le=2100),
+    age: Optional[str] = Query(None, regex="^(safe|adult)$"),
+    min_rating: Optional[float] = Query(None, ge=0, le=10),
+    min_chapters: Optional[int] = Query(None, ge=0),
+    title_language: Optional[str] = Query(None, regex="^(ru|en|ja|ko|zh)$"),
     sort: str = Query("rating", regex="^(rating|created_at|title|year)$"),
+    order: Optional[str] = Query(None, regex="^(asc|desc)$"),
     db: AsyncSession = Depends(get_db),
 ):
     offset = (page - 1) * limit
@@ -39,20 +47,40 @@ async def get_catalog(
         filters.append(Title.type == type)
     if status:
         filters.append(Title.status == status)
+    if year:
+        filters.append(Title.year == year)
+    if genre:
+        filters.append(Title.genres.any(or_(Genre.slug == genre, Genre.name == genre)))
+    if tag:
+        filters.append(Title.genres.any(or_(Genre.slug == tag, Genre.name == tag)))
+    if age == "safe":
+        filters.append(Title.is_adult.is_(False))
+    elif age == "adult":
+        filters.append(Title.is_adult.is_(True))
+    if min_rating is not None:
+        filters.append(Title.rating >= min_rating)
+    if min_chapters is not None:
+        chapter_count = select(func.count(Chapter.id)).where(Chapter.title_id == Title.id).correlate(Title).scalar_subquery()
+        filters.append(chapter_count >= min_chapters)
+    if title_language:
+        filters.append(cast(Title.localized_titles, JSONB).has_key(title_language))
 
     if filters:
         query = query.where(and_(*filters))
         count_query = count_query.where(and_(*filters))
 
-    # Sort
-    if sort == "rating":
-        query = query.order_by(Title.rating.desc(), Title.id.asc())
-    elif sort == "created_at":
-        query = query.order_by(Title.created_at.desc(), Title.id.asc())
-    elif sort == "title":
-        query = query.order_by(Title.title.asc(), Title.id.asc())
-    elif sort == "year":
-        query = query.order_by(Title.year.desc(), Title.id.asc())
+    sort_columns = {
+        "rating": Title.rating,
+        "created_at": Title.created_at,
+        "title": Title.title,
+        "year": Title.year,
+    }
+    sort_column = sort_columns[sort]
+    sort_order = order or ("asc" if sort == "title" else "desc")
+    query = query.order_by(
+        sort_column.asc() if sort_order == "asc" else sort_column.desc(),
+        Title.id.asc(),
+    )
 
     query = query.offset(offset).limit(limit)
     query = query.options(*TITLE_LOAD_OPTIONS)
@@ -63,6 +91,13 @@ async def get_catalog(
     total = total_result.scalar()
 
     return {"total": total, "items": titles}
+
+
+@router.get("/genres")
+async def get_genres(db: AsyncSession = Depends(get_db)):
+    """Жанры, доступные для фильтра каталога."""
+    result = await db.execute(select(Genre).order_by(Genre.name.asc()))
+    return [{"id": item.id, "name": item.name, "slug": item.slug} for item in result.scalars()]
 
 
 @router.get("/popular", response_model=TitleListResponse)

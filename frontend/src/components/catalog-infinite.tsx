@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchCatalog } from "@/lib/api";
 import { TitleCard } from "@/components/title-card";
 import type { Title } from "@/types/types";
+import { useTitleLanguage, type TitleLanguage } from "@/lib/title-language";
 
 const REQUEST_LIMIT = 24;
 
@@ -14,6 +15,14 @@ interface CatalogInfiniteProps {
   sort: string;
   type: string;
   status: string;
+  order: "asc" | "desc";
+  year?: number;
+  genre: string;
+  tag: string;
+  age: string;
+  minRating?: number;
+  minChapters?: number;
+  titleLanguage: string;
 }
 
 function getTitleKey(title: Title) {
@@ -27,16 +36,31 @@ export function CatalogInfinite({
   sort,
   type,
   status,
+  order,
+  year,
+  genre,
+  tag,
+  age,
+  minRating,
+  minChapters,
+  titleLanguage,
 }: CatalogInfiniteProps) {
+  const setTitleLanguage = useTitleLanguage((state) => state.setLanguage);
   const [items, setItems] = useState(initialItems);
   const [page, setPage] = useState(initialPage);
   const [loading, setLoading] = useState(false);
-  const [hasMore, setHasMore] = useState(initialTotal > initialItems.length);
+  const [error, setError] = useState(false);
+  const initialHasMore = initialPage * REQUEST_LIMIT < initialTotal;
+  const [hasMore, setHasMore] = useState(initialHasMore);
   const loaderRef = useRef<HTMLDivElement | null>(null);
   const itemsRef = useRef(initialItems);
   const pageRef = useRef(initialPage);
   const loadingRef = useRef(false);
-  const hasMoreRef = useRef(initialTotal > initialItems.length);
+  const hasMoreRef = useRef(initialHasMore);
+
+  useEffect(() => {
+    if (titleLanguage) setTitleLanguage(titleLanguage as TitleLanguage);
+  }, [setTitleLanguage, titleLanguage]);
 
   useEffect(() => {
     itemsRef.current = items;
@@ -57,10 +81,12 @@ export function CatalogInfinite({
   useEffect(() => {
     setItems(initialItems);
     setPage(initialPage);
-    setHasMore(initialTotal > initialItems.length);
+    const nextHasMore = initialPage * REQUEST_LIMIT < initialTotal;
+    setHasMore(nextHasMore);
+    setError(false);
     itemsRef.current = initialItems;
     pageRef.current = initialPage;
-    hasMoreRef.current = initialTotal > initialItems.length;
+    hasMoreRef.current = nextHasMore;
   }, [initialItems, initialTotal, initialPage]);
 
   const loadMore = useCallback(() => {
@@ -71,15 +97,7 @@ export function CatalogInfinite({
     const nextPage = pageRef.current + 1;
     loadingRef.current = true;
     setLoading(true);
-
-    console.log("catalog request", {
-      currentPage: pageRef.current,
-      nextPage,
-      limit: REQUEST_LIMIT,
-      sort,
-      type,
-      status,
-    });
+    setError(false);
 
     fetchCatalog({
       page: nextPage,
@@ -87,24 +105,20 @@ export function CatalogInfinite({
       sort,
       type: type || undefined,
       status: status || undefined,
+      order,
+      year,
+      genre: genre || undefined,
+      tag: tag || undefined,
+      age: age === "safe" || age === "adult" ? age : undefined,
+      min_rating: minRating,
+      min_chapters: minChapters,
+      title_language: titleLanguage || undefined,
     })
       .then((data) => {
         const seen = new Set(itemsRef.current.map(getTitleKey));
         const nextItems = data.items.filter((title) => !seen.has(getTitleKey(title)));
 
-        console.log("catalog response", {
-          requestedPage: nextPage,
-          total: data.total,
-          received: data.items.length,
-          unique: nextItems.length,
-          sampleIds: nextItems.slice(0, 8).map((title) => title.id),
-        });
-
         if (!nextItems.length) {
-          console.log("catalog stop: no new unique items", {
-            currentPage: pageRef.current,
-            nextPage,
-          });
           hasMoreRef.current = false;
           setHasMore(false);
           return;
@@ -116,24 +130,20 @@ export function CatalogInfinite({
         pageRef.current = nextPage;
         setPage(nextPage);
 
-        const shouldContinue = merged.length < data.total;
+        const shouldContinue = nextPage * REQUEST_LIMIT < data.total;
         hasMoreRef.current = shouldContinue;
         setHasMore(shouldContinue);
 
-        console.log("catalog merged", {
-          currentPage: pageRef.current,
-          totalItems: merged.length,
-          hasMore: shouldContinue,
-        });
       })
       .catch((error) => {
         console.error("catalog request error", error);
+        setError(true);
       })
       .finally(() => {
         loadingRef.current = false;
         setLoading(false);
       });
-  }, [sort, type, status]);
+  }, [sort, order, type, status, year, genre, tag, age, minRating, minChapters, titleLanguage]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -155,15 +165,21 @@ export function CatalogInfinite({
 
   return (
     <>
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-        {items.map((title) => (
-          <TitleCard key={getTitleKey(title)} title={title} />
+      <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 xl:grid-cols-4 xl:gap-x-5 xl:gap-y-10">
+        {items.map((title, index) => (
+          <TitleCard key={getTitleKey(title)} title={title} featured={index === 0} />
         ))}
       </div>
 
       {hasMore && (
-        <div ref={loaderRef} className="flex justify-center py-8 text-sm text-muted-foreground">
-          {loading ? "Загружаем ещё…" : "Прокрутите вниз, чтобы увидеть больше"}
+        <div ref={loaderRef} className="flex justify-center border-t border-[#d2c3a8]/15 py-10 text-sm text-[#91897d]">
+          {loading ? "Загружаем ещё…" : "Прокрутите ниже, чтобы продолжить"}
+        </div>
+      )}
+      {error && (
+        <div className="flex flex-col items-center gap-3 border-t border-[#d2c3a8]/15 py-8 text-sm text-[#a49b8e]" role="alert">
+          <span>Не удалось загрузить следующую страницу.</span>
+          <button className="border border-[#a33734]/70 px-5 py-2 text-sm text-[#ddd3c2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d78a80]" type="button" onClick={loadMore}>Повторить</button>
         </div>
       )}
     </>

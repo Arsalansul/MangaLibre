@@ -14,29 +14,30 @@ module.exports = {
         background: "var(--background)",
         foreground: "var(--foreground)",
         primary: {
-          DEFAULT: "#f97316",
-          foreground: "#ffffff",
+          DEFAULT: "var(--primary)",
+          foreground: "var(--primary-foreground)",
         },
         secondary: {
-          DEFAULT: "#6366f1",
-          foreground: "#ffffff",
+          DEFAULT: "var(--secondary)",
+          foreground: "var(--secondary-foreground)",
         },
         card: {
-          DEFAULT: "#1e1e2e",
-          foreground: "#cdd6f4",
+          DEFAULT: "var(--card)",
+          foreground: "var(--card-foreground)",
         },
         sidebar: {
-          DEFAULT: "#181825",
-          foreground: "#cdd6f4",
+          DEFAULT: "var(--sidebar)",
+          foreground: "var(--sidebar-foreground)",
         },
         muted: {
-          DEFAULT: "#45475a",
-          foreground: "#a6adc8",
+          DEFAULT: "var(--muted)",
+          foreground: "var(--muted-foreground)",
         },
-        border: "#313244",
+        border: "var(--border)",
       },
       fontFamily: {
-        sans: ["Inter", ...defaultTheme.fontFamily.sans],
+        sans: ["PT Sans", ...defaultTheme.fontFamily.sans],
+        display: ["Amethysta", "Iowan Old Style", "Palatino Linotype", "Book Antiqua", "Georgia", "serif"],
       },
       borderRadius: {
         lg: "0.75rem",

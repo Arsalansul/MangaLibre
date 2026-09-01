@@ -12,6 +12,7 @@ class Title(Base):
     id = Column(Integer, primary_key=True, index=True)
     mangadex_id = Column(String, unique=True, index=True, nullable=False)
     title = Column(String, nullable=False)
+    localized_titles = Column(JSON, default=dict, nullable=False)
     alt_titles = Column(JSON, default=list)
     description = Column(Text)
     cover_image = Column(String)
@@ -48,6 +49,7 @@ class Chapter(Base):
     language = Column(String, nullable=False, default="ru")
     pages_count = Column(Integer, default=0)
     hash = Column(String)
+    external_url = Column(String, nullable=True)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 

@@ -2,6 +2,7 @@ export interface Title {
   id: number;
   mangadex_id: string;
   title: string;
+  localized_titles: Record<string, string>;
   alt_titles: string[];
   description: string | null;
   cover_image: string | null;
@@ -37,6 +38,7 @@ export interface Chapter {
   translator: string | null;
   language: string;
   pages_count: number;
+  external_url: string | null;
 }
 
 export interface PaginatedResponse<T> {

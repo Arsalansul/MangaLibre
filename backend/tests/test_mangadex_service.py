@@ -113,12 +113,12 @@ async def test_chapter_page_server_uses_short_cache_ttl():
 
     assert await service.get_chapter_pages("chapter-1") == payload
     service._cache_set.assert_awaited_once_with(
-        "mangadex:at-home:chapter-1", json.dumps(payload), ttl=900
+        "mangadex:at-home:v2:chapter-1", json.dumps(payload), ttl=60
     )
 
 
 @pytest.mark.asyncio
-async def test_fresh_chapter_feed_bypasses_cache_and_replaces_it_with_short_ttl():
+async def test_chapter_feed_is_never_read_from_or_written_to_redis():
     service = MangaDexService()
     service.cache_ttl = 3600
     service._cache_get_json = AsyncMock(return_value={"data": [{"id": "stale"}]})
@@ -126,11 +126,9 @@ async def test_fresh_chapter_feed_bypasses_cache_and_replaces_it_with_short_ttl(
     payload = {"data": [{"id": "fresh"}], "total": 1}
     service._request_json = AsyncMock(return_value=payload)
 
-    result = await service.get_chapters("manga-1", fresh=True)
+    result = await service.get_chapters("manga-1")
 
     assert result == payload
     service._cache_get_json.assert_not_awaited()
     service._request_json.assert_awaited_once()
-    cache_call = service._cache_set.await_args
-    assert cache_call.args[1] == json.dumps(payload)
-    assert cache_call.kwargs == {"ttl": 300}
+    service._cache_set.assert_not_awaited()
