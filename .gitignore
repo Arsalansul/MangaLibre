@@ -70,3 +70,8 @@ htmlcov/
 # Misc
 .mypy_cache/
 .pytest_cache/
+
+# Agents
+.agents
+.claude
+.impeccable
