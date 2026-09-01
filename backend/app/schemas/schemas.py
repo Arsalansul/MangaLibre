@@ -34,6 +34,7 @@ class TitleCreate(BaseModel):
     title: str
     localized_titles: dict[str, str] = {}
     alt_titles: Optional[List[str]] = []
+    available_chapter_languages: List[str] = Field(default_factory=list)
     description: Optional[str] = None
     cover_image: Optional[str] = None
     status: Optional[str] = None
@@ -52,6 +53,7 @@ class TitleUpdate(BaseModel):
     status: Optional[str] = None
     rating: Optional[float] = None
     year: Optional[int] = None
+    available_chapter_languages: Optional[List[str]] = None
 
 
 class TitleResponse(BaseModel):
@@ -60,6 +62,7 @@ class TitleResponse(BaseModel):
     title: str
     localized_titles: dict[str, str] = {}
     alt_titles: List[str]
+    available_chapter_languages: List[str] = Field(default_factory=list)
     description: Optional[str]
     cover_image: Optional[str]
     status: Optional[str]

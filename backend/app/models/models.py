@@ -14,6 +14,7 @@ class Title(Base):
     title = Column(String, nullable=False)
     localized_titles = Column(JSON, default=dict, nullable=False)
     alt_titles = Column(JSON, default=list)
+    available_chapter_languages = Column(JSON, default=list, nullable=False)
     description = Column(Text)
     cover_image = Column(String)
     status = Column(String)  # ongoing, completed, hiatus, cancelled

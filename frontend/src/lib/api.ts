@@ -89,6 +89,8 @@ export async function fetchCatalog(params: {
   order?: "asc" | "desc";
   year?: number;
   genre?: string;
+  chapter_language?: string;
+  /** @deprecated Use chapter_language. Kept for older API consumers. */
   title_language?: string;
   tag?: string;
   age?: "safe" | "adult";

@@ -3,18 +3,17 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, useEffect, useState, useTransition } from "react";
 import { ChevronDown, SlidersHorizontal, X } from "lucide-react";
-import { TITLE_LANGUAGE_LABELS, useTitleLanguage, type TitleLanguage } from "@/lib/title-language";
+import { TITLE_LANGUAGE_LABELS } from "@/lib/title-language";
 import { localize, useUiLocale } from "@/stores/ui-locale";
 
 type GenreOption = { id: number; name: string; slug: string };
 interface CatalogFiltersProps { values: Record<string, string>; genres: GenreOption[]; mobileOnly?: boolean; desktopOnly?: boolean }
 const fieldClass = "h-11 w-full appearance-none border border-[#d2c3a8]/25 bg-[#151715] px-3 pr-9 text-sm text-[#ddd4c5] outline-none transition-colors placeholder:text-[#716b63] hover:border-[#d2c3a8]/40 focus-visible:border-[#a83a37] focus-visible:ring-2 focus-visible:ring-[#a83a37]/35";
-const keys = ["sort", "order", "type", "status", "title_language", "genre", "tag", "year", "age", "min_rating", "min_chapters", "page"];
+const keys = ["sort", "order", "type", "status", "chapter_language", "title_language", "genre", "tag", "year", "age", "min_rating", "min_chapters", "page"];
 
 export function CatalogFilters({ values, genres, mobileOnly, desktopOnly }: CatalogFiltersProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { setLanguage } = useTitleLanguage();
   const locale = useUiLocale((state) => state.locale);
   const l = (ru: string, en: string) => localize(locale, ru, en);
   const [draft, setDraft] = useState(values);
@@ -26,7 +25,6 @@ export function CatalogFilters({ values, genres, mobileOnly, desktopOnly }: Cata
     const params = new URLSearchParams(searchParams.toString());
     keys.forEach((key) => params.delete(key));
     Object.entries(next).forEach(([key, value]) => value && params.set(key, value));
-    if (next.title_language) setLanguage(next.title_language as TitleLanguage);
     startTransition(() => router.push(`/catalog?${params.toString()}`));
   };
   const submit = (event: FormEvent) => { event.preventDefault(); navigate(draft); setOpen(false); };
@@ -36,7 +34,7 @@ export function CatalogFilters({ values, genres, mobileOnly, desktopOnly }: Cata
   };
   const controls = (
     <form onSubmit={submit} className="space-y-5" aria-busy={isPending}>
-      <FilterGroup title={l("Язык тайтлов", "Title language")}><Select value={draft.title_language} onChange={(value) => set("title_language", value)}><option value="">{l("Любой язык", "Any language")}</option>{Object.entries(TITLE_LANGUAGE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></FilterGroup>
+      <FilterGroup title={l("Язык глав", "Chapter language")}><Select value={draft.chapter_language} onChange={(value) => set("chapter_language", value)}><option value="">{l("Любой язык глав", "Any chapter language")}</option>{Object.entries(TITLE_LANGUAGE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></FilterGroup>
       <FilterGroup title={l("Сортировка", "Sort")}><Select value={draft.sort} onChange={(value) => set("sort", value)}><option value="rating">{l("По рейтингу", "By rating")}</option><option value="created_at">{l("По дате добавления", "By date added")}</option><option value="title">{l("По названию", "By title")}</option><option value="year">{l("По году", "By year")}</option></Select><Select value={draft.order} onChange={(value) => set("order", value)}><option value="desc">{l("По убыванию", "Descending")}</option><option value="asc">{l("По возрастанию", "Ascending")}</option></Select></FilterGroup>
       <FilterGroup title={l("Жанр", "Genre")}><GenreSelect value={draft.genre} empty={l("Все жанры", "All genres")} genres={genres} onChange={(value) => set("genre", value)} /></FilterGroup>
       <FilterGroup title={l("Тип", "Type")}><Select value={draft.type} onChange={(value) => set("type", value)}><option value="">{l("Все типы", "All types")}</option><option value="manga">Manga</option><option value="manhwa">Manhwa</option><option value="manhua">Manhua</option></Select></FilterGroup>

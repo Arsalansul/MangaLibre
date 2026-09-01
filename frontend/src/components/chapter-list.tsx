@@ -5,7 +5,7 @@ import { useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "react-query";
 import { syncTitleChapters, fetchTitleChapters } from "@/lib/api";
 import type { Chapter } from "@/types/types";
-import { LayoutGrid, List } from "lucide-react";
+import { ArrowDownAZ, ArrowUpAZ, LayoutGrid, List } from "lucide-react";
 import { localize, useUiLocale } from "@/stores/ui-locale";
 
 interface ChapterListProps {
@@ -14,6 +14,7 @@ interface ChapterListProps {
 }
 
 type ViewMode = "list" | "grid";
+type SortDirection = "asc" | "desc";
 
 const chapterLanguageLabel = (language: string) => {
   const labels: Record<string, string> = {
@@ -40,6 +41,7 @@ const compareChapters = (left: Chapter, right: Chapter) => {
 
 export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
   const locale = useUiLocale((state) => state.locale);
   const l = (ru: string, en: string) => localize(locale, ru, en);
   const [syncState, setSyncState] = useState<"idle" | "syncing" | "done">("idle");
@@ -76,13 +78,27 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
     chapters.length === 0 ? "loading" : "ready";
   // The API returns every available translation. Keep adjacent translations
   // together, so the reader can deliberately pick the language for a chapter.
-  const orderedChapters = [...chapters].sort(compareChapters);
+  const orderedChapters = [...chapters].sort((left, right) => {
+    const result = compareChapters(left, right);
+    return sortDirection === "asc" ? result : -result;
+  });
 
   return (
     <div>
-      {/* Toolbar — только переключатель вида */}
+      {/* Toolbar */}
       <div className="flex items-center justify-end mb-4">
-        <div className="flex items-center gap-1 bg-muted rounded-md p-1">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-muted px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+            onClick={() => setSortDirection((direction) => direction === "asc" ? "desc" : "asc")}
+            title={sortDirection === "asc" ? l("Сортировка: по возрастанию", "Sort: ascending") : l("Сортировка: по убыванию", "Sort: descending")}
+            aria-label={sortDirection === "asc" ? l("Сортировка глав по возрастанию", "Sort chapters ascending") : l("Сортировка глав по убыванию", "Sort chapters descending")}
+          >
+            {sortDirection === "asc" ? <ArrowUpAZ className="h-4 w-4" /> : <ArrowDownAZ className="h-4 w-4" />}
+            <span>{sortDirection === "asc" ? l("По возрастанию", "Ascending") : l("По убыванию", "Descending")}</span>
+          </button>
+          <div className="flex items-center gap-1 bg-muted rounded-md p-1">
           <button
             className={`p-1.5 rounded transition-colors ${viewMode === "list" ? "bg-background text-primary" : "text-muted-foreground"}`}
             onClick={() => setViewMode("list")}
@@ -97,6 +113,7 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
           >
             <LayoutGrid className="w-4 h-4" />
           </button>
+        </div>
         </div>
       </div>
 

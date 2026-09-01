@@ -37,6 +37,24 @@ class SyncService:
 
         return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
 
+    @staticmethod
+    def _normalize_chapter_languages(values: Any) -> List[str]:
+        """Return stable MangaDex language codes without duplicates.
+
+        MangaDex normally returns lower-case BCP-47-like codes, but treating
+        the payload defensively avoids storing duplicates such as ``pt_BR``
+        and ``pt-br`` or invalid non-string values.
+        """
+        if not isinstance(values, list):
+            return []
+
+        normalized = {
+            value.strip().lower().replace("_", "-")
+            for value in values
+            if isinstance(value, str) and value.strip()
+        }
+        return sorted(normalized)
+
     def _extract_title(self, manga_data: Dict[str, Any]) -> Dict[str, Any]:
         """Извлечь данные тайтла из ответа MangaDex"""
         attributes = manga_data.get("attributes", {})
@@ -96,6 +114,13 @@ class SyncService:
         }
         title_type = type_map.get(manga_type, "manga")
 
+        raw_available_languages = attributes.get("availableTranslatedLanguages")
+        available_chapter_languages = (
+            self._normalize_chapter_languages(raw_available_languages)
+            if raw_available_languages is not None
+            else None
+        )
+
         return {
             "mangadex_id": manga_data.get("id"),
             "title": title,
@@ -106,6 +131,7 @@ class SyncService:
             "type": title_type,
             "year": year,
             "is_adult": is_adult,
+            "available_chapter_languages": available_chapter_languages,
             "genre_names": genre_names,
         }
 
@@ -163,10 +189,16 @@ class SyncService:
 
         if title:
             for key, val in extracted.items():
+                if key == "available_chapter_languages" and val is None:
+                    # Some reduced MangaDex payloads omit this aggregate. Such
+                    # a response must not erase languages learned previously.
+                    continue
                 setattr(title, key, val)
             if cover_url:
                 title.cover_image = cover_url
         else:
+            if extracted["available_chapter_languages"] is None:
+                extracted["available_chapter_languages"] = []
             title = Title(
                 mangadex_id=mangadex_id,
                 cover_image=cover_url,

@@ -15,7 +15,10 @@ export default async function CatalogPage({ searchParams }: { searchParams: { [k
   const order = searchParams.order === "asc" || searchParams.order === "desc" ? searchParams.order : sort === "title" ? "asc" : "desc";
   const type = ["manga", "manhwa", "manhua"].includes(searchParams.type || "") ? searchParams.type! : "";
   const status = ["ongoing", "completed", "hiatus", "cancelled"].includes(searchParams.status || "") ? searchParams.status! : "";
-  const titleLanguage = LANGUAGES.includes(searchParams.title_language || "") ? searchParams.title_language! : "";
+  // Keep old bookmarked `title_language` URLs working while the public
+  // contract moves to the semantically correct `chapter_language` name.
+  const requestedChapterLanguage = searchParams.chapter_language || searchParams.title_language || "";
+  const chapterLanguage = LANGUAGES.includes(requestedChapterLanguage) ? requestedChapterLanguage : "";
   const yearValue = Number(searchParams.year);
   const year = Number.isInteger(yearValue) && yearValue >= 1900 && yearValue <= 2100 ? yearValue : undefined;
   const genre = searchParams.genre || "";
@@ -27,14 +30,14 @@ export default async function CatalogPage({ searchParams }: { searchParams: { [k
   const minChapters = [1, 10, 50, 100].includes(chaptersValue) ? chaptersValue : undefined;
 
   let failed = false;
-  const data = await fetchCatalog({ page, limit: INITIAL_PAGE_SIZE, sort, type: type || undefined, status: status || undefined, order, year, genre: genre || undefined, tag: tag || undefined, age: age || undefined, min_rating: minRating, min_chapters: minChapters, title_language: titleLanguage || undefined }).catch(() => {
+  const data = await fetchCatalog({ page, limit: INITIAL_PAGE_SIZE, sort, type: type || undefined, status: status || undefined, order, year, genre: genre || undefined, tag: tag || undefined, age: age || undefined, min_rating: minRating, min_chapters: minChapters, chapter_language: chapterLanguage || undefined }).catch(() => {
     failed = true;
     return null;
   });
   const genres = await fetchGenres().catch(() => []);
   const items = data?.items ?? [];
   const total = data?.total ?? 0;
-  const values = { sort, order, type, status, title_language: titleLanguage, year: year?.toString() || "", genre, tag, age, min_rating: minRating?.toString() || "", min_chapters: minChapters?.toString() || "" };
+  const values = { sort, order, type, status, chapter_language: chapterLanguage, year: year?.toString() || "", genre, tag, age, min_rating: minRating?.toString() || "", min_chapters: minChapters?.toString() || "" };
 
   return (
     <div className="min-h-screen bg-[#101211] text-[#e8e0d1]">
@@ -53,7 +56,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: { [k
             {failed ? (
               <div className="border border-[#d2c3a8]/20 px-6 py-20 text-center" role="alert"><p className="font-serif text-xl text-[#ddd3c2]"><UiText ru="Каталог временно недоступен" en="The catalog is temporarily unavailable" /></p><p className="mt-2 text-sm text-[#968e82]"><UiText ru="Обновите страницу или попробуйте немного позже." en="Refresh the page or try again later." /></p></div>
             ) : items.length > 0 ? (
-              <CatalogInfinite initialItems={items} initialTotal={total} initialPage={page} sort={sort} type={type} status={status} order={order} year={year} genre={genre} tag={tag} age={age} minRating={minRating} minChapters={minChapters} titleLanguage={titleLanguage} />
+              <CatalogInfinite initialItems={items} initialTotal={total} initialPage={page} sort={sort} type={type} status={status} order={order} year={year} genre={genre} tag={tag} age={age} minRating={minRating} minChapters={minChapters} chapterLanguage={chapterLanguage} />
             ) : (
               <div className="border border-[#d2c3a8]/20 px-6 py-20 text-center"><p className="font-serif text-xl text-[#ddd3c2]"><UiText ru="Тайтлы не найдены" en="No titles found" /></p><p className="mt-2 text-sm text-[#968e82]"><UiText ru="Сбросьте часть фильтров и попробуйте снова." en="Clear some filters and try again." /></p></div>
             )}

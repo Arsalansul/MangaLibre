@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchCatalog } from "@/lib/api";
 import { TitleCard } from "@/components/title-card";
 import type { Title } from "@/types/types";
-import { useTitleLanguage, type TitleLanguage } from "@/lib/title-language";
 import { localize, useUiLocale } from "@/stores/ui-locale";
 
 const REQUEST_LIMIT = 24;
@@ -23,7 +22,7 @@ interface CatalogInfiniteProps {
   age: string;
   minRating?: number;
   minChapters?: number;
-  titleLanguage: string;
+  chapterLanguage: string;
 }
 
 function getTitleKey(title: Title) {
@@ -44,9 +43,8 @@ export function CatalogInfinite({
   age,
   minRating,
   minChapters,
-  titleLanguage,
+  chapterLanguage,
 }: CatalogInfiniteProps) {
-  const setTitleLanguage = useTitleLanguage((state) => state.setLanguage);
   const locale = useUiLocale((state) => state.locale);
   const l = (ru: string, en: string) => localize(locale, ru, en);
   const [items, setItems] = useState(initialItems);
@@ -60,10 +58,6 @@ export function CatalogInfinite({
   const pageRef = useRef(initialPage);
   const loadingRef = useRef(false);
   const hasMoreRef = useRef(initialHasMore);
-
-  useEffect(() => {
-    if (titleLanguage) setTitleLanguage(titleLanguage as TitleLanguage);
-  }, [setTitleLanguage, titleLanguage]);
 
   useEffect(() => {
     itemsRef.current = items;
@@ -115,7 +109,7 @@ export function CatalogInfinite({
       age: age === "safe" || age === "adult" ? age : undefined,
       min_rating: minRating,
       min_chapters: minChapters,
-      title_language: titleLanguage || undefined,
+      chapter_language: chapterLanguage || undefined,
     })
       .then((data) => {
         const seen = new Set(itemsRef.current.map(getTitleKey));
@@ -146,7 +140,7 @@ export function CatalogInfinite({
         loadingRef.current = false;
         setLoading(false);
       });
-  }, [sort, order, type, status, year, genre, tag, age, minRating, minChapters, titleLanguage]);
+  }, [sort, order, type, status, year, genre, tag, age, minRating, minChapters, chapterLanguage]);
 
   useEffect(() => {
     const onScroll = () => {

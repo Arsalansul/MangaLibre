@@ -32,6 +32,11 @@ async def get_catalog(
     age: Optional[str] = Query(None, regex="^(safe|adult)$"),
     min_rating: Optional[float] = Query(None, ge=0, le=10),
     min_chapters: Optional[int] = Query(None, ge=0),
+    chapter_language: Optional[str] = Query(
+        None,
+        regex="^(ru|en|ja|ko|zh)$",
+        description="Filter by languages with available chapters",
+    ),
     title_language: Optional[str] = Query(None, regex="^(ru|en|ja|ko|zh)$"),
     sort: str = Query("rating", regex="^(rating|created_at|title|year)$"),
     order: Optional[str] = Query(None, regex="^(asc|desc)$"),
@@ -62,8 +67,31 @@ async def get_catalog(
     if min_chapters is not None:
         chapter_count = select(func.count(Chapter.id)).where(Chapter.title_id == Title.id).correlate(Title).scalar_subquery()
         filters.append(chapter_count >= min_chapters)
-    if title_language:
-        filters.append(cast(Title.localized_titles, JSONB).has_key(title_language))
+    # `title_language` was the original, misleading public parameter name. Keep
+    # it as an alias for bookmarked URLs/API clients, with the new name taking
+    # precedence if both are supplied.
+    requested_chapter_language = chapter_language or title_language
+    if requested_chapter_language:
+        has_stored_chapter = (
+            select(Chapter.id)
+            .where(
+                Chapter.title_id == Title.id,
+                Chapter.language == requested_chapter_language,
+            )
+            .correlate(Title)
+            .exists()
+        )
+        available_languages = cast(Title.available_chapter_languages, JSONB)
+        metadata_is_legacy = or_(
+            Title.available_chapter_languages.is_(None),
+            func.jsonb_array_length(available_languages) == 0,
+        )
+        filters.append(
+            or_(
+                available_languages.contains([requested_chapter_language]),
+                and_(metadata_is_legacy, has_stored_chapter),
+            )
+        )
 
     if filters:
         query = query.where(and_(*filters))

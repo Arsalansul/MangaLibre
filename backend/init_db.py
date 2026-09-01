@@ -23,6 +23,10 @@ async def create_tables():
             "ALTER TABLE titles ADD COLUMN IF NOT EXISTS "
             "localized_titles JSON NOT NULL DEFAULT '{}'::json"
         ))
+        await conn.execute(text(
+            "ALTER TABLE titles ADD COLUMN IF NOT EXISTS "
+            "available_chapter_languages JSON NOT NULL DEFAULT '[]'::json"
+        ))
     logger.info("Таблицы созданы")
 
 

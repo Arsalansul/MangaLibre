@@ -1,4 +1,7 @@
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
+
+import pytest
 
 from app.services.sync_service import SyncService
 
@@ -17,6 +20,7 @@ def test_extract_title_prefers_russian_and_maps_language_and_content_rating():
                 "contentRating": "erotica",
                 "status": "hiatus",
                 "year": 2020,
+                "availableTranslatedLanguages": ["EN", "ru", "pt_BR", "en", "", None],
                 "tags": [
                     {"attributes": {"name": {"en": "Action", "ru": "Экшен"}}},
                     {"attributes": {"name": {"en": "Drama"}}},
@@ -35,8 +39,72 @@ def test_extract_title_prefers_russian_and_maps_language_and_content_rating():
         "type": "manhwa",
         "year": 2020,
         "is_adult": True,
+        "available_chapter_languages": ["en", "pt-br", "ru"],
         "genre_names": ["Экшен", "Drama"],
     }
+
+
+def test_extract_title_treats_invalid_available_languages_as_empty():
+    service = SyncService(AsyncMock())
+
+    extracted = service._extract_title(
+        {
+            "id": "manga-invalid-languages",
+            "attributes": {
+                "title": {"en": "Title"},
+                "availableTranslatedLanguages": "ru",
+            },
+        }
+    )
+
+    assert extracted["available_chapter_languages"] == []
+
+
+@pytest.mark.asyncio
+async def test_sync_manga_replaces_languages_from_authoritative_payload():
+    existing_title = SimpleNamespace(
+        id=42,
+        title="Old title",
+        available_chapter_languages=["ru", "pt-br"],
+    )
+    result = SimpleNamespace(scalar_one_or_none=lambda: existing_title)
+    db = AsyncMock()
+    db.execute.return_value = result
+    service = SyncService(db)
+
+    synced = await service.sync_manga(
+        {
+            "id": "manga-42",
+            "attributes": {
+                "title": {"en": "Updated title"},
+                "availableTranslatedLanguages": ["EN"],
+            },
+        }
+    )
+
+    assert synced is existing_title
+    assert existing_title.available_chapter_languages == ["en"]
+    db.flush.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("attributes", [{"title": {"en": "Updated"}}, {
+    "title": {"en": "Updated"}, "availableTranslatedLanguages": None
+}])
+async def test_sync_manga_preserves_languages_when_aggregate_is_missing(attributes):
+    existing_title = SimpleNamespace(
+        id=42,
+        title="Old title",
+        available_chapter_languages=["ru"],
+    )
+    db = AsyncMock()
+    db.execute.return_value = SimpleNamespace(
+        scalar_one_or_none=lambda: existing_title
+    )
+
+    await SyncService(db).sync_manga({"id": "manga-42", "attributes": attributes})
+
+    assert existing_title.available_chapter_languages == ["ru"]
 
 
 def test_extract_cover_and_authors_ignore_incomplete_relationships():
