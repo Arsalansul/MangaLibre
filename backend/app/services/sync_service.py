@@ -253,24 +253,32 @@ class SyncService:
         return result
 
     async def sync_chapters(self, manga_id: str, title_id: int) -> int:
-        """Синхронизировать главы тайтла, предпочитая ru и дополняя en."""
-        chapters_data = await self._fetch_all_chapters(manga_id, "ru")
-        # Даже один русский релиз не должен скрывать весь английский каталог.
-        # RU идёт первым, поэтому дедупликация ниже предпочитает русский перевод.
-        chapters_data.extend(await self._fetch_all_chapters(manga_id, "en"))
+        """Синхронизировать доступные переводы глав поддерживаемых языков.
+
+        MangaDex выдаёт отдельный chapter id для каждого перевода. Поэтому
+        одинаковый номер главы на разных языках — это разные записи, а несколько
+        релизов одного номера на одном языке считаются альтернативными версиями.
+        """
+        supported_languages = ("ru", "en", "ja", "ko", "zh")
+        language_results = await asyncio.gather(*(
+            self._fetch_all_chapters(manga_id, language)
+            for language in supported_languages
+        ))
+        chapters_data = [chapter for result in language_results for chapter in result]
 
         count = 0
-        # Уже существующие главы тайтла: (volume, chapter) → mangadex_id.
-        # Используем, чтобы не создавать дубликаты при повторной синхронизации
-        # (на MangaDex несколько групп переводят одну и ту же главу).
+        # Один релиз на (том, номер, язык). Это сохраняет переводы разных языков,
+        # но не засоряет UI альтернативами от нескольких scanlation-групп.
         existing_rows = await self.db.execute(
             select(Chapter).where(Chapter.title_id == title_id)
         )
+        existing_chapters = existing_rows.scalars().all()
         existing_by_key: dict = {
-            (ch.volume_number, ch.chapter_number): ch.mangadex_id
-            for ch in existing_rows.scalars().all()
+            (ch.volume_number, ch.chapter_number, ch.language): ch
+            for ch in existing_chapters
         }
-        seen = set()  # (volume_number, chapter_number) в текущем ответе MangaDex
+        existing_by_mangadex_id = {ch.mangadex_id: ch for ch in existing_chapters}
+        seen = set()  # (volume_number, chapter_number, translated_language)
 
         for ch_data in chapters_data:
             attributes = ch_data.get("attributes", {})
@@ -284,18 +292,19 @@ class SyncService:
             if not attributes.get("pages") and not external_url:
                 continue
 
-            key = (attributes.get("volume"), attributes.get("chapter") or "0")
+            translated_language = attributes.get("translatedLanguage") or "ru"
+            key = (
+                attributes.get("volume"),
+                attributes.get("chapter") or "0",
+                translated_language,
+            )
             if key in seen:
                 continue
             seen.add(key)
 
             # Глава с таким номером уже есть в БД — оставляем её, обновляя название
-            existing_mangadex_id = existing_by_key.get(key)
-            if existing_mangadex_id:
-                existing_result = await self.db.execute(
-                    select(Chapter).where(Chapter.mangadex_id == existing_mangadex_id)
-                )
-                existing_chapter = existing_result.scalar_one_or_none()
+            existing_chapter = existing_by_key.get(key)
+            if existing_chapter:
                 chapter_name_attr = attributes.get("title") or None
                 if existing_chapter and chapter_name_attr and existing_chapter.name != chapter_name_attr:
                     existing_chapter.name = chapter_name_attr
@@ -304,10 +313,7 @@ class SyncService:
                     existing_chapter.external_url = external_url
                 continue
 
-            result = await self.db.execute(
-                select(Chapter).where(Chapter.mangadex_id == mangadex_ch_id)
-            )
-            chapter = result.scalar_one_or_none()
+            chapter = existing_by_mangadex_id.get(mangadex_ch_id)
 
             chapter_name = attributes.get("title") or None
 
@@ -333,7 +339,7 @@ class SyncService:
                 name=chapter_name,
                 volume_number=attributes.get("volume"),
                 translator=translator,
-                language=attributes.get("translatedLanguage", "ru"),
+                language=translated_language,
                 pages_count=attributes.get("pages", 0),
                 hash=attributes.get("hash"),
                 external_url=external_url,

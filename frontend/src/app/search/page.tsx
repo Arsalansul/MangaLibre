@@ -3,6 +3,7 @@ import { TitleCard } from "@/components/title-card";
 import { SearchControls } from "@/components/search-controls";
 import { searchTitles } from "@/lib/api";
 import Link from "next/link";
+import { UiText } from "@/components/ui-text";
 
 export const dynamic = "force-dynamic";
 
@@ -39,13 +40,13 @@ export default async function SearchPage({
 
       <main className="max-w-7xl mx-auto px-4 py-6">
         <h1 className="text-2xl font-bold mb-6">
-          {q ? `Результаты поиска: «${q}»` : "Поиск"}
+          {q ? <><UiText ru="Результаты поиска" en="Search results" />: «{q}»</> : <UiText ru="Поиск" en="Search" />}
         </h1>
         <SearchControls initialQuery={q} initialType={type} />
 
         {failed ? (
           <div className="text-center py-16 text-muted-foreground" role="alert">
-            <p>Не удалось выполнить поиск. Попробуйте ещё раз.</p>
+            <p><UiText ru="Не удалось выполнить поиск. Попробуйте ещё раз." en="Search failed. Please try again." /></p>
           </div>
         ) : data && data.items.length > 0 ? (
           <>
@@ -55,29 +56,29 @@ export default async function SearchPage({
               ))}
             </div>
             <p className="text-center text-sm text-muted-foreground mt-6">
-              Найдено: {data.total}
+              <UiText ru="Найдено" en="Found" />: {data.total}
             </p>
             {totalPages > 1 && (
-              <nav className="mt-4 flex items-center justify-center gap-3" aria-label="Страницы результатов">
+              <nav className="mt-4 flex items-center justify-center gap-3" aria-label="Search result pages">
                 {page > 1 ? (
-                  <Link className="btn text-sm" href={pageHref(page - 1)}>Назад</Link>
+                  <Link className="btn text-sm" href={pageHref(page - 1)}><UiText ru="Назад" en="Previous" /></Link>
                 ) : null}
                 <span className="text-sm text-muted-foreground">
-                  Страница {page} из {totalPages}
+                  <UiText ru="Страница" en="Page" /> {page} <UiText ru="из" en="of" /> {totalPages}
                 </span>
                 {page < totalPages ? (
-                  <Link className="btn text-sm" href={pageHref(page + 1)}>Далее</Link>
+                  <Link className="btn text-sm" href={pageHref(page + 1)}><UiText ru="Далее" en="Next" /></Link>
                 ) : null}
               </nav>
             )}
           </>
         ) : q ? (
           <div className="text-center py-16 text-muted-foreground">
-            <p>Ничего не найдено по запросу «{q}»</p>
+            <p><UiText ru="Ничего не найдено по запросу" en="No results found for" /> «{q}»</p>
           </div>
         ) : (
           <div className="text-center py-16 text-muted-foreground">
-            <p>Введите запрос в строку поиска</p>
+            <p><UiText ru="Введите запрос в строку поиска" en="Enter a query in the search field" /></p>
           </div>
         )}
       </main>

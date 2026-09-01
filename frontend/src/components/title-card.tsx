@@ -5,14 +5,16 @@ import { Star } from "lucide-react";
 import type { Title } from "@/types/types";
 import { TYPE_LABELS } from "@/types/types";
 import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
+import { localize, useUiLocale } from "@/stores/ui-locale";
 
 interface TitleCardProps { title: Title; featured?: boolean }
 
 export function TitleCard({ title, featured = false }: TitleCardProps) {
   const language = useTitleLanguage((state) => state.language);
+  const locale = useUiLocale((state) => state.locale);
   const displayTitle = getLocalizedTitle(title, language);
   const cover = title.cover_image || "https://placehold.co/600x840/171917/b8aa93?text=WebManga";
-  const typeLabel = title.type ? TYPE_LABELS[title.type] ?? title.type : "Манга";
+  const typeLabel = title.type ? (locale === "en" ? title.type[0].toUpperCase() + title.type.slice(1) : TYPE_LABELS[title.type] ?? title.type) : localize(locale, "Манга", "Manga");
   const genre = title.genres?.[0]?.name ?? typeLabel;
 
   return (
@@ -22,7 +24,7 @@ export function TitleCard({ title, featured = false }: TitleCardProps) {
     >
       <article>
         <div className={`relative overflow-hidden bg-[#191b19] ${featured ? "aspect-[4/5] sm:aspect-[3/4]" : "aspect-[3/4]"}`}>
-          <img src={cover} alt={`Обложка «${displayTitle}»`} className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.025]" loading="lazy" />
+          <img src={cover} alt={`${localize(locale, "Обложка", "Cover")} «${displayTitle}»`} className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.025]" loading="lazy" />
           <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/80 to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100" aria-hidden="true" />
           {title.rating > 0 && (
             <div className="absolute left-2 top-2 flex items-center gap-1 bg-[#111310]/90 px-2 py-1 text-xs font-medium tabular-nums text-[#eadfc9]">

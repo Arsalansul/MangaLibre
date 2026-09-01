@@ -5,6 +5,7 @@ import type { Title } from "@/types/types";
 import { Search } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
+import { useTranslations } from "@/stores/ui-locale";
 
 const MIN_QUERY_LENGTH = 2;
 const DEBOUNCE_MS = 200;
@@ -27,8 +28,9 @@ export function SearchAutocomplete({
   onSelect,
   className = "",
   inputClassName = "",
-  placeholder = "Поиск по названию...",
+  placeholder,
 }: SearchAutocompleteProps) {
+  const { t } = useTranslations();
   const listboxId = useId();
   const titleLanguage = useTitleLanguage((state) => state.language);
   const requestId = useRef(0);
@@ -101,13 +103,13 @@ export function SearchAutocomplete({
       <input
         type="search"
         role="combobox"
-        aria-label="Поиск по названию"
+        aria-label={t("searchLabel")}
         aria-autocomplete="list"
         aria-expanded={open}
         aria-controls={listboxId}
         aria-activedescendant={activeIndex >= 0 ? `${listboxId}-${activeIndex}` : undefined}
         autoComplete="off"
-        placeholder={placeholder}
+        placeholder={placeholder ?? t("searchPlaceholder")}
         className={inputClassName}
         value={value}
         onChange={(event) => {
@@ -138,13 +140,13 @@ export function SearchAutocomplete({
         <div
           id={listboxId}
           role="listbox"
-          aria-label="Подсказки поиска"
+          aria-label={t("searchSuggestions")}
           className="absolute left-0 right-0 top-full z-50 mt-1 overflow-hidden rounded-md border border-border bg-background shadow-lg"
         >
           {loading ? (
-            <p className="px-3 py-3 text-sm text-muted-foreground" role="status">Ищем…</p>
+            <p className="px-3 py-3 text-sm text-muted-foreground" role="status">{t("searching")}</p>
           ) : error ? (
-            <p className="px-3 py-3 text-sm text-muted-foreground" role="alert">Не удалось загрузить подсказки</p>
+            <p className="px-3 py-3 text-sm text-muted-foreground" role="alert">{t("searchError")}</p>
           ) : suggestions.length ? (
             <ul className="py-1">
               {suggestions.map((title, index) => (
@@ -168,7 +170,7 @@ export function SearchAutocomplete({
               ))}
             </ul>
           ) : (
-            <p className="px-3 py-3 text-sm text-muted-foreground" role="status">Подсказок не найдено</p>
+            <p className="px-3 py-3 text-sm text-muted-foreground" role="status">{t("searchEmpty")}</p>
           )}
         </div>
       )}

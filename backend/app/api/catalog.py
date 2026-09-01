@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, or_, cast
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import selectinload
-from typing import Optional, List
+from typing import Annotated, Optional, List
 
 from app.database.session import get_db
 from app.models.models import Title, Genre, Author, Chapter
@@ -256,7 +256,17 @@ async def get_title(title_id: int, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/{title_id}/chapters", response_model=List[ChapterResponse])
-async def get_title_chapters(title_id: int, db: AsyncSession = Depends(get_db)):
+async def get_title_chapters(
+    title_id: int,
+    db: AsyncSession = Depends(get_db),
+    language: Annotated[
+        Optional[str],
+        Query(
+            regex=r"^[a-z]{2,3}(?:-[a-z]{2,4})?$",
+            description="Язык перевода MangaDex; без параметра возвращаются все языки",
+        ),
+    ] = None,
+):
     """Список глав, отсортированный по номеру (числовой порядок: 1,2,10,100).
 
     При каждом запросе обновляем главы из MangaDex. Если источник временно
@@ -279,11 +289,10 @@ async def get_title_chapters(title_id: int, db: AsyncSession = Depends(get_db)):
             exc_info=True,
         )
 
-    result = await db.execute(
-        select(Chapter)
-        .where(Chapter.title_id == title_id)
-        .order_by(Chapter.chapter_number)
-    )
+    chapter_query = select(Chapter).where(Chapter.title_id == title_id)
+    if language:
+        chapter_query = chapter_query.where(Chapter.language == language)
+    result = await db.execute(chapter_query.order_by(Chapter.chapter_number))
     chapters = result.scalars().all()
 
     def sort_key(ch: Chapter):

@@ -7,6 +7,9 @@ import { Star } from "lucide-react";
 import { TYPE_LABELS, STATUS_LABELS } from "@/types/types";
 import { AddToLibraryButton } from "@/components/add-to-library-button";
 import { ChapterList } from "@/components/chapter-list";
+import { UiText } from "@/components/ui-text";
+import { UiMetadataValue } from "@/components/ui-metadata-value";
+import { UiDate } from "@/components/ui-date";
 
 export const dynamic = "force-dynamic";
 
@@ -23,8 +26,8 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
       <div className="min-h-screen">
         <Header />
         <main className="max-w-5xl mx-auto px-4 py-16 text-center text-muted-foreground">
-          <h1 className="text-xl font-bold mb-2">Тайтл не найден</h1>
-          <Link href="/catalog" className="text-primary text-sm">← В каталог</Link>
+          <h1 className="text-xl font-bold mb-2"><UiText ru="Тайтл не найден" en="Title not found" /></h1>
+          <Link href="/catalog" className="text-primary text-sm">← <UiText ru="В каталог" en="Back to catalog" /></Link>
         </main>
       </div>
     );
@@ -58,7 +61,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
             {/* Badges */}
             <div className="flex flex-wrap gap-2 mb-4">
               <span className="bg-primary/20 text-primary px-2 py-0.5 rounded text-xs font-medium">
-                {typeLabel}
+                <UiMetadataValue value={typeLabel} />
               </span>
               {(title.genres ?? []).map((g) => (
                 <span key={g.id} className="bg-muted px-2 py-0.5 rounded text-xs font-medium">
@@ -67,7 +70,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
               ))}
               {statusLabel && (
                 <span className="bg-green-500/20 text-green-400 px-2 py-0.5 rounded text-xs font-medium">
-                  {statusLabel}
+                  <UiMetadataValue value={statusLabel} />
                 </span>
               )}
             </div>
@@ -79,7 +82,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
                 <span className="text-yellow-400 text-xl font-bold">{title.rating.toFixed(1)}</span>
                 <span className="text-muted-foreground text-sm">/ 10</span>
               </div>
-              <span className="text-muted-foreground text-sm">({title.rating_count} оценок)</span>
+              <span className="text-muted-foreground text-sm">({title.rating_count} <UiText ru="оценок" en="ratings" />)</span>
             </div>
 
             {/* Actions */}
@@ -91,7 +94,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
                   rel={chapters[0].external_url ? "noopener noreferrer" : undefined}
                   className="btn btn-primary"
                 >
-                  📖 Читать с начала
+                  📖 <UiText ru="Читать с начала" en="Read from the beginning" />
                 </Link>
               )}
               <AddToLibraryButton titleId={title.id} />
@@ -100,7 +103,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
             {/* Description */}
             {title.description && (
               <div className="mb-4">
-                <h3 className="font-medium mb-2">Описание</h3>
+                <h3 className="font-medium mb-2"><UiText ru="Описание" en="Description" /></h3>
                 <p className="text-sm text-muted-foreground leading-relaxed line-clamp-5">
                   {title.description}
                 </p>
@@ -111,17 +114,17 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
             <div className="grid grid-cols-2 gap-3 text-sm">
               {title.year && (
                 <div>
-                  <span className="text-muted-foreground">Год:</span>{" "}
+                  <span className="text-muted-foreground"><UiText ru="Год:" en="Year:" /></span>{" "}
                   <span className="font-medium">{title.year}</span>
                 </div>
               )}
               <div>
-                <span className="text-muted-foreground">Главы:</span>{" "}
+                <span className="text-muted-foreground"><UiText ru="Главы:" en="Chapters:" /></span>{" "}
                 <span className="font-medium">{chapters.length}</span>
               </div>
               {authorNames.length > 0 && (
                 <div>
-                  <span className="text-muted-foreground">Автор:</span>{" "}
+                  <span className="text-muted-foreground"><UiText ru="Автор:" en="Author:" /></span>{" "}
                   <span className="font-medium">{authorNames.join(", ")}</span>
                 </div>
               )}
@@ -132,8 +135,8 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
         {/* Chapters & Comments */}
         <Tabs defaultValue="chapters" className="mt-8">
           <TabsList className="grid w-full grid-cols-2 max-w-md">
-            <TabsTrigger value="chapters">Главы ({chapters.length})</TabsTrigger>
-            <TabsTrigger value="comments">Комментарии ({comments.length})</TabsTrigger>
+            <TabsTrigger value="chapters"><UiText ru="Главы" en="Chapters" /> ({chapters.length})</TabsTrigger>
+            <TabsTrigger value="comments"><UiText ru="Комментарии" en="Comments" /> ({comments.length})</TabsTrigger>
           </TabsList>
 
           <TabsContent value="chapters" className="mt-4">
@@ -148,7 +151,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
                     <div className="flex items-center gap-2 mb-1 text-sm">
                       <span className="font-medium text-primary">{c.username}</span>
                       <span className="text-xs text-muted-foreground">
-                        {new Date(c.created_at).toLocaleDateString("ru-RU")}
+                        <UiDate value={c.created_at} />
                       </span>
                     </div>
                     <p className="text-sm">{c.text}</p>
@@ -157,7 +160,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
               </div>
             ) : (
               <div className="text-center py-12 text-muted-foreground">
-                <p>Комментариев пока нет</p>
+                <p><UiText ru="Комментариев пока нет" en="No comments yet" /></p>
               </div>
             )}
           </TabsContent>

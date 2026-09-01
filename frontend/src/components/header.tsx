@@ -6,24 +6,21 @@ import { useState, useEffect } from "react";
 import { Menu, User, BookOpen, LogOut } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { SearchAutocomplete } from "@/components/search-autocomplete";
-import {
-  TITLE_LANGUAGE_LABELS,
-  useTitleLanguage,
-  type TitleLanguage,
-} from "@/lib/title-language";
+import { UI_LOCALE_LABELS, useTranslations, useUiLocale, type UiLocale } from "@/stores/ui-locale";
 
 export function Header() {
   const router = useRouter();
   const pathname = usePathname();
   const { isAuthenticated, user, logout, loadFromStorage } = useAuth();
-  const { language, setLanguage, load: loadTitleLanguage } = useTitleLanguage();
+  const { locale, t } = useTranslations();
+  const { setLocale, load: loadUiLocale } = useUiLocale();
   const [query, setQuery] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
     loadFromStorage();
-    loadTitleLanguage();
-  }, [loadFromStorage, loadTitleLanguage]);
+    loadUiLocale();
+  }, [loadFromStorage, loadUiLocale]);
 
   useEffect(() => {
     const currentQuery = new URLSearchParams(window.location.search).get("q") ?? "";
@@ -47,19 +44,19 @@ export function Header() {
       <div className="mx-auto flex min-h-16 max-w-[1540px] items-center justify-between gap-5 px-4 sm:px-6">
         {/* Logo */}
         <div className="flex shrink-0 items-center gap-8">
-          <Link href="/" className="brand-mark" aria-label="WebManga — главная">
+          <Link href="/" className="brand-mark" aria-label={t("homeAria")}>
             Web<span>Manga</span>
           </Link>
 
-          <nav className="hidden items-center gap-6 text-sm lg:flex" aria-label="Основная навигация">
+          <nav className="hidden items-center gap-6 text-sm lg:flex" aria-label={t("mainNavigation")}>
             <Link href="/catalog" className="nav-link">
-              Каталог
+              {t("catalog")}
             </Link>
             <Link href="/catalog?sort=rating" className="nav-link">
-              Популярное
+              {t("popular")}
             </Link>
             <Link href="/library" className="nav-link">
-              Моя библиотека
+              {t("library")}
             </Link>
           </nav>
         </div>
@@ -78,13 +75,13 @@ export function Header() {
         {/* Actions */}
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
           <label className="language-select hidden xl:flex">
-            <span>Язык тайтлов</span>
+            <span>{t("language")}</span>
             <select
-              value={language}
-              onChange={(event) => setLanguage(event.target.value as TitleLanguage)}
-              aria-label="Язык названий тайтлов"
+              value={locale}
+              onChange={(event) => setLocale(event.target.value as UiLocale)}
+              aria-label={t("language")}
             >
-              {Object.entries(TITLE_LANGUAGE_LABELS).map(([value, label]) => (
+              {Object.entries(UI_LOCALE_LABELS).map(([value, label]) => (
                 <option key={value} value={value}>{label}</option>
               ))}
             </select>
@@ -93,17 +90,17 @@ export function Header() {
             <>
               <Link href="/profile" className="header-action">
                 <User className="w-4 h-4" />
-                <span className="hidden sm:inline">{user?.username ?? "Профиль"}</span>
+                <span className="hidden sm:inline">{user?.username ?? t("profile")}</span>
               </Link>
-              <button onClick={handleLogout} className="header-action" aria-label="Выйти">
+              <button onClick={handleLogout} className="header-action" aria-label={t("logout")}>
                 <LogOut className="w-4 h-4" />
-                <span className="hidden sm:inline">Выйти</span>
+                <span className="hidden sm:inline">{t("logout")}</span>
               </button>
             </>
           ) : (
             <Link href="/login" className="header-action">
               <User className="w-4 h-4" />
-              <span className="hidden sm:inline">Войти</span>
+              <span className="hidden sm:inline">{t("login")}</span>
             </Link>
           )}
           <button
@@ -111,7 +108,7 @@ export function Header() {
             onClick={() => setMobileOpen((open) => !open)}
             aria-expanded={mobileOpen}
             aria-controls="mobile-navigation"
-            aria-label={mobileOpen ? "Закрыть меню" : "Открыть меню"}
+            aria-label={mobileOpen ? t("closeMenu") : t("openMenu")}
           >
             <Menu className="w-5 h-5" />
           </button>
@@ -119,14 +116,14 @@ export function Header() {
       </div>
       {mobileOpen && (
         <div id="mobile-navigation" className="mobile-navigation lg:hidden">
-          <nav aria-label="Мобильная навигация">
-            <Link href="/catalog" onClick={() => setMobileOpen(false)}>Каталог</Link>
-            <Link href="/library" onClick={() => setMobileOpen(false)}><BookOpen className="h-4 w-4" />Моя библиотека</Link>
+          <nav aria-label={t("mobileNavigation")}>
+            <Link href="/catalog" onClick={() => setMobileOpen(false)}>{t("catalog")}</Link>
+            <Link href="/library" onClick={() => setMobileOpen(false)}><BookOpen className="h-4 w-4" />{t("library")}</Link>
           </nav>
           <label className="language-select flex xl:hidden">
-            <span>Язык тайтлов</span>
-            <select value={language} onChange={(event) => setLanguage(event.target.value as TitleLanguage)}>
-              {Object.entries(TITLE_LANGUAGE_LABELS).map(([value, label]) => (
+            <span>{t("language")}</span>
+            <select value={locale} onChange={(event) => setLocale(event.target.value as UiLocale)} aria-label={t("language")}>
+              {Object.entries(UI_LOCALE_LABELS).map(([value, label]) => (
                 <option key={value} value={value}>{label}</option>
               ))}
             </select>

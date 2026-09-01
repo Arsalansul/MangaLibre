@@ -5,10 +5,13 @@ import { useRouter } from "next/navigation";
 import { Header } from "@/components/header";
 import { loginUser, registerUser, fetchMe } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { localize, useUiLocale } from "@/stores/ui-locale";
 
 export default function LoginPage() {
   const router = useRouter();
   const { setAuth } = useAuth();
+  const locale = useUiLocale((state) => state.locale);
+  const l = (ru: string, en: string) => localize(locale, ru, en);
   const [mode, setMode] = useState<"login" | "register">("login");
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
@@ -36,7 +39,7 @@ export default function LoginPage() {
           : typeof err === "object" && err !== null && "response" in err
             ? // @ts-expect-error — axios error shape
               err.response?.data?.detail ?? "Ошибка"
-            : "Ошибка";
+            : l("Ошибка", "Error");
       setError(msg);
     } finally {
       setLoading(false);
@@ -49,7 +52,7 @@ export default function LoginPage() {
 
       <main className="max-w-md mx-auto px-4 py-12">
         <h1 className="text-2xl font-bold mb-6 text-center">
-          {mode === "login" ? "Вход" : "Регистрация"}
+          {mode === "login" ? l("Вход", "Sign in") : l("Регистрация", "Create account")}
         </h1>
 
         {/* Toggle */}
@@ -58,19 +61,19 @@ export default function LoginPage() {
             className={`btn flex-1 text-sm ${mode === "login" ? "btn-primary" : ""}`}
             onClick={() => setMode("login")}
           >
-            Вход
+            {l("Вход", "Sign in")}
           </button>
           <button
             className={`btn flex-1 text-sm ${mode === "register" ? "btn-primary" : ""}`}
             onClick={() => setMode("register")}
           >
-            Регистрация
+            {l("Регистрация", "Register")}
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="text-sm text-muted-foreground block mb-1">Имя пользователя</label>
+            <label className="text-sm text-muted-foreground block mb-1">{l("Имя пользователя", "Username")}</label>
             <input
               type="text"
               required
@@ -94,7 +97,7 @@ export default function LoginPage() {
           )}
 
           <div>
-            <label className="text-sm text-muted-foreground block mb-1">Пароль</label>
+              <label className="text-sm text-muted-foreground block mb-1">{l("Пароль", "Password")}</label>
             <input
               type="password"
               required
@@ -113,7 +116,7 @@ export default function LoginPage() {
             className="btn btn-primary w-full"
             disabled={loading}
           >
-            {loading ? "Загрузка..." : mode === "login" ? "Войти" : "Зарегистрироваться"}
+            {loading ? l("Загрузка...", "Loading...") : mode === "login" ? l("Войти", "Sign in") : l("Зарегистрироваться", "Register")}
           </button>
         </form>
       </main>

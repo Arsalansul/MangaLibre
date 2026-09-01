@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState, useTransition } from "react";
 import { SearchAutocomplete } from "@/components/search-autocomplete";
+import { localize, useUiLocale } from "@/stores/ui-locale";
 
 interface SearchControlsProps {
   initialQuery: string;
@@ -11,6 +12,8 @@ interface SearchControlsProps {
 
 export function SearchControls({ initialQuery, initialType }: SearchControlsProps) {
   const router = useRouter();
+  const locale = useUiLocale((state) => state.locale);
+  const l = (ru: string, en: string) => localize(locale, ru, en);
   const [query, setQuery] = useState(initialQuery);
   const [type, setType] = useState(initialType);
   const [isPending, startTransition] = useTransition();
@@ -36,23 +39,23 @@ export function SearchControls({ initialQuery, initialType }: SearchControlsProp
         <SearchAutocomplete
           className="flex-1"
           inputClassName="input w-full py-2 pl-9 pr-3"
-          placeholder="Введите название"
+          placeholder={l("Введите название", "Enter a title")}
           value={query}
           onChange={setQuery}
           onSubmit={(value) => navigate(value, type)}
           onSelect={(title) => router.push(`/title/${title.id}`)}
         />
         <button className="btn btn-primary" type="submit" disabled={isPending || !query.trim()}>
-          {isPending ? "Ищем…" : "Найти"}
+          {isPending ? l("Ищем…", "Searching…") : l("Найти", "Search")}
         </button>
       </div>
 
-      <div className="flex flex-wrap gap-2" aria-label="Тип произведения">
+      <div className="flex flex-wrap gap-2" aria-label={l("Тип произведения", "Title type")}>
         {[
-          ["", "Все типы"],
-          ["manga", "Манга"],
-          ["manhwa", "Манхва"],
-          ["manhua", "Маньхуа"],
+          ["", l("Все типы", "All types")],
+          ["manga", l("Манга", "Manga")],
+          ["manhwa", l("Манхва", "Manhwa")],
+          ["manhua", l("Маньхуа", "Manhua")],
         ].map(([value, label]) => (
           <button
             key={value}

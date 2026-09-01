@@ -5,6 +5,7 @@ import { fetchCatalog } from "@/lib/api";
 import { TitleCard } from "@/components/title-card";
 import type { Title } from "@/types/types";
 import { useTitleLanguage, type TitleLanguage } from "@/lib/title-language";
+import { localize, useUiLocale } from "@/stores/ui-locale";
 
 const REQUEST_LIMIT = 24;
 
@@ -46,6 +47,8 @@ export function CatalogInfinite({
   titleLanguage,
 }: CatalogInfiniteProps) {
   const setTitleLanguage = useTitleLanguage((state) => state.setLanguage);
+  const locale = useUiLocale((state) => state.locale);
+  const l = (ru: string, en: string) => localize(locale, ru, en);
   const [items, setItems] = useState(initialItems);
   const [page, setPage] = useState(initialPage);
   const [loading, setLoading] = useState(false);
@@ -173,13 +176,13 @@ export function CatalogInfinite({
 
       {hasMore && (
         <div ref={loaderRef} className="flex justify-center border-t border-[#d2c3a8]/15 py-10 text-sm text-[#91897d]">
-          {loading ? "Загружаем ещё…" : "Прокрутите ниже, чтобы продолжить"}
+          {loading ? l("Загружаем ещё…", "Loading more…") : l("Прокрутите ниже, чтобы продолжить", "Scroll down to continue")}
         </div>
       )}
       {error && (
         <div className="flex flex-col items-center gap-3 border-t border-[#d2c3a8]/15 py-8 text-sm text-[#a49b8e]" role="alert">
-          <span>Не удалось загрузить следующую страницу.</span>
-          <button className="border border-[#a33734]/70 px-5 py-2 text-sm text-[#ddd3c2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d78a80]" type="button" onClick={loadMore}>Повторить</button>
+          <span>{l("Не удалось загрузить следующую страницу.", "Could not load the next page.")}</span>
+          <button className="border border-[#a33734]/70 px-5 py-2 text-sm text-[#ddd3c2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d78a80]" type="button" onClick={loadMore}>{l("Повторить", "Retry")}</button>
         </div>
       )}
     </>

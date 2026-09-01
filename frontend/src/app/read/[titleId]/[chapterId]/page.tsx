@@ -13,18 +13,26 @@ export default async function ReadPage({ params }: { params: { titleId: string; 
   ]);
   const chapterIndex = chapters.findIndex((chapter) => chapter.id === chapterId);
   const currentChapter = chapterIndex >= 0 ? chapters[chapterIndex] : null;
-  const previousChapter = chapterIndex > 0 ? chapters[chapterIndex - 1] : null;
-  const nextChapter = chapterIndex >= 0 && chapterIndex < chapters.length - 1 ? chapters[chapterIndex + 1] : null;
+  const chaptersInLanguage = currentChapter
+    ? chapters.filter((chapter) => chapter.language === currentChapter.language)
+    : [];
+  const languageChapterIndex = currentChapter
+    ? chaptersInLanguage.findIndex((chapter) => chapter.id === currentChapter.id)
+    : -1;
+  const previousChapter = languageChapterIndex > 0 ? chaptersInLanguage[languageChapterIndex - 1] : null;
+  const nextChapter = languageChapterIndex >= 0 && languageChapterIndex < chaptersInLanguage.length - 1
+    ? chaptersInLanguage[languageChapterIndex + 1]
+    : null;
 
   let pagesData: ChapterPages | null = null;
-  let pagesError: string | null = null;
+  let pagesError: "chapterMissing" | "pagesUnavailable" | null = null;
   if (!currentChapter) {
-    pagesError = "Эта глава не найдена в сохранённом списке.";
+    pagesError = "chapterMissing";
   } else if (!currentChapter.external_url) {
     try {
       pagesData = await fetchChapterPages(currentChapter.mangadex_id);
     } catch {
-      pagesError = "MangaDex не вернул страницы этой главы. Попробуйте обновить её позже.";
+      pagesError = "pagesUnavailable";
     }
   }
 

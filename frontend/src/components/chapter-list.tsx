@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "react-query";
 import { syncTitleChapters, fetchTitleChapters } from "@/lib/api";
 import type { Chapter } from "@/types/types";
 import { LayoutGrid, List } from "lucide-react";
+import { localize, useUiLocale } from "@/stores/ui-locale";
 
 interface ChapterListProps {
   titleId: number;
@@ -16,6 +17,8 @@ type ViewMode = "list" | "grid";
 
 export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const locale = useUiLocale((state) => state.locale);
+  const l = (ru: string, en: string) => localize(locale, ru, en);
   const [syncState, setSyncState] = useState<"idle" | "syncing" | "done">("idle");
   const queryClient = useQueryClient();
 
@@ -57,14 +60,14 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
           <button
             className={`p-1.5 rounded transition-colors ${viewMode === "list" ? "bg-background text-primary" : "text-muted-foreground"}`}
             onClick={() => setViewMode("list")}
-            title="Список"
+            title={l("Список", "List")}
           >
             <List className="w-4 h-4" />
           </button>
           <button
             className={`p-1.5 rounded transition-colors ${viewMode === "grid" ? "bg-background text-primary" : "text-muted-foreground"}`}
             onClick={() => setViewMode("grid")}
-            title="Мозаика"
+            title={l("Мозаика", "Grid")}
           >
             <LayoutGrid className="w-4 h-4" />
           </button>
@@ -74,12 +77,12 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
       {/* Chapters */}
       {showEmpty === "loading" ? (
         <div className="text-center py-12 text-muted-foreground">
-          <p>Главы загружаются...</p>
+          <p>{l("Главы загружаются...", "Loading chapters...")}</p>
         </div>
       ) : showEmpty === "empty" ? (
         <div className="text-center py-12 text-muted-foreground">
-          <p>Глав пока нет</p>
-          <p className="text-sm mt-1">Загляните позже — переводы появляются постепенно</p>
+          <p>{l("Глав пока нет", "No chapters yet")}</p>
+          <p className="text-sm mt-1">{l("Загляните позже — переводы появляются постепенно", "Check back later — translations appear gradually")}</p>
         </div>
       ) : viewMode === "list" ? (
         <div className="space-y-2">
@@ -92,7 +95,7 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
               className="flex items-center justify-between p-3 rounded-md hover:bg-muted transition-colors"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <span className="text-sm font-medium shrink-0">Глава {ch.chapter_number}</span>
+                <span className="text-sm font-medium shrink-0">{l("Глава", "Chapter")} {ch.chapter_number}</span>
                 {ch.name && (
                   <span className="text-sm text-muted-foreground truncate">«{ch.name}»</span>
                 )}

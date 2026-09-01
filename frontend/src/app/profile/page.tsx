@@ -6,10 +6,13 @@ import { Header } from "@/components/header";
 import { useAuth } from "@/lib/auth";
 import { useQuery } from "react-query";
 import { fetchMe } from "@/lib/api";
+import { localize, useUiLocale } from "@/stores/ui-locale";
 
 export default function ProfilePage() {
   const router = useRouter();
   const { isAuthenticated, user, loadFromStorage, logout } = useAuth();
+  const locale = useUiLocale((state) => state.locale);
+  const l = (ru: string, en: string) => localize(locale, ru, en);
 
   useEffect(() => {
     loadFromStorage();
@@ -26,8 +29,8 @@ export default function ProfilePage() {
       <div className="min-h-screen">
         <Header />
         <main className="max-w-md mx-auto px-4 py-12 text-center text-muted-foreground">
-          <p className="mb-2">Войдите, чтобы увидеть профиль</p>
-          <a href="/login" className="text-primary text-sm">Войти →</a>
+          <p className="mb-2">{l("Войдите, чтобы увидеть профиль", "Sign in to view your profile")}</p>
+          <a href="/login" className="text-primary text-sm">{l("Войти", "Sign in")} →</a>
         </main>
       </div>
     );
@@ -37,7 +40,7 @@ export default function ProfilePage() {
     <div className="min-h-screen">
       <Header />
       <main className="max-w-2xl mx-auto px-4 py-6">
-        <h1 className="text-2xl font-bold mb-6">Профиль</h1>
+        <h1 className="text-2xl font-bold mb-6">{l("Профиль", "Profile")}</h1>
 
         <div className="card p-6">
           <div className="flex items-center gap-4 mb-6">
@@ -52,12 +55,12 @@ export default function ProfilePage() {
 
           <div className="grid grid-cols-2 gap-4 text-sm">
             <div>
-              <span className="text-muted-foreground">Рейтинг:</span>{" "}
+              <span className="text-muted-foreground">{l("Рейтинг:", "Rating:")}</span>{" "}
               <span className="font-medium">{displayUser?.rating ?? 0}</span>
             </div>
             <div>
-              <span className="text-muted-foreground">Статус:</span>{" "}
-              <span className="font-medium">{displayUser?.is_active ? "Активен" : "Деактивирован"}</span>
+              <span className="text-muted-foreground">{l("Статус:", "Status:")}</span>{" "}
+              <span className="font-medium">{displayUser?.is_active ? l("Активен", "Active") : l("Деактивирован", "Deactivated")}</span>
             </div>
           </div>
 
@@ -68,7 +71,7 @@ export default function ProfilePage() {
               router.push("/");
             }}
           >
-            Выйти
+            {l("Выйти", "Sign out")}
           </button>
         </div>
       </main>

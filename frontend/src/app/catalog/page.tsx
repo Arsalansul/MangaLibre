@@ -2,6 +2,7 @@ import { Header } from "@/components/header";
 import { CatalogFilters } from "@/components/catalog-filters";
 import { CatalogInfinite } from "@/components/catalog-infinite";
 import { fetchCatalog, fetchGenres } from "@/lib/api";
+import { UiText } from "@/components/ui-text";
 
 export const dynamic = "force-dynamic";
 const INITIAL_PAGE_SIZE = 24;
@@ -41,20 +42,20 @@ export default async function CatalogPage({ searchParams }: { searchParams: { [k
       <main className="mx-auto max-w-[1540px] px-4 pb-20 pt-8 sm:px-6 lg:px-8 lg:pt-10">
         <div className="mb-8 border-b border-[#d2c3a8]/20 pb-6 lg:mb-10 lg:flex lg:items-end lg:justify-between">
           <div>
-            <h1 className="font-serif text-4xl font-normal tracking-[-0.025em] text-[#eee6d8] sm:text-5xl">Каталог</h1>
-            <p className="mt-3 max-w-2xl text-sm leading-6 text-[#aaa193]">Манга, манхва и маньхуа из MangaDex — на языке, который удобно читать.</p>
+            <h1 className="font-serif text-4xl font-normal tracking-[-0.025em] text-[#eee6d8] sm:text-5xl"><UiText ru="Каталог" en="Catalog" /></h1>
+            <p className="mt-3 max-w-2xl text-sm leading-6 text-[#aaa193]"><UiText ru="Манга, манхва и маньхуа из MangaDex — на языке, который удобно читать." en="Manga, manhwa and manhua from MangaDex — in the language you prefer." /></p>
           </div>
-          {!failed && <p className="mt-5 text-sm tabular-nums text-[#8f887d] lg:mt-0" aria-live="polite">{total.toLocaleString("ru-RU")} тайтлов</p>}
+          {!failed && <p className="mt-5 text-sm tabular-nums text-[#8f887d] lg:mt-0" aria-live="polite">{total.toLocaleString()} <UiText ru="тайтлов" en="titles" /></p>}
         </div>
         <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_292px] lg:items-start lg:gap-10">
           <div className="min-w-0">
             <div className="mb-6 lg:hidden"><CatalogFilters values={values} genres={genres} mobileOnly /></div>
             {failed ? (
-              <div className="border border-[#d2c3a8]/20 px-6 py-20 text-center" role="alert"><p className="font-serif text-xl text-[#ddd3c2]">Каталог временно недоступен</p><p className="mt-2 text-sm text-[#968e82]">Обновите страницу или попробуйте немного позже.</p></div>
+              <div className="border border-[#d2c3a8]/20 px-6 py-20 text-center" role="alert"><p className="font-serif text-xl text-[#ddd3c2]"><UiText ru="Каталог временно недоступен" en="The catalog is temporarily unavailable" /></p><p className="mt-2 text-sm text-[#968e82]"><UiText ru="Обновите страницу или попробуйте немного позже." en="Refresh the page or try again later." /></p></div>
             ) : items.length > 0 ? (
               <CatalogInfinite initialItems={items} initialTotal={total} initialPage={page} sort={sort} type={type} status={status} order={order} year={year} genre={genre} tag={tag} age={age} minRating={minRating} minChapters={minChapters} titleLanguage={titleLanguage} />
             ) : (
-              <div className="border border-[#d2c3a8]/20 px-6 py-20 text-center"><p className="font-serif text-xl text-[#ddd3c2]">Тайтлы не найдены</p><p className="mt-2 text-sm text-[#968e82]">Сбросьте часть фильтров и попробуйте снова.</p></div>
+              <div className="border border-[#d2c3a8]/20 px-6 py-20 text-center"><p className="font-serif text-xl text-[#ddd3c2]"><UiText ru="Тайтлы не найдены" en="No titles found" /></p><p className="mt-2 text-sm text-[#968e82]"><UiText ru="Сбросьте часть фильтров и попробуйте снова." en="Clear some filters and try again." /></p></div>
             )}
           </div>
           <CatalogFilters values={values} genres={genres} desktopOnly />

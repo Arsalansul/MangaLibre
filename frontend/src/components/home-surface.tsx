@@ -6,11 +6,13 @@ import { fetchLibrary, fetchReadProgress, fetchTitleChapters } from "@/lib/api";
 import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
 import type { Chapter, LibraryEntry, Title } from "@/types/types";
 import styles from "./home-surface.module.css";
+import { useTranslations } from "@/stores/ui-locale";
 
 type ContinueReading = { entry: LibraryEntry; chapter: Chapter | null; readCount: number; chapterCount: number };
 
 export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Title[] }) {
   const language = useTitleLanguage((state) => state.language);
+  const { t } = useTranslations();
   const [continuation, setContinuation] = useState<ContinueReading | null>(null);
   const discoveryLead = popular.find((title) => title.cover_image) ?? newest.find((title) => title.cover_image);
   const lead = continuation?.entry.title ?? discoveryLead;
@@ -56,32 +58,32 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
     ? `/read/${continuation.entry.title_id}/${continuation.chapter.id}`
     : lead ? `/title/${lead.id}` : "/catalog";
   const chapterLabel = continuation?.chapter
-    ? `Глава ${continuation.chapter.chapter_number}${continuation.chapter.name ? ` · ${continuation.chapter.name}` : ""}`
+    ? `${t("chapter")} ${continuation.chapter.chapter_number}${continuation.chapter.name ? ` · ${continuation.chapter.name}` : ""}`
     : null;
 
   return <main className={styles.surface}>
     {lead ? <section className={styles.hero} aria-labelledby="home-lead-title">
       <div className={styles.paper}>
-        <p className={styles.leadLabel}>{continuation ? "Продолжить чтение" : "Открыть новую историю"}</p>
+        <p className={styles.leadLabel}>{continuation ? t("continueReading") : t("discoverStory")}</p>
         <h1 id="home-lead-title">{leadTitle}</h1>
         <div className={styles.rule} />
-        <p className={styles.meta}>{continuation ? chapterLabel ?? "В вашей библиотеке" : [lead.type, lead.year, lead.status].filter(Boolean).join(" · ")}</p>
-        {continuation && continuation.chapterCount > 0 && <p className={styles.readingProgress}>Прочитано глав: {continuation.readCount} из {continuation.chapterCount}</p>}
-        <p className={styles.description}>{lead.description || "Тайтл из актуальной подборки MangaDex."}</p>
-        <Link href={continuationHref} className={styles.primaryAction}>{continuation?.chapter ? "Продолжить чтение" : "Открыть тайтл"} <span aria-hidden="true">→</span></Link>
+        <p className={styles.meta}>{continuation ? chapterLabel ?? t("inLibrary") : [lead.type, lead.year, lead.status].filter(Boolean).join(" · ")}</p>
+        {continuation && continuation.chapterCount > 0 && <p className={styles.readingProgress}>{t("chaptersRead", { read: continuation.readCount, total: continuation.chapterCount })}</p>}
+        <p className={styles.description}>{lead.description || t("mangadexSelection")}</p>
+        <Link href={continuationHref} className={styles.primaryAction}>{continuation?.chapter ? t("continueReading") : t("openTitle")} <span aria-hidden="true">→</span></Link>
       </div>
-      <Link href={continuationHref} className={styles.heroArt} aria-label={`${continuation?.chapter ? "Продолжить" : "Открыть"} «${leadTitle}»`}><img src={lead.cover_image!} alt="" /><span className={styles.heroShade} /></Link>
+      <Link href={continuationHref} className={styles.heroArt} aria-label={`${continuation?.chapter ? t("continue") : t("open")} «${leadTitle}»`}><img src={lead.cover_image!} alt="" /><span className={styles.heroShade} /></Link>
       <div className={styles.spine} aria-hidden="true"><span>{leadTitle}</span><i /></div>
-    </section> : <section className={styles.emptyLead}><h1>Ваша следующая история начинается здесь</h1><p>Каталог временно недоступен. Уже сохранённые тайтлы остаются в библиотеке.</p><Link href="/catalog" className={styles.primaryAction}>Перейти в каталог <span aria-hidden="true">→</span></Link></section>}
+    </section> : <section className={styles.emptyLead}><h1>{t("nextStory")}</h1><p>{t("catalogUnavailable")}</p><Link href="/catalog" className={styles.primaryAction}>{t("goToCatalog")} <span aria-hidden="true">→</span></Link></section>}
 
     <section className={styles.shelfSection} aria-labelledby="popular-heading">
-      <div className={styles.sectionHeading}><h2 id="popular-heading">Популярное</h2><Link href="/catalog?sort=rating">Смотреть всё <span aria-hidden="true">→</span></Link></div>
-      {shelf.length ? <div className={styles.shelf}>{shelf.map((title) => <CoverLink key={title.id} title={title} language={language} />)}</div> : <p className={styles.empty}>Популярные тайтлы появятся после обновления каталога.</p>}
+      <div className={styles.sectionHeading}><h2 id="popular-heading">{t("popular")}</h2><Link href="/catalog?sort=rating">{t("viewAll")} <span aria-hidden="true">→</span></Link></div>
+      {shelf.length ? <div className={styles.shelf}>{shelf.map((title) => <CoverLink key={title.id} title={title} language={language} />)}</div> : <p className={styles.empty}>{t("popularPending")}</p>}
     </section>
 
     <section className={styles.catalogSection} aria-labelledby="new-heading">
-      <div className={styles.catalogTop}><h2 id="new-heading">Новые поступления</h2><Link href="/catalog?sort=created_at">Весь каталог <span aria-hidden="true">→</span></Link></div>
-      {discoveries.length ? <div className={styles.catalogGrid}>{discoveries.map((title) => <CoverLink key={title.id} title={title} language={language} showTitle />)}</div> : <p className={styles.empty}>Новые поступления пока не загружены.</p>}
+      <div className={styles.catalogTop}><h2 id="new-heading">{t("newArrivals")}</h2><Link href="/catalog?sort=created_at">{t("entireCatalog")} <span aria-hidden="true">→</span></Link></div>
+      {discoveries.length ? <div className={styles.catalogGrid}>{discoveries.map((title) => <CoverLink key={title.id} title={title} language={language} showTitle />)}</div> : <p className={styles.empty}>{t("arrivalsPending")}</p>}
     </section>
   </main>;
 }
