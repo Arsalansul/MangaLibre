@@ -30,7 +30,7 @@ export default function ProfilePage() {
         <Header />
         <main className="max-w-md mx-auto px-4 py-12 text-center text-muted-foreground">
           <p className="mb-2">{l("Войдите, чтобы увидеть профиль", "Sign in to view your profile")}</p>
-          <a href="/login" className="text-primary text-sm">{l("Войти", "Sign in")} →</a>
+          <a href="/login?next=%2Fprofile" className="text-primary text-sm">{l("Войти", "Sign in")} →</a>
         </main>
       </div>
     );

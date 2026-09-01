@@ -1,0 +1,32 @@
+.descriptionShell {
+  position: relative;
+  max-width: 46rem;
+}
+
+.descriptionText {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  line-height: 1.65;
+  max-height: calc(1.65em * 5);
+}
+
+.descriptionShell::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 1.8rem;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, hsl(var(--background)));
+  opacity: .9;
+}
+
+@media (max-width: 640px) {
+  .descriptionText {
+    -webkit-line-clamp: 7;
+    max-height: calc(1.65em * 7);
+  }
+}

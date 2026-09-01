@@ -6,6 +6,8 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, ArrowRight, BookOpen, ChevronLeft, ChevronRight, ExternalLink, Languages, List, PanelLeftClose, PanelRightClose } from "lucide-react";
 import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
 import { useUiLocale, type UiLocale } from "@/stores/ui-locale";
+import { markChapterRead } from "@/lib/api";
+import { AddToLibraryButton } from "@/components/add-to-library-button";
 import type { Chapter, ChapterPages, Title } from "@/types/types";
 
 interface Props {
@@ -102,6 +104,23 @@ export function ReaderPages({ title, titleId, chapters, currentChapter, previous
     loadUiLocale();
   }, [loadUiLocale]);
 
+  // Keep the exact chapter the reader was opened on so the home hero can
+  // resume it even when the chapter has not been marked as fully read yet.
+  useEffect(() => {
+    if (!currentChapter || typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(`webmanga:last-chapter:${titleId}`, String(currentChapter.id));
+      window.localStorage.setItem("webmanga:last-reading", JSON.stringify({ titleId, chapterId: currentChapter.id, updatedAt: Date.now() }));
+    } catch {
+      // Storage can be unavailable in private/restricted browser contexts.
+    }
+    if (window.localStorage.getItem("access_token")) {
+      void markChapterRead(currentChapter.id).catch(() => {
+        // Reading remains available even if progress cannot be saved right now.
+      });
+    }
+  }, [currentChapter, titleId]);
+
   const changeReadingLanguage = (language: string) => {
     if (!currentChapter || language === readingLanguage) return;
     const candidates = chapters.filter((chapter) => chapter.language === language);
@@ -183,6 +202,9 @@ export function ReaderPages({ title, titleId, chapters, currentChapter, previous
       <aside className={`fixed inset-y-0 right-0 z-40 hidden border-l border-white/10 bg-[#0b0d0c] transition-[width] duration-300 xl:flex xl:flex-col ${rightOpen ? "w-[324px]" : "w-16"}`} aria-label={t("readingInfo")}>
         {rightOpen ? <div className="flex h-full flex-col px-6 py-7">
           <div className="flex items-start gap-4 border-b border-white/10 pb-6">{title?.cover_image && <img src={title.cover_image} alt="" className="h-32 w-20 object-cover" />}<div className="min-w-0 pt-1"><h1 className="text-2xl font-semibold leading-tight tracking-[-0.03em]">{titleName}</h1><p className="mt-3 text-sm text-[#df473d]">{t("titleLanguage")}: {languageLabel(titleLanguage, locale)}</p></div></div>
+          <div className="border-b border-white/10 py-5 [&_.btn]:h-11 [&_.btn]:w-full [&_.btn]:justify-center [&_.btn]:border-white/20 [&_.btn]:bg-transparent [&_.btn]:text-[#e8e4dc] [&_.btn:hover]:border-white/40 [&_.btn:hover]:bg-white/[0.05] [&_.btn-secondary]:shadow-none">
+            <AddToLibraryButton titleId={titleId} />
+          </div>
           <dl className="space-y-6 border-b border-white/10 py-7 text-sm"><div><dt className="flex items-center gap-2 text-[#89867f]"><Languages className="h-4 w-4" />{t("readingLanguage")}</dt><dd className="mt-3"><select value={readingLanguage} onChange={(event) => changeReadingLanguage(event.target.value)} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseTranslation")}>{availableLanguages.map((language) => <option key={language} value={language}>{languageLabel(language, locale)}</option>)}</select></dd><dd className="mt-2 text-xs leading-5 text-[#77746f]">{t("onlyAvailableLanguages")}</dd></div><div><dt className="text-[#89867f]">{t("translation")}</dt><dd className="mt-2 leading-6 text-[#d7d1c8]">{currentChapter?.translator || t("translatorMissing")}</dd></div></dl>
           <div className="mt-auto border-t border-white/10 pt-6"><p className="text-sm text-[#89867f]">{t("nextChapter")}</p><p className="mt-2 text-xl font-semibold">{languageNextChapter ? `${t("chapter")} ${languageNextChapter.chapter_number}` : t("lastChapter")}</p>{nextHref && <Link href={nextHref} className="mt-5 flex h-12 items-center justify-between bg-[#b7352d] px-5 text-sm font-medium hover:bg-[#c83c33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]">{t("nextChapter")}<ChevronRight className="h-4 w-4" /></Link>}</div>
           <button onClick={() => setRightOpen(false)} className="mt-6 flex h-11 items-center justify-center gap-2 border border-white/15 text-sm text-[#b8b3aa] hover:border-white/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]"><PanelRightClose className="h-4 w-4" />{t("collapsePanel")}</button>

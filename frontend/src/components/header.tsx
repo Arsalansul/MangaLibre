@@ -11,7 +11,7 @@ import { UI_LOCALE_LABELS, useTranslations, useUiLocale, type UiLocale } from "@
 export function Header() {
   const router = useRouter();
   const pathname = usePathname();
-  const { isAuthenticated, user, logout, loadFromStorage } = useAuth();
+  const { isAuthenticated, user, logout, loadFromStorage, setUser } = useAuth();
   const { locale, t } = useTranslations();
   const { setLocale, load: loadUiLocale } = useUiLocale();
   const [query, setQuery] = useState("");
@@ -21,6 +21,12 @@ export function Header() {
     loadFromStorage();
     loadUiLocale();
   }, [loadFromStorage, loadUiLocale]);
+
+  useEffect(() => {
+    if (isAuthenticated && !user) {
+      import("@/lib/api").then(({ fetchMe }) => fetchMe().then(setUser).catch(() => undefined));
+    }
+  }, [isAuthenticated, setUser, user]);
 
   useEffect(() => {
     const currentQuery = new URLSearchParams(window.location.search).get("q") ?? "";
@@ -98,7 +104,7 @@ export function Header() {
               </button>
             </>
           ) : (
-            <Link href="/login" className="header-action">
+            <Link href={`/login?next=${encodeURIComponent(pathname)}`} className="header-action">
               <User className="w-4 h-4" />
               <span className="hidden sm:inline">{t("login")}</span>
             </Link>

@@ -1,0 +1,244 @@
+import axios, { AxiosError, type InternalAxiosRequestConfig } from "axios";
+import type {
+  Title,
+  PaginatedResponse,
+  Chapter,
+  User,
+  Token,
+  LibraryEntry,
+  Comment,
+  ChapterPages,
+  LibraryStatus,
+} from "@/types/types";
+
+// Browser → localhost:8000, SSR (inside container) → backend:8000
+const baseURL =
+  typeof window !== "undefined"
+    ? process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+    : process.env.API_URL_INTERNAL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
+const api = axios.create({
+  baseURL,
+  headers: { "Content-Type": "application/json" },
+});
+
+const ACCESS_TOKEN_KEY = "access_token";
+const REFRESH_TOKEN_KEY = "refresh_token";
+type RetriableRequest = InternalAxiosRequestConfig & { _authRetry?: boolean };
+let refreshRequest: Promise<Token> | null = null;
+
+function clearStoredSession() {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(ACCESS_TOKEN_KEY);
+  localStorage.removeItem(REFRESH_TOKEN_KEY);
+  window.dispatchEvent(new Event("auth:logout"));
+}
+
+// Attach token if available (только в браузере — localStorage недоступен при SSR)
+api.interceptors.request.use((config) => {
+  if (typeof window !== "undefined") {
+    const token = localStorage.getItem(ACCESS_TOKEN_KEY);
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+  }
+  return config;
+});
+
+api.interceptors.response.use(
+  (response) => response,
+  async (error: AxiosError) => {
+    const request = error.config as RetriableRequest | undefined;
+    const isAuthEndpoint = request?.url?.includes("/api/users/login") || request?.url?.includes("/api/users/refresh");
+    if (error.response?.status !== 401 || !request || request._authRetry || isAuthEndpoint || typeof window === "undefined") return Promise.reject(error);
+
+    const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
+    if (!refreshToken) {
+      clearStoredSession();
+      return Promise.reject(error);
+    }
+    request._authRetry = true;
+    try {
+      refreshRequest ??= axios.post<Token>(`${baseURL}/api/users/refresh`, { refresh_token: refreshToken })
+        .then(({ data }) => {
+          localStorage.setItem(ACCESS_TOKEN_KEY, data.access_token);
+          localStorage.setItem(REFRESH_TOKEN_KEY, data.refresh_token);
+          return data;
+        })
+        .finally(() => { refreshRequest = null; });
+      const tokens = await refreshRequest;
+      request.headers.Authorization = `Bearer ${tokens.access_token}`;
+      return api(request);
+    } catch (refreshError) {
+      clearStoredSession();
+      return Promise.reject(refreshError);
+    }
+  },
+);
+
+export default api;
+
+// ─── Catalog ───
+
+export async function fetchCatalog(params: {
+  page?: number;
+  limit?: number;
+  type?: string;
+  status?: string;
+  sort?: string;
+  order?: "asc" | "desc";
+  year?: number;
+  genre?: string;
+  title_language?: string;
+  tag?: string;
+  age?: "safe" | "adult";
+  min_rating?: number;
+  min_chapters?: number;
+}): Promise<PaginatedResponse<Title>> {
+  const { data } = await api.get<PaginatedResponse<Title>>("/api/catalog/", { params });
+  return data;
+}
+
+export async function fetchGenres(): Promise<Array<{ id: number; name: string; slug: string }>> {
+  const { data } = await api.get<Array<{ id: number; name: string; slug: string }>>("/api/catalog/genres");
+  return data;
+}
+
+export async function fetchPopular(limit = 12): Promise<PaginatedResponse<Title>> {
+  const { data } = await api.get<PaginatedResponse<Title>>("/api/catalog/popular", { params: { limit } });
+  return data;
+}
+
+export async function fetchNew(limit = 12): Promise<PaginatedResponse<Title>> {
+  const { data } = await api.get<PaginatedResponse<Title>>("/api/catalog/new", { params: { limit } });
+  return data;
+}
+
+export async function fetchTitle(id: number): Promise<Title> {
+  const { data } = await api.get<Title>(`/api/catalog/${id}`);
+  return data;
+}
+
+export async function fetchTitleChapters(titleId: number): Promise<Chapter[]> {
+  const { data } = await api.get<Chapter[]>(`/api/catalog/${titleId}/chapters`);
+  return data;
+}
+
+export async function syncTitleChapters(titleId: number): Promise<{ synced_chapters: number; total_chapters: number }> {
+  const { data } = await api.post<{ synced_chapters: number; total_chapters: number }>(
+    `/api/catalog/${titleId}/chapters/sync`,
+  );
+  return data;
+}
+
+export async function fetchChapterPages(chapterMangadexId: string): Promise<ChapterPages> {
+  const { data } = await api.get<ChapterPages>(`/api/catalog/chapter/${chapterMangadexId}/pages`);
+  return data;
+}
+
+// ─── Search ───
+
+export async function searchTitles(params: {
+  q: string;
+  type?: string;
+  year?: number;
+  genre?: string;
+  page?: number;
+  page_size?: number;
+  signal?: AbortSignal;
+}): Promise<PaginatedResponse<Title>> {
+  const { signal, ...queryParams } = params;
+  const { data } = await api.get<PaginatedResponse<Title>>("/api/search/", {
+    params: queryParams,
+    signal,
+  });
+  return data;
+}
+
+// ─── Auth ───
+
+export async function registerUser(payload: {
+  username: string;
+  email: string;
+  password: string;
+}): Promise<User> {
+  const { data } = await api.post<User>("/api/users/register", payload);
+  return data;
+}
+
+export async function loginUser(username: string, password: string): Promise<Token> {
+  const { data } = await api.post<Token>(
+    "/api/users/login",
+    `username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}`,
+    { headers: { "Content-Type": "application/x-www-form-urlencoded" } },
+  );
+  return data;
+}
+
+export async function fetchMe(): Promise<User> {
+  const { data } = await api.get<User>("/api/users/me");
+  return data;
+}
+
+// ─── Library ───
+
+export async function fetchLibrary(statusFilter?: string): Promise<LibraryEntry[]> {
+  const params = statusFilter ? { status_filter: statusFilter } : {};
+  const { data } = await api.get<LibraryEntry[]>("/api/library/", { params });
+  return data;
+}
+
+export async function fetchReadProgress(titleId: number): Promise<{
+  title_id: number;
+  read_chapters: number[];
+  total_read: number;
+}> {
+  const { data } = await api.get<{
+    title_id: number;
+    read_chapters: number[];
+    total_read: number;
+  }>(`/api/library/progress/${titleId}`);
+  return data;
+}
+
+export async function markChapterRead(chapterId: number): Promise<void> {
+  await api.post(`/api/library/progress/${chapterId}`);
+}
+
+export async function addToLibrary(payload: {
+  title_id: number;
+  status: LibraryStatus;
+}): Promise<LibraryEntry> {
+  const { data } = await api.post<LibraryEntry>("/api/library/", payload);
+  return data;
+}
+
+export async function updateLibraryStatus(libraryId: number, status: LibraryStatus): Promise<LibraryEntry> {
+  const { data } = await api.put<LibraryEntry>(`/api/library/${libraryId}`, { status });
+  return data;
+}
+
+export async function removeFromLibrary(libraryId: number): Promise<void> {
+  await api.delete(`/api/library/${libraryId}`);
+}
+
+// ─── Ratings ───
+
+export async function rateTitle(titleId: number, score: number): Promise<void> {
+  await api.post(`/api/ratings/${titleId}`, null, { params: { score } });
+}
+
+// ─── Comments ───
+
+export async function fetchComments(titleId: number): Promise<Comment[]> {
+  const { data } = await api.get<Comment[]>(`/api/social/titles/${titleId}/comments`);
+  return data;
+}
+
+export async function addComment(titleId: number, text: string): Promise<Comment> {
+  const { data } = await api.post<Comment>(`/api/social/titles/${titleId}/comments`, {
+    title_id: titleId,
+    text,
+  });
+  return data;
+}

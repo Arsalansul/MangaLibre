@@ -10,6 +10,7 @@ import { ChapterList } from "@/components/chapter-list";
 import { UiText } from "@/components/ui-text";
 import { UiMetadataValue } from "@/components/ui-metadata-value";
 import { UiDate } from "@/components/ui-date";
+import styles from "./title-page.module.css";
 
 export const dynamic = "force-dynamic";
 
@@ -45,15 +46,15 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
 
       <main className="max-w-5xl mx-auto px-4 py-6">
         {/* Hero */}
-        <div className="flex gap-6 mb-8 flex-col sm:flex-row">
+        <div className="mb-8 flex items-start gap-6 flex-col sm:flex-row">
           {/* Cover */}
           <div className="flex-shrink-0 w-48 sm:w-64">
             <img src={cover} alt={title.title} className="w-full rounded-lg shadow-lg" />
           </div>
 
           {/* Info */}
-          <div className="flex-1">
-          <h1 className="text-2xl sm:text-3xl font-bold mb-2"><LocalizedTitle title={title} /></h1>
+          <div className="min-w-0 flex-1">
+          <h1 className="mb-2 text-2xl font-bold sm:text-3xl"><LocalizedTitle title={title} /></h1>
             {title.alt_titles?.length > 0 && (
               <p className="text-muted-foreground text-sm mb-4">{title.alt_titles[0]}</p>
             )}
@@ -102,11 +103,13 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
 
             {/* Description */}
             {title.description && (
-              <div className="mb-4">
+              <div className="mb-5">
                 <h3 className="font-medium mb-2"><UiText ru="Описание" en="Description" /></h3>
-                <p className="text-sm text-muted-foreground leading-relaxed line-clamp-5">
+                <div className={styles.descriptionShell}>
+                <p className={`${styles.descriptionText} text-sm text-muted-foreground`}>
                   {title.description}
                 </p>
+                </div>
               </div>
             )}
 

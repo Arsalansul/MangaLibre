@@ -1,20 +1,49 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
+from datetime import datetime, timezone
+import uuid
+
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from app.database.session import get_db
-from app.core.security import hash_password, verify_password, create_access_token, create_refresh_token
+from app.core.security import (
+    decode_token,
+    hash_password,
+    verify_password,
+    create_access_token,
+    create_refresh_token,
+    token_identifier_hash,
+)
 from app.core.auth import get_current_user
-from app.models.models import User
-from app.schemas.schemas import UserCreate, UserResponse, UserUpdate, Token
+from app.models.models import RefreshSession, User
+from app.schemas.schemas import RefreshTokenRequest, UserCreate, UserResponse, UserUpdate, Token
 
 router = APIRouter()
+_DUMMY_PASSWORD_HASH = hash_password("not-a-real-password")
+_INVALID_LOGIN = "Неверное имя пользователя или пароль"
+
+
+def _token_pair(user_id: int) -> tuple[dict, RefreshSession]:
+    jti = uuid.uuid4().hex
+    refresh_token = create_refresh_token(str(user_id), jti=jti)
+    payload = decode_token(refresh_token)
+    assert payload is not None
+    session = RefreshSession(
+        user_id=user_id,
+        token_hash=token_identifier_hash(jti),
+        expires_at=datetime.fromtimestamp(payload["exp"], tz=timezone.utc),
+    )
+    return {
+        "access_token": create_access_token(str(user_id)),
+        "refresh_token": refresh_token,
+        "token_type": "bearer",
+    }, session
 
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)):
-    # Check if username exists
     result = await db.execute(select(User).where(User.username == user_data.username))
     if result.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Имя пользователя уже занято")
@@ -30,7 +59,11 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)):
         hashed_password=hash_password(user_data.password),
     )
     db.add(user)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=400, detail="Имя пользователя или email уже зарегистрированы")
     await db.refresh(user)
     return user
 
@@ -43,20 +76,15 @@ async def login(
     result = await db.execute(select(User).where(User.username == form_data.username))
     user = result.scalar_one_or_none()
 
-    if not user or not verify_password(form_data.password, user.hashed_password):
-        raise HTTPException(status_code=401, detail="Неверное имя пользователя или пароль")
+    password_valid = verify_password(form_data.password, user.hashed_password if user else _DUMMY_PASSWORD_HASH)
+    # Keep the response identical for unknown, disabled, and wrong-password accounts.
+    if not user or not password_valid or not user.is_active:
+        raise HTTPException(status_code=401, detail=_INVALID_LOGIN, headers={"WWW-Authenticate": "Bearer"})
 
-    if not user.is_active:
-        raise HTTPException(status_code=403, detail="Аккаунт деактивирован")
-
-    access_token = create_access_token(str(user.id))
-    refresh_token = create_refresh_token(str(user.id))
-
-    return {
-        "access_token": access_token,
-        "refresh_token": refresh_token,
-        "token_type": "bearer",
-    }
+    tokens, session = _token_pair(user.id)
+    db.add(session)
+    await db.commit()
+    return tokens
 
 
 @router.get("/me", response_model=UserResponse)
@@ -87,31 +115,48 @@ async def update_me(
     if update_data.avatar:
         current_user.avatar = update_data.avatar
 
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=400, detail="Имя пользователя или email уже зарегистрированы")
     await db.refresh(current_user)
     return current_user
 
 
-@router.post("/refresh")
-async def refresh_token(refresh_token: str, db: AsyncSession = Depends(get_db)):
-    from app.core.security import decode_token
-
-    payload = decode_token(refresh_token)
-    if payload is None or payload.get("type") != "refresh":
+@router.post("/refresh", response_model=Token)
+async def refresh_token(request: RefreshTokenRequest, db: AsyncSession = Depends(get_db)):
+    refresh_token_value = request.refresh_token
+    payload = decode_token(refresh_token_value)
+    if payload is None or payload.get("type") != "refresh" or not payload.get("jti"):
         raise HTTPException(status_code=401, detail="Недействительный refresh token")
 
     user_id = payload.get("sub")
-    result = await db.execute(select(User).where(User.id == int(user_id)))
+    try:
+        parsed_user_id = int(user_id)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=401, detail="Недействительный refresh token")
+
+    session_result = await db.execute(
+        select(RefreshSession)
+        .where(RefreshSession.token_hash == token_identifier_hash(payload["jti"]))
+        .with_for_update()
+    )
+    session = session_result.scalar_one_or_none()
+    expires_at = session.expires_at if session else None
+    if expires_at is not None and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if not session or session.revoked_at is not None or expires_at is None or expires_at <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=401, detail="Недействительный refresh token")
+
+    result = await db.execute(select(User).where(User.id == parsed_user_id))
     user = result.scalar_one_or_none()
 
-    if not user or not user.is_active:
-        raise HTTPException(status_code=401, detail="Пользователь не найден")
+    if not user or not user.is_active or session.user_id != parsed_user_id:
+        raise HTTPException(status_code=401, detail="Недействительный refresh token")
 
-    new_access_token = create_access_token(str(user.id))
-    new_refresh_token = create_refresh_token(str(user.id))
-
-    return {
-        "access_token": new_access_token,
-        "refresh_token": new_refresh_token,
-        "token_type": "bearer",
-    }
+    session.revoked_at = datetime.now(timezone.utc)
+    tokens, new_session = _token_pair(user.id)
+    db.add(new_session)
+    await db.commit()
+    return tokens

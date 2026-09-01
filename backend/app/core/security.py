@@ -2,6 +2,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import bcrypt
+import hashlib
+import uuid
 from jose import jwt, JWTError
 
 from app.core.config import get_settings
@@ -13,7 +15,10 @@ _BCRYPT_MAX_BYTES = 72
 
 
 def _prepare_password(password: str) -> bytes:
-    return password.encode("utf-8")[:_BCRYPT_MAX_BYTES]
+    encoded = password.encode("utf-8")
+    if len(encoded) > _BCRYPT_MAX_BYTES:
+        raise ValueError("Password exceeds bcrypt's 72-byte limit")
+    return encoded
 
 
 def hash_password(password: str) -> str:
@@ -29,14 +34,18 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 def create_access_token(subject: str, expires_delta: Optional[timedelta] = None) -> str:
     expire = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES))
-    to_encode = {"exp": expire, "sub": subject, "type": "access"}
+    to_encode = {"exp": expire, "sub": subject, "type": "access", "jti": uuid.uuid4().hex}
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
-def create_refresh_token(subject: str, expires_delta: Optional[timedelta] = None) -> str:
+def create_refresh_token(subject: str, expires_delta: Optional[timedelta] = None, jti: Optional[str] = None) -> str:
     expire = datetime.now(timezone.utc) + (expires_delta or timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS))
-    to_encode = {"exp": expire, "sub": subject, "type": "refresh"}
+    to_encode = {"exp": expire, "sub": subject, "type": "refresh", "jti": jti or uuid.uuid4().hex}
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+
+
+def token_identifier_hash(jti: str) -> str:
+    return hashlib.sha256(jti.encode("utf-8")).hexdigest()
 
 
 def decode_token(token: str) -> Optional[dict]:

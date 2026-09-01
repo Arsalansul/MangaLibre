@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional, List
 from datetime import datetime
 
@@ -113,18 +113,55 @@ class ChapterResponse(BaseModel):
 # --- User Schemas ---
 
 class UserBase(BaseModel):
-    username: str
+    username: str = Field(min_length=3, max_length=32)
     email: EmailStr
+
+    @field_validator("username")
+    @classmethod
+    def validate_username(cls, value: str) -> str:
+        value = value.strip()
+        if not value or any(not (char.isalnum() or char in "_.-") for char in value):
+            raise ValueError("Имя может содержать только буквы, цифры, _, . и -")
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: EmailStr) -> str:
+        return str(value).strip().lower()
 
 
 class UserCreate(UserBase):
-    password: str
+    password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Пароль не должен превышать 72 байта")
+        if value.isspace():
+            raise ValueError("Пароль не может состоять только из пробелов")
+        return value
 
 
 class UserUpdate(BaseModel):
-    username: Optional[str] = None
+    username: Optional[str] = Field(default=None, min_length=3, max_length=32)
     email: Optional[EmailStr] = None
     avatar: Optional[str] = None
+
+    @field_validator("username")
+    @classmethod
+    def validate_username(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        value = value.strip()
+        if any(not (char.isalnum() or char in "_.-") for char in value):
+            raise ValueError("Имя может содержать только буквы, цифры, _, . и -")
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: Optional[EmailStr]) -> Optional[str]:
+        return str(value).strip().lower() if value is not None else None
 
 
 class UserResponse(UserBase):
@@ -141,6 +178,10 @@ class Token(BaseModel):
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
+
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str = Field(min_length=1)
 
 
 # --- Library Schemas ---

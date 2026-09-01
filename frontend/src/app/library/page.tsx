@@ -38,7 +38,7 @@ export default function LibraryPage() {
           <h1 className="text-2xl font-bold mb-6">📚 {l("Моя библиотека", "My library")}</h1>
           <div className="text-center py-16 text-muted-foreground">
             <p className="text-lg mb-2">{l("Войдите, чтобы увидеть свою библиотеку", "Sign in to view your library")}</p>
-            <Link href="/login" className="text-primary text-sm">{l("Войти", "Sign in")} →</Link>
+            <Link href="/login?next=%2Flibrary" className="text-primary text-sm">{l("Войти", "Sign in")} →</Link>
           </div>
         </main>
       </div>

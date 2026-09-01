@@ -15,6 +15,29 @@ interface ChapterListProps {
 
 type ViewMode = "list" | "grid";
 
+const chapterLanguageLabel = (language: string) => {
+  const labels: Record<string, string> = {
+    ru: "RU",
+    en: "EN",
+    ja: "JA",
+    ko: "KO",
+    zh: "ZH",
+  };
+  return labels[language.toLowerCase()] || language.toUpperCase();
+};
+
+const compareChapters = (left: Chapter, right: Chapter) => {
+  const leftNumber = Number.parseFloat(left.chapter_number);
+  const rightNumber = Number.parseFloat(right.chapter_number);
+  const leftIsNumber = Number.isFinite(leftNumber);
+  const rightIsNumber = Number.isFinite(rightNumber);
+
+  if (leftIsNumber && rightIsNumber && leftNumber !== rightNumber) return leftNumber - rightNumber;
+  if (leftIsNumber !== rightIsNumber) return leftIsNumber ? -1 : 1;
+  const byNumber = left.chapter_number.localeCompare(right.chapter_number, undefined, { numeric: true });
+  return byNumber || left.language.localeCompare(right.language);
+};
+
 export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const locale = useUiLocale((state) => state.locale);
@@ -51,6 +74,9 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
   const showEmpty =
     syncState === "done" && chapters.length === 0 ? "empty" :
     chapters.length === 0 ? "loading" : "ready";
+  // The API returns every available translation. Keep adjacent translations
+  // together, so the reader can deliberately pick the language for a chapter.
+  const orderedChapters = [...chapters].sort(compareChapters);
 
   return (
     <div>
@@ -86,7 +112,7 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
         </div>
       ) : viewMode === "list" ? (
         <div className="space-y-2">
-          {chapters.map((ch) => (
+          {orderedChapters.map((ch) => (
             <Link
               key={ch.id}
               href={ch.external_url || `/read/${titleId}/${ch.id}`}
@@ -96,6 +122,7 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
             >
               <div className="flex items-center gap-3 min-w-0">
                 <span className="text-sm font-medium shrink-0">{l("Глава", "Chapter")} {ch.chapter_number}</span>
+                <span className="rounded border border-border px-1.5 py-0.5 text-[11px] font-semibold leading-none text-muted-foreground" aria-label={l(`Язык: ${ch.language}`, `Language: ${ch.language}`)}>{chapterLanguageLabel(ch.language)}</span>
                 {ch.name && (
                   <span className="text-sm text-muted-foreground truncate">«{ch.name}»</span>
                 )}
@@ -105,7 +132,7 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-          {chapters.map((ch) => (
+          {orderedChapters.map((ch) => (
             <Link
               key={ch.id}
               href={ch.external_url || `/read/${titleId}/${ch.id}`}
@@ -116,6 +143,7 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
               <div className="text-lg font-bold text-primary group-hover:scale-110 transition-transform">
                 {ch.chapter_number}
               </div>
+              <div className="mt-1 text-[11px] font-semibold tracking-wide text-muted-foreground">{chapterLanguageLabel(ch.language)}</div>
               {ch.name && (
                 <div className="text-xs text-muted-foreground mt-1 line-clamp-2">
                   {ch.name}

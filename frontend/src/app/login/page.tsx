@@ -1,46 +1,68 @@
 "use client";
 
-import { useState } from "react";
+import axios from "axios";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Header } from "@/components/header";
-import { loginUser, registerUser, fetchMe } from "@/lib/api";
+import { fetchMe, loginUser, registerUser } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { localize, useUiLocale } from "@/stores/ui-locale";
+import { localize, useUiLocale, type UiLocale } from "@/stores/ui-locale";
+
+type Mode = "login" | "register";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { setAuth } = useAuth();
+  const { isAuthenticated, setAuth } = useAuth();
   const locale = useUiLocale((state) => state.locale);
   const l = (ru: string, en: string) => localize(locale, ru, en);
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<Mode>("login");
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    if (isAuthenticated) router.replace(getSafeReturnPath());
+  }, [isAuthenticated, router]);
+
+  const switchMode = (nextMode: Mode) => {
+    setMode(nextMode);
+    setError(null);
+    setPassword("");
+    setConfirmPassword("");
+  };
+
+  const validate = () => {
+    if (!username.trim()) return l("Введите имя пользователя", "Enter your username");
+    if (!password) return l("Введите пароль", "Enter your password");
+    if (mode === "register" && username.trim().length < 3) return l("Имя должно содержать не менее 3 символов", "Username must be at least 3 characters");
+    if (mode === "register" && password.length < 8) return l("Пароль должен содержать не менее 8 символов", "Password must be at least 8 characters");
+    if (mode === "register" && !/^\S+@\S+\.\S+$/.test(email.trim())) return l("Введите корректный email", "Enter a valid email address");
+    if (mode === "register" && password !== confirmPassword) return l("Пароли не совпадают", "Passwords do not match");
+    return null;
+  };
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const validationError = validate();
+    if (validationError) return setError(validationError);
     setError(null);
     setLoading(true);
-
     try {
-      if (mode === "register") {
-        await registerUser({ username, email, password });
-      }
-      const token = await loginUser(username, password);
+      const cleanUsername = username.trim();
+      if (mode === "register") await registerUser({ username: cleanUsername, email: email.trim(), password });
+      const tokens = await loginUser(cleanUsername, password);
+      localStorage.setItem("access_token", tokens.access_token);
+      localStorage.setItem("refresh_token", tokens.refresh_token);
       const user = await fetchMe();
-      setAuth(user, token.access_token);
-      router.push("/library");
-    } catch (err: unknown) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : typeof err === "object" && err !== null && "response" in err
-            ? // @ts-expect-error — axios error shape
-              err.response?.data?.detail ?? "Ошибка"
-            : l("Ошибка", "Error");
-      setError(msg);
+      setAuth(user, tokens);
+      router.replace(getSafeReturnPath());
+    } catch (caught) {
+      localStorage.removeItem("access_token");
+      localStorage.removeItem("refresh_token");
+      setError(toLocalizedAuthError(caught, locale));
     } finally {
       setLoading(false);
     }
@@ -49,77 +71,60 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen">
       <Header />
+      <main className="mx-auto max-w-md px-4 py-12 sm:py-20">
+        <section className="card p-6 sm:p-8" aria-labelledby="auth-title">
+          <p className="mb-2 text-sm text-primary">{l("Личный кабинет", "Reader account")}</p>
+          <h1 id="auth-title" className="mb-2 text-3xl font-semibold">{mode === "login" ? l("С возвращением", "Welcome back") : l("Создать аккаунт", "Create an account")}</h1>
+          <p className="mb-7 text-sm text-muted-foreground">{mode === "login" ? l("Продолжайте читать с того места, где остановились.", "Continue reading where you left off.") : l("Сохраняйте тайтлы и прогресс чтения.", "Save titles and reading progress.")}</p>
 
-      <main className="max-w-md mx-auto px-4 py-12">
-        <h1 className="text-2xl font-bold mb-6 text-center">
-          {mode === "login" ? l("Вход", "Sign in") : l("Регистрация", "Create account")}
-        </h1>
-
-        {/* Toggle */}
-        <div className="flex gap-2 mb-6">
-          <button
-            className={`btn flex-1 text-sm ${mode === "login" ? "btn-primary" : ""}`}
-            onClick={() => setMode("login")}
-          >
-            {l("Вход", "Sign in")}
-          </button>
-          <button
-            className={`btn flex-1 text-sm ${mode === "register" ? "btn-primary" : ""}`}
-            onClick={() => setMode("register")}
-          >
-            {l("Регистрация", "Register")}
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="text-sm text-muted-foreground block mb-1">{l("Имя пользователя", "Username")}</label>
-            <input
-              type="text"
-              required
-              className="input w-full"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-            />
+          <div className="mb-6 grid grid-cols-2 border border-border p-1" role="tablist" aria-label={l("Режим авторизации", "Authentication mode")}>
+            {(["login", "register"] as const).map((item) => (
+              <button key={item} type="button" role="tab" aria-selected={mode === item} className={`btn text-sm ${mode === item ? "btn-primary" : ""}`} onClick={() => switchMode(item)} disabled={loading}>
+                {item === "login" ? l("Вход", "Sign in") : l("Регистрация", "Register")}
+              </button>
+            ))}
           </div>
 
-          {mode === "register" && (
-            <div>
-              <label className="text-sm text-muted-foreground block mb-1">Email</label>
-              <input
-                type="email"
-                required
-                className="input w-full"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </div>
-          )}
-
-          <div>
-              <label className="text-sm text-muted-foreground block mb-1">{l("Пароль", "Password")}</label>
-            <input
-              type="password"
-              required
-              className="input w-full"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </div>
-
-          {error && (
-            <p className="text-sm text-red-400">{error}</p>
-          )}
-
-          <button
-            type="submit"
-            className="btn btn-primary w-full"
-            disabled={loading}
-          >
-            {loading ? l("Загрузка...", "Loading...") : mode === "login" ? l("Войти", "Sign in") : l("Зарегистрироваться", "Register")}
-          </button>
-        </form>
+          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+            <AuthField label={l("Имя пользователя", "Username")} name="username" value={username} onChange={setUsername} autoComplete="username" minLength={mode === "register" ? 3 : 1} disabled={loading} />
+            {mode === "register" && <AuthField label="Email" name="email" type="email" value={email} onChange={setEmail} autoComplete="email" disabled={loading} />}
+            <AuthField label={l("Пароль", "Password")} name="password" type="password" value={password} onChange={setPassword} autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={mode === "register" ? 8 : 1} disabled={loading} hint={mode === "register" ? l("Не менее 8 символов", "At least 8 characters") : undefined} />
+            {mode === "register" && <AuthField label={l("Повторите пароль", "Confirm password")} name="confirm-password" type="password" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" minLength={8} disabled={loading} />}
+            {error && <div role="alert" className="border border-red-900/70 bg-red-950/30 px-3 py-2 text-sm text-red-300">{error}</div>}
+            <button type="submit" className="btn btn-primary w-full" disabled={loading} aria-busy={loading}>{loading ? l("Подождите…", "Please wait…") : mode === "login" ? l("Войти", "Sign in") : l("Создать аккаунт", "Create account")}</button>
+          </form>
+        </section>
       </main>
     </div>
   );
+}
+
+function AuthField({ label, hint, name, type = "text", value, onChange, ...props }: { label: string; hint?: string; name: string; type?: string; value: string; onChange: (value: string) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "name" | "type" | "value" | "onChange">) {
+  return <label className="block text-sm"><span className="mb-1.5 block text-muted-foreground">{label}</span><input {...props} name={name} type={type} value={value} onChange={(event) => onChange(event.target.value)} required className="input w-full" />{hint && <span className="mt-1 block text-xs text-muted-foreground">{hint}</span>}</label>;
+}
+
+function getSafeReturnPath() {
+  if (typeof window === "undefined") return "/";
+  const next = new URLSearchParams(window.location.search).get("next");
+  return next?.startsWith("/") && !next.startsWith("//") ? next : "/";
+}
+
+function toLocalizedAuthError(error: unknown, locale: UiLocale) {
+  const fallback = localize(locale, "Не удалось выполнить запрос. Попробуйте ещё раз.", "The request failed. Please try again.");
+  if (!axios.isAxiosError(error)) return fallback;
+  if (!error.response) return localize(locale, "Нет соединения с сервером.", "Could not connect to the server.");
+  const rawDetail = error.response.data?.detail;
+  const detail = typeof rawDetail === "string" ? rawDetail : "";
+  const known: Record<string, [string, string]> = {
+    "Имя пользователя уже занято": ["Имя пользователя уже занято", "This username is already taken"],
+    "Email уже зарегистрирован": ["Этот email уже зарегистрирован", "This email is already registered"],
+    "Неверное имя пользователя или пароль": ["Неверное имя пользователя или пароль", "Invalid username or password"],
+    "Аккаунт деактивирован": ["Аккаунт деактивирован", "This account is deactivated"],
+  };
+  if (known[detail]) return localize(locale, ...known[detail]);
+  if (Array.isArray(rawDetail)) {
+    const messages = rawDetail.map((item) => typeof item?.msg === "string" ? item.msg : "").filter(Boolean);
+    if (messages.length) return locale === "ru" ? messages.join(". ") : "Please check the highlighted fields.";
+  }
+  return fallback;
 }

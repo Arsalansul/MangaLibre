@@ -30,11 +30,28 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
         const ordered = library
           .filter((entry) => entry.title.cover_image)
           .sort((a, b) => Number(b.status === "reading") - Number(a.status === "reading"));
+        let latest: { titleId: number; chapterId: number } | null = null;
+        try {
+          const stored = localStorage.getItem("webmanga:last-reading");
+          if (stored) {
+            const parsed = JSON.parse(stored) as { titleId?: unknown; chapterId?: unknown };
+            if (Number.isInteger(parsed.titleId) && Number.isInteger(parsed.chapterId)) {
+              latest = { titleId: Number(parsed.titleId), chapterId: Number(parsed.chapterId) };
+            }
+          }
+        } catch {
+          // Fall back to the library ordering when storage is unavailable or malformed.
+        }
+        const latestEntry = latest ? ordered.find((entry) => entry.title_id === latest.titleId) : undefined;
+        const candidatesToResolve = latestEntry
+          ? [latestEntry, ...ordered.filter((entry) => entry.id !== latestEntry.id)]
+          : ordered;
         const resolved = await Promise.allSettled(
-          ordered.map(async (entry) => ({ entry, progress: await fetchReadProgress(entry.title_id) })),
+          candidatesToResolve.map(async (entry) => ({ entry, progress: await fetchReadProgress(entry.title_id) })),
         );
         const candidates = resolved.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
-        const selected = candidates.find(({ entry, progress }) => entry.status === "reading" && progress.read_chapters.length > 0)
+        const selected = (latest ? candidates.find(({ entry }) => entry.title_id === latest?.titleId) : undefined)
+          ?? candidates.find(({ entry, progress }) => entry.status === "reading" && progress.read_chapters.length > 0)
           ?? candidates.find(({ entry }) => entry.status === "reading")
           ?? candidates.find(({ progress }) => progress.read_chapters.length > 0)
           ?? candidates[0];
@@ -43,8 +60,19 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
         const chapters = await fetchTitleChapters(selected.entry.title_id);
         if (cancelled) return;
         const readIds = new Set(selected.progress.read_chapters);
+        let lastChapterId: number | null = latest?.titleId === selected.entry.title_id ? latest.chapterId : null;
+        try {
+          const stored = localStorage.getItem(`webmanga:last-chapter:${selected.entry.title_id}`);
+          if (stored) {
+            const parsed = Number(stored);
+            if (Number.isInteger(parsed)) lastChapterId = parsed;
+          }
+        } catch {
+          // Storage can be unavailable; fall back to server-side read progress.
+        }
+        const lastChapter = lastChapterId === null ? null : chapters.find((chapter) => chapter.id === lastChapterId) ?? null;
         const firstUnread = chapters.find((chapter) => !readIds.has(chapter.id)) ?? null;
-        setContinuation({ entry: selected.entry, chapter: firstUnread, readCount: selected.progress.total_read, chapterCount: chapters.length });
+        setContinuation({ entry: selected.entry, chapter: lastChapter ?? firstUnread, readCount: selected.progress.total_read, chapterCount: chapters.length });
       } catch {
         // Keep the discovery hero for expired auth and unavailable library data.
       }
@@ -64,13 +92,15 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
   return <main className={styles.surface}>
     {lead ? <section className={styles.hero} aria-labelledby="home-lead-title">
       <div className={styles.paper}>
-        <p className={styles.leadLabel}>{continuation ? t("continueReading") : t("discoverStory")}</p>
-        <h1 id="home-lead-title">{leadTitle}</h1>
-        <div className={styles.rule} />
-        <p className={styles.meta}>{continuation ? chapterLabel ?? t("inLibrary") : [lead.type, lead.year, lead.status].filter(Boolean).join(" · ")}</p>
-        {continuation && continuation.chapterCount > 0 && <p className={styles.readingProgress}>{t("chaptersRead", { read: continuation.readCount, total: continuation.chapterCount })}</p>}
+        <div className={styles.leadContent}>
+          <p className={styles.leadLabel}>{continuation ? t("continueReading") : t("discoverStory")}</p>
+          <h1 id="home-lead-title">{leadTitle}</h1>
+          <div className={styles.rule} />
+          <p className={styles.meta}>{continuation ? chapterLabel ?? t("inLibrary") : [lead.type, lead.year, lead.status].filter(Boolean).join(" · ")}</p>
+          {continuation && continuation.chapterCount > 0 && <p className={styles.readingProgress}>{t("chaptersRead", { read: continuation.readCount, total: continuation.chapterCount })}</p>}
+          <Link href={continuationHref} className={styles.primaryAction}>{continuation?.chapter ? t("continueReading") : t("openTitle")} <span aria-hidden="true">→</span></Link>
+        </div>
         <p className={styles.description}>{lead.description || t("mangadexSelection")}</p>
-        <Link href={continuationHref} className={styles.primaryAction}>{continuation?.chapter ? t("continueReading") : t("openTitle")} <span aria-hidden="true">→</span></Link>
       </div>
       <Link href={continuationHref} className={styles.heroArt} aria-label={`${continuation?.chapter ? t("continue") : t("open")} «${leadTitle}»`}><img src={lead.cover_image!} alt="" /><span className={styles.heroShade} /></Link>
       <div className={styles.spine} aria-hidden="true"><span>{leadTitle}</span><i /></div>
