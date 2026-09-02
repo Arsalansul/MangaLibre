@@ -10,6 +10,7 @@ import { UiText } from "@/components/ui-text";
 import { UiMetadataValue } from "@/components/ui-metadata-value";
 import { TitleTabs } from "@/components/title-tabs";
 import { descriptionForDisplay } from "@/lib/title-description";
+import { maxChapterCount } from "@/lib/chapter-language";
 import styles from "./title-page.module.css";
 
 export const dynamic = "force-dynamic";
@@ -41,6 +42,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
   const authors = title.authors ?? [];
   const authorNames = authors.filter((a) => a.role === "author").map((a) => a.name);
   const description = title.description ? descriptionForDisplay(title.description) : "";
+  const chapterCount = maxChapterCount(chapters);
 
   return (
     <div className="min-h-screen">
@@ -119,7 +121,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
               )}
               <div>
                 <span className="text-muted-foreground"><UiText ru="Главы:" en="Chapters:" /></span>{" "}
-                <span className="font-medium">{chapters.length}</span>
+                <span className="font-medium">{chapterCount}</span>
               </div>
               {authorNames.length > 0 && (
                 <div>

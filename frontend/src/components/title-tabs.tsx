@@ -9,6 +9,7 @@ import { SimilarTitles } from "@/components/similar-titles";
 import { ReviewsSection } from "@/components/reviews-section";
 import { UiText } from "@/components/ui-text";
 import type { Chapter, Comment } from "@/types/types";
+import { maxChapterCount } from "@/lib/chapter-language";
 
 const VALID = new Set(["info", "chapters", "comments", "reviews"]);
 
@@ -19,7 +20,7 @@ export function TitleTabs({ titleId, chapters, comments, reviewCount, rating, ra
   return <Tabs value={active} onValueChange={change} className="mt-8">
     <TabsList className="grid h-auto w-full grid-cols-2 gap-1 md:grid-cols-4">
       <TabsTrigger value="info"><UiText ru="Информация" en="Information" /></TabsTrigger>
-      <TabsTrigger value="chapters"><UiText ru="Главы" en="Chapters" /> ({chapters.length})</TabsTrigger>
+      <TabsTrigger value="chapters"><UiText ru="Главы" en="Chapters" /> ({maxChapterCount(chapters)})</TabsTrigger>
       <TabsTrigger value="comments"><UiText ru="Комментарии" en="Comments" /> ({comments.length})</TabsTrigger>
       <TabsTrigger value="reviews"><UiText ru="Отзывы" en="Reviews" /> ({reviewCount})</TabsTrigger>
     </TabsList>

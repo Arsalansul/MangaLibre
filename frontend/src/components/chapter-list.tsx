@@ -7,6 +7,7 @@ import { syncTitleChapters, fetchTitleChapters } from "@/lib/api";
 import type { Chapter } from "@/types/types";
 import { ArrowDownAZ, ArrowUpAZ, LayoutGrid, List } from "lucide-react";
 import { localize, useUiLocale } from "@/stores/ui-locale";
+import { chapterLanguageLabel, chapterLanguages } from "@/lib/chapter-language";
 
 interface ChapterListProps {
   titleId: number;
@@ -15,17 +16,6 @@ interface ChapterListProps {
 
 type ViewMode = "list" | "grid";
 type SortDirection = "asc" | "desc";
-
-const chapterLanguageLabel = (language: string) => {
-  const labels: Record<string, string> = {
-    ru: "RU",
-    en: "EN",
-    ja: "JA",
-    ko: "KO",
-    zh: "ZH",
-  };
-  return labels[language.toLowerCase()] || language.toUpperCase();
-};
 
 const compareChapters = (left: Chapter, right: Chapter) => {
   const leftNumber = Number.parseFloat(left.chapter_number);
@@ -42,6 +32,7 @@ const compareChapters = (left: Chapter, right: Chapter) => {
 export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
+  const [selectedLanguage, setSelectedLanguage] = useState<string | null>(null);
   const locale = useUiLocale((state) => state.locale);
   const l = (ru: string, en: string) => localize(locale, ru, en);
   const [syncState, setSyncState] = useState<"idle" | "syncing" | "done">("idle");
@@ -76,17 +67,31 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
   const showEmpty =
     syncState === "done" && chapters.length === 0 ? "empty" :
     chapters.length === 0 ? "loading" : "ready";
-  // The API returns every available translation. Keep adjacent translations
-  // together, so the reader can deliberately pick the language for a chapter.
-  const orderedChapters = [...chapters].sort((left, right) => {
+  const languages = chapterLanguages(chapters);
+  const activeLanguage = selectedLanguage && languages.some(({ language }) => language === selectedLanguage)
+    ? selectedLanguage
+    : languages[0]?.language ?? null;
+  const orderedChapters = chapters
+    .filter((chapter) => !activeLanguage || chapter.language.toLowerCase() === activeLanguage)
+    .sort((left, right) => {
     const result = compareChapters(left, right);
     return sortDirection === "asc" ? result : -result;
-  });
+    });
 
   return (
     <div>
       {/* Toolbar */}
-      <div className="flex items-center justify-end mb-4">
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label={l("Язык глав", "Chapter language")}>
+          {languages.map(({ language, count }) => <button
+            key={language}
+            type="button"
+            role="tab"
+            aria-selected={activeLanguage === language}
+            className={`inline-flex h-8 items-center gap-1.5 border px-2.5 text-xs font-semibold tracking-wide transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d78a80] ${activeLanguage === language ? "border-[#a33734] bg-[#a33734] text-[#fff8eb]" : "border-[#d2c3a8]/25 bg-[#151715] text-[#cfc4b0] hover:border-[#a33734]/70 hover:text-[#eee6d8]"}`}
+            onClick={() => setSelectedLanguage(language)}
+          >{chapterLanguageLabel(language)} <span className="tabular-nums opacity-75">{count}</span></button>)}
+        </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
