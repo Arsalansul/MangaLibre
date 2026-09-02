@@ -137,6 +137,9 @@ class UserLibrary(Base):
     status = Column(String, default="reading")  # reading, completed, on_hold, dropped, plan_to_read
     score = Column(Integer, nullable=True)
     notes = Column(Text)
+    reading_language = Column(String, nullable=False, default="ru", server_default="ru")
+    awareness_frontier = Column(String, nullable=True)
+    awareness_initialized = Column(Boolean, nullable=False, default=False, server_default="false")
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

@@ -11,6 +11,7 @@ import { ChapterList } from "@/components/chapter-list";
 import { UiText } from "@/components/ui-text";
 import { UiMetadataValue } from "@/components/ui-metadata-value";
 import { CommentsSection } from "@/components/comments-section";
+import { SimilarTitles } from "@/components/similar-titles";
 import styles from "./title-page.module.css";
 
 export const dynamic = "force-dynamic";
@@ -129,6 +130,8 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
             </div>
           </div>
         </div>
+
+        <SimilarTitles titleId={title.id} />
 
         {/* Chapters & Comments */}
         <Tabs defaultValue="chapters" className="mt-8">

@@ -2,18 +2,21 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { fetchLibrary, fetchReadProgress, fetchTitleChapters } from "@/lib/api";
+import { fetchLibrary, fetchReadProgress, fetchReadingHome, fetchTitleChapters } from "@/lib/api";
 import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
-import type { Chapter, LibraryEntry, Title } from "@/types/types";
+import type { Chapter, LibraryEntry, ReadingHomeItem, Title } from "@/types/types";
 import styles from "./home-surface.module.css";
-import { useTranslations } from "@/stores/ui-locale";
+import readingStyles from "./home-reading.module.css";
+import { useTranslations, useUiLocale } from "@/stores/ui-locale";
 
 type ContinueReading = { entry: LibraryEntry; chapter: Chapter | null; readCount: number; chapterCount: number };
 
 export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Title[] }) {
   const language = useTitleLanguage((state) => state.language);
+  const uiLocale = useUiLocale((state) => state.locale);
   const { t } = useTranslations();
   const [continuation, setContinuation] = useState<ContinueReading | null>(null);
+  const [readingShelf, setReadingShelf] = useState<ReadingHomeItem[]>([]);
   const discoveryLead = popular.find((title) => title.cover_image) ?? newest.find((title) => title.cover_image);
   const lead = continuation?.entry.title ?? discoveryLead;
   const shelf = popular.filter((title) => title.cover_image).slice(0, 8);
@@ -82,6 +85,15 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
     return () => { cancelled = true; };
   }, []);
 
+  useEffect(() => {
+    if (!localStorage.getItem("access_token")) return;
+    let cancelled = false;
+    fetchReadingHome()
+      .then((items) => { if (!cancelled) setReadingShelf(items); })
+      .catch(() => { if (!cancelled) setReadingShelf([]); });
+    return () => { cancelled = true; };
+  }, []);
+
   const continuationHref = continuation?.chapter
     ? `/read/${continuation.entry.title_id}/${continuation.chapter.id}`
     : lead ? `/title/${lead.id}` : "/catalog";
@@ -106,6 +118,11 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
       <div className={styles.spine} aria-hidden="true"><span>{leadTitle}</span><i /></div>
     </section> : <section className={styles.emptyLead}><h1>{t("nextStory")}</h1><p>{t("catalogUnavailable")}</p><Link href="/catalog" className={styles.primaryAction}>{t("goToCatalog")} <span aria-hidden="true">→</span></Link></section>}
 
+    {readingShelf.length > 0 && <section className={readingStyles.section} aria-labelledby="reading-heading">
+      <div className={styles.sectionHeading}><h2 id="reading-heading">{uiLocale === "ru" ? "Читаю" : "Reading"}</h2><Link href="/library?status=reading">{t("viewAll")} <span aria-hidden="true">→</span></Link></div>
+      <div className={readingStyles.shelf}>{readingShelf.map((item) => <ReadingCard key={item.library_id} item={item} language={language} t={t} />)}</div>
+    </section>}
+
     <section className={styles.shelfSection} aria-labelledby="popular-heading">
       <div className={styles.sectionHeading}><h2 id="popular-heading">{t("popular")}</h2><Link href="/catalog?sort=rating">{t("viewAll")} <span aria-hidden="true">→</span></Link></div>
       {shelf.length ? <div className={styles.shelf}>{shelf.map((title) => <CoverLink key={title.id} title={title} language={language} />)}</div> : <p className={styles.empty}>{t("popularPending")}</p>}
@@ -116,6 +133,18 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
       {discoveries.length ? <div className={styles.catalogGrid}>{discoveries.map((title) => <CoverLink key={title.id} title={title} language={language} showTitle />)}</div> : <p className={styles.empty}>{t("arrivalsPending")}</p>}
     </section>
   </main>;
+}
+
+function ReadingCard({ item, language, t }: { item: ReadingHomeItem; language: Parameters<typeof getLocalizedTitle>[1]; t: (key: "chapter" | "openTitle" | "continueReading") => string }) {
+  const title = item.title;
+  const label = getLocalizedTitle(title, language);
+  const chapter = item.continue_chapter;
+  const href = chapter ? (chapter.external_url || `/read/${title.id}/${chapter.id}`) : `/title/${title.id}`;
+  const newLabel = item.new_chapters_count > 99 ? "99+" : `+${item.new_chapters_count}`;
+  return <article className={readingStyles.card}>
+    <Link href={`/title/${title.id}`} className={readingStyles.cover} aria-label={`${t("openTitle")} «${label}»`}><img src={title.cover_image || "https://placehold.co/600x840/171917/b8aa93?text=WebManga"} alt="" loading="lazy" />{item.new_chapters_count > 0 && <span className={readingStyles.badge}>{newLabel}</span>}</Link>
+    <div className={readingStyles.copy}><Link href={`/title/${title.id}`} className={readingStyles.title}>{label}</Link><p>{chapter ? `${t("chapter")} ${chapter.chapter_number}` : t("openTitle")}</p><Link href={href} className={readingStyles.continueLink} target={chapter?.external_url ? "_blank" : undefined} rel={chapter?.external_url ? "noopener noreferrer" : undefined}>{t("continueReading")} <span aria-hidden="true">→</span></Link></div>
+  </article>;
 }
 
 function CoverLink({ title, language, showTitle = false }: { title: Title; language: Parameters<typeof getLocalizedTitle>[1]; showTitle?: boolean }) {

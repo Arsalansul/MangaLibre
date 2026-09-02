@@ -13,6 +13,7 @@ import type {
   RatingSummary,
   UserRating,
   CommentReactionState,
+  ReadingHomeItem,
 } from "@/types/types";
 
 // Browser → localhost:8000, SSR (inside container) → backend:8000
@@ -125,6 +126,11 @@ export async function fetchTitle(id: number): Promise<Title> {
   return data;
 }
 
+export async function fetchSimilarTitles(titleId: number): Promise<PaginatedResponse<Title>> {
+  const { data } = await api.get<PaginatedResponse<Title>>(`/api/catalog/${titleId}/similar`);
+  return data;
+}
+
 export async function fetchTitleChapters(titleId: number): Promise<Chapter[]> {
   const { data } = await api.get<Chapter[]>(`/api/catalog/${titleId}/chapters`);
   return data;
@@ -191,6 +197,11 @@ export async function fetchMe(): Promise<User> {
 export async function fetchLibrary(statusFilter?: string): Promise<LibraryEntry[]> {
   const params = statusFilter ? { status_filter: statusFilter } : {};
   const { data } = await api.get<LibraryEntry[]>("/api/library/", { params });
+  return data;
+}
+
+export async function fetchReadingHome(): Promise<ReadingHomeItem[]> {
+  const { data } = await api.get<ReadingHomeItem[]>("/api/library/reading-home");
   return data;
 }
 

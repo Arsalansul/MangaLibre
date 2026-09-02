@@ -34,6 +34,17 @@ async def create_tables():
             "ALTER TABLE titles ADD COLUMN IF NOT EXISTS "
             "chapter_counts_by_language JSON NOT NULL DEFAULT '{}'::json"
         ))
+        await conn.execute(text(
+            "ALTER TABLE user_library ADD COLUMN IF NOT EXISTS "
+            "reading_language VARCHAR NOT NULL DEFAULT 'ru'"
+        ))
+        await conn.execute(text(
+            "ALTER TABLE user_library ADD COLUMN IF NOT EXISTS awareness_frontier VARCHAR"
+        ))
+        await conn.execute(text(
+            "ALTER TABLE user_library ADD COLUMN IF NOT EXISTS "
+            "awareness_initialized BOOLEAN NOT NULL DEFAULT false"
+        ))
         await conn.execute(text("ALTER TABLE comments ALTER COLUMN title_id DROP NOT NULL"))
         await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS chapter_id INTEGER REFERENCES chapters(id) ON DELETE CASCADE"))
         await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS dislikes_count INTEGER NOT NULL DEFAULT 0"))

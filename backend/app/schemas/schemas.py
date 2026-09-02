@@ -211,6 +211,7 @@ class LibraryUpdate(BaseModel):
     status: Optional[str] = None
     score: Optional[int] = None
     notes: Optional[str] = None
+    reading_language: Optional[str] = Field(default=None, pattern=r"^[a-z]{2,3}(?:-[a-z]{2,4})?$")
 
 
 class LibraryResponse(BaseModel):
@@ -219,10 +220,21 @@ class LibraryResponse(BaseModel):
     status: str
     score: Optional[int]
     notes: Optional[str]
+    reading_language: str = "ru"
     title: TitleResponse
 
     class Config:
         from_attributes = True
+
+
+class ReadingHomeItem(BaseModel):
+    library_id: int
+    title: TitleResponse
+    reading_language: str
+    last_read_chapter: Optional[ChapterResponse] = None
+    continue_chapter: Optional[ChapterResponse] = None
+    last_read_at: Optional[datetime] = None
+    new_chapters_count: int = 0
 
 
 # --- Comment Schemas ---

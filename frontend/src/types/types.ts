@@ -70,6 +70,16 @@ export interface LibraryEntry {
   title: Title;
 }
 
+export interface ReadingHomeItem {
+  library_id: number;
+  title: Title;
+  reading_language: string;
+  last_read_chapter: Chapter | null;
+  continue_chapter: Chapter | null;
+  last_read_at: string | null;
+  new_chapters_count: number;
+}
+
 export interface FavoriteState {
   title_id: number;
   is_favorite: boolean;
