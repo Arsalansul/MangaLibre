@@ -29,7 +29,7 @@ export function CatalogFilters({ values, genres, mobileOnly, desktopOnly }: Cata
   };
   const submit = (event: FormEvent) => { event.preventDefault(); navigate(draft); setOpen(false); };
   const clear = () => {
-    const cleared = Object.fromEntries(Object.keys(values).map((key) => [key, key === "sort" ? "rating" : key === "order" ? "desc" : ""]));
+    const cleared = Object.fromEntries(Object.keys(values).map((key) => [key, key === "sort" ? "rating" : key === "order" ? "desc" : key === "age" ? "safe" : ""]));
     setDraft(cleared); navigate(cleared); setOpen(false);
   };
   const controls = (
@@ -40,7 +40,7 @@ export function CatalogFilters({ values, genres, mobileOnly, desktopOnly }: Cata
       <FilterGroup title={l("Тип", "Type")}><Select value={draft.type} onChange={(value) => set("type", value)}><option value="">{l("Все типы", "All types")}</option><option value="manga">Manga</option><option value="manhwa">Manhwa</option><option value="manhua">Manhua</option></Select></FilterGroup>
       <FilterGroup title={l("Теги", "Tags")}><GenreSelect value={draft.tag} empty={l("Все теги", "All tags")} genres={genres} onChange={(value) => set("tag", value)} /></FilterGroup>
       <FilterGroup title={l("Статус", "Status")}><Select value={draft.status} onChange={(value) => set("status", value)}><option value="">{l("Все статусы", "All statuses")}</option><option value="ongoing">{l("Продолжается", "Ongoing")}</option><option value="completed">{l("Завершена", "Completed")}</option><option value="hiatus">{l("Пауза", "Hiatus")}</option><option value="cancelled">{l("Отменена", "Cancelled")}</option></Select></FilterGroup>
-      <FilterGroup title={l("Возрастной рейтинг", "Content rating")}><Select value={draft.age} onChange={(value) => set("age", value)}><option value="">{l("Любой", "Any")}</option><option value="safe">{l("Без взрослого контента", "No adult content")}</option><option value="adult">18+</option></Select></FilterGroup>
+      <FilterGroup title={l("Возрастной рейтинг", "Content rating")}><Select value={draft.age} onChange={(value) => set("age", value)}><option value="safe">{l("Без взрослого контента", "No adult content")}</option><option value="adult">18+</option></Select></FilterGroup>
       <FilterGroup title={l("Минимальный рейтинг", "Minimum rating")}><Select value={draft.min_rating} onChange={(value) => set("min_rating", value)}><option value="">{l("Любой", "Any")}</option>{[9,8,7,6].map((value) => <option key={value} value={value}>{l("От", "From")} {value}</option>)}</Select></FilterGroup>
       <FilterGroup title={l("Год выпуска", "Release year")}><input className={fieldClass} type="number" min="1900" max="2100" inputMode="numeric" placeholder={l("Например, 2024", "For example, 2024")} value={draft.year} onChange={(e) => set("year", e.target.value)} /></FilterGroup>
       <FilterGroup title={l("Количество глав", "Chapter count")}><Select value={draft.min_chapters} onChange={(value) => set("min_chapters", value)}><option value="">{l("Любое", "Any")}</option>{[1,10,50,100].map((value) => <option key={value} value={value}>{l("От", "From")} {value}</option>)}</Select></FilterGroup>

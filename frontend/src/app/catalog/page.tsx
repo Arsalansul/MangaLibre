@@ -23,7 +23,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: { [k
   const year = Number.isInteger(yearValue) && yearValue >= 1900 && yearValue <= 2100 ? yearValue : undefined;
   const genre = searchParams.genre || "";
   const tag = searchParams.tag || "";
-  const age = searchParams.age === "safe" || searchParams.age === "adult" ? searchParams.age : "";
+  const age = searchParams.age === "adult" ? "adult" : "safe";
   const ratingValue = Number(searchParams.min_rating);
   const minRating = [6, 7, 8, 9].includes(ratingValue) ? ratingValue : undefined;
   const chaptersValue = Number(searchParams.min_chapters);

@@ -244,6 +244,7 @@ async def get_new(
 ):
     result = await db.execute(
         select(Title)
+        .where(Title.is_adult.is_(False))
         .options(*TITLE_LOAD_OPTIONS)
         .order_by(Title.created_at.desc())
         .limit(limit)
