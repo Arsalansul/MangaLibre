@@ -142,7 +142,7 @@ function ReadingCard({ item, language, t }: { item: ReadingHomeItem; language: P
   const href = chapter ? (chapter.external_url || `/read/${title.id}/${chapter.id}`) : `/title/${title.id}`;
   const newLabel = item.new_chapters_count > 99 ? "99+" : `+${item.new_chapters_count}`;
   return <article className={readingStyles.card}>
-    <Link href={`/title/${title.id}`} className={readingStyles.cover} aria-label={`${t("openTitle")} «${label}»`}><img src={title.cover_image || "https://placehold.co/600x840/171917/b8aa93?text=WebManga"} alt="" loading="lazy" />{item.new_chapters_count > 0 && <span className={readingStyles.badge}>{newLabel}</span>}</Link>
+    <Link href={`/title/${title.id}`} className={readingStyles.cover} aria-label={`${t("openTitle")} «${label}»`}><img src={title.cover_image || "https://placehold.co/600x840/171917/b8aa93?text=MangaLibre"} alt="" loading="lazy" />{item.new_chapters_count > 0 && <span className={readingStyles.badge}>{newLabel}</span>}</Link>
     <div className={readingStyles.copy}><Link href={`/title/${title.id}`} className={readingStyles.title}>{label}</Link><p>{chapter ? `${t("chapter")} ${chapter.chapter_number}` : t("openTitle")}</p><Link href={href} className={readingStyles.continueLink} target={chapter?.external_url ? "_blank" : undefined} rel={chapter?.external_url ? "noopener noreferrer" : undefined}>{t("continueReading")} <span aria-hidden="true">→</span></Link></div>
   </article>;
 }

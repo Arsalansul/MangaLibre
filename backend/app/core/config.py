@@ -4,7 +4,7 @@ from functools import lru_cache
 
 class Settings(BaseSettings):
     # App
-    APP_NAME: str = "WebManga"
+    APP_NAME: str = "MangaLibre"
     APP_VERSION: str = "0.1.0"
     DEBUG: bool = True
 

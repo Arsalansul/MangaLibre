@@ -1,27 +1,25 @@
 import Link from "next/link";
 import { Header } from "@/components/header";
 import { LocalizedTitle } from "@/components/localized-title";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { fetchTitle, fetchTitleChapters, fetchComments } from "@/lib/api";
+import { fetchTitle, fetchTitleChapters, fetchComments, fetchReviews } from "@/lib/api";
 import { TYPE_LABELS, STATUS_LABELS } from "@/types/types";
 import { AddToLibraryButton } from "@/components/add-to-library-button";
 import { FavoriteButton } from "@/components/favorite-button";
 import { TitleRating } from "@/components/title-rating";
-import { ChapterList } from "@/components/chapter-list";
 import { UiText } from "@/components/ui-text";
 import { UiMetadataValue } from "@/components/ui-metadata-value";
-import { CommentsSection } from "@/components/comments-section";
-import { SimilarTitles } from "@/components/similar-titles";
+import { TitleTabs } from "@/components/title-tabs";
 import styles from "./title-page.module.css";
 
 export const dynamic = "force-dynamic";
 
 export default async function TitlePage({ params }: { params: { id: string } }) {
   const id = Number(params.id);
-  const [title, chapters, comments] = await Promise.all([
+  const [title, chapters, comments, reviews] = await Promise.all([
     fetchTitle(id).catch(() => null),
     fetchTitleChapters(id).catch(() => []),
     fetchComments(id).catch(() => []),
+    fetchReviews(id).catch(() => []),
   ]);
 
   if (!title) {
@@ -131,23 +129,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
           </div>
         </div>
 
-        <SimilarTitles titleId={title.id} />
-
-        {/* Chapters & Comments */}
-        <Tabs defaultValue="chapters" className="mt-8">
-          <TabsList className="grid w-full grid-cols-2 max-w-md">
-            <TabsTrigger value="chapters"><UiText ru="Главы" en="Chapters" /> ({chapters.length})</TabsTrigger>
-            <TabsTrigger value="comments"><UiText ru="Комментарии" en="Comments" /> ({comments.length})</TabsTrigger>
-          </TabsList>
-
-          <TabsContent value="chapters" className="mt-4">
-            <ChapterList titleId={title.id} initialChapters={chapters} />
-          </TabsContent>
-
-          <TabsContent value="comments" className="mt-4">
-            <CommentsSection target={{ type: "title", id: title.id }} initialComments={comments} />
-          </TabsContent>
-        </Tabs>
+        <TitleTabs titleId={title.id} chapters={chapters} comments={comments} reviewCount={reviews.length} rating={title.rating} ratingCount={title.rating_count} />
       </main>
     </div>
   );

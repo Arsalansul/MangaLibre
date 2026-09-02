@@ -5,7 +5,7 @@ from typing import List
 
 from app.database.session import get_db
 from app.core.auth import get_current_user
-from app.models.models import User, UserRating, Title
+from app.models.models import Review, User, UserRating, Title
 from app.schemas.schemas import TitleResponse
 
 router = APIRouter()
@@ -49,6 +49,18 @@ async def rate_title(
             score=score,
         )
         db.add(rating)
+
+    # A review and the personal score intentionally share one source of truth.
+    # Keep the stored review snapshot in sync so lists do not show a stale score.
+    review = await db.scalar(
+        select(Review).where(
+            Review.user_id == current_user.id,
+            Review.title_id == title_id,
+            Review.is_deleted.is_(False),
+        )
+    )
+    if review:
+        review.rating = score
 
     await db.commit()
 

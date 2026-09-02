@@ -94,6 +94,18 @@ class TitleListResponse(BaseModel):
     items: List[TitleResponse]
 
 
+class RelatedTitleItem(BaseModel):
+    relation_type: str
+    title: TitleResponse
+
+
+class RelatedTitleListResponse(BaseModel):
+    total: int
+    items: List[RelatedTitleItem]
+    refresh_pending: bool = False
+    retry_after_ms: Optional[int] = None
+
+
 # --- Chapter Schemas ---
 
 class ChapterCreate(BaseModel):
@@ -275,3 +287,51 @@ class CommentResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+# --- Reviews ---
+
+def _validate_inline_spoilers(value: str) -> str:
+    value = value.strip()
+    if not 100 <= len(value) <= 10000:
+        raise ValueError("Текст отзыва должен содержать от 100 до 10000 символов")
+    parts = value.split("||")
+    if len(parts) % 2 == 0 or any(not parts[index].strip() for index in range(1, len(parts), 2)):
+        raise ValueError("Inline-спойлеры должны быть непустыми парными маркерами ||текст||")
+    return value
+
+
+class ReviewCreate(BaseModel):
+    heading: Optional[str] = Field(default=None, max_length=200)
+    body: str = Field(min_length=100, max_length=10000)
+    is_spoiler: bool = False
+
+    @field_validator("heading")
+    @classmethod
+    def normalize_heading(cls, value: Optional[str]) -> Optional[str]:
+        return (value.strip() or None) if value is not None else None
+
+    @field_validator("body")
+    @classmethod
+    def validate_body(cls, value: str) -> str:
+        return _validate_inline_spoilers(value)
+
+
+class ReviewUpdate(ReviewCreate):
+    pass
+
+
+class ReviewResponse(BaseModel):
+    id: int
+    title_id: int
+    user_id: Optional[int]
+    username: str
+    rating: int
+    heading: Optional[str]
+    body: str
+    is_spoiler: bool
+    likes_count: int
+    liked_by_me: bool = False
+    is_deleted: bool
+    edited_at: Optional[datetime]
+    created_at: datetime

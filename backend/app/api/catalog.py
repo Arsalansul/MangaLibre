@@ -1,16 +1,19 @@
 import logging
 import re
-from fastapi import APIRouter, Depends, HTTPException, Query
+from datetime import datetime, timezone
+import httpx
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, or_, cast, Integer
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import selectinload
 from typing import Annotated, Optional, List
 
-from app.database.session import get_db
-from app.models.models import Title, Genre, Author, Chapter
-from app.schemas.schemas import TitleResponse, TitleListResponse, ChapterResponse, TitleUpdate
+from app.database.session import async_session, get_db
+from app.models.models import Title, Genre, Author, Chapter, TitleRelation
+from app.schemas.schemas import RelatedTitleListResponse, TitleResponse, TitleListResponse, ChapterResponse, TitleUpdate
 from app.services.mangadex_service import mangadex_service
+from app.services.redis_lock import redis_lock_manager
 from app.services.sync_service import SyncService
 
 router = APIRouter()
@@ -18,6 +21,61 @@ logger = logging.getLogger(__name__)
 
 # Общие опции для загрузки связей тайтла (нужны схемам TitleResponse/TitleListResponse)
 TITLE_LOAD_OPTIONS = (selectinload(Title.genres), selectinload(Title.authors))
+RELATED_PRIORITY = {name: index for index, name in enumerate((
+    "sequel", "prequel", "main_story", "spin_off", "side_story",
+    "adaptation", "based_on", "doujinshi",
+))}
+
+
+async def _refresh_and_import_relations(title_id: int, mangadex_id: str) -> None:
+    """Refresh relation metadata and import a bounded set of missing targets."""
+    try:
+        async with redis_lock_manager.lock(f"title-relations:{title_id}", ttl=300) as acquired:
+            if not acquired:
+                return
+            async with async_session() as db:
+                payload = await mangadex_service.get_manga_detail(mangadex_id)
+                source_data = payload.get("data")
+                if isinstance(source_data, dict):
+                    refreshed_source = await SyncService(db).sync_manga(source_data)
+                    refreshed_source.relations_refreshed_at = datetime.now(timezone.utc)
+                    await db.commit()
+
+                missing_ids = (await db.execute(
+                    select(TitleRelation.related_mangadex_id)
+                    .outerjoin(Title, Title.mangadex_id == TitleRelation.related_mangadex_id)
+                    .where(
+                        TitleRelation.title_id == title_id,
+                        Title.id.is_(None),
+                        TitleRelation.target_unavailable.is_(False),
+                    )
+                    .distinct()
+                    .limit(16)
+                )).scalars().all()
+                for related_id in missing_ids:
+                    try:
+                        related_payload = await mangadex_service.get_manga_detail(related_id)
+                        related_data = related_payload.get("data")
+                        if isinstance(related_data, dict):
+                            await SyncService(db).sync_manga(related_data)
+                            await db.commit()
+                    except httpx.HTTPStatusError as exc:
+                        await db.rollback()
+                        if exc.response.status_code in {404, 410}:
+                            relations = (await db.execute(select(TitleRelation).where(
+                                TitleRelation.related_mangadex_id == related_id,
+                            ))).scalars().all()
+                            for relation in relations:
+                                relation.target_unavailable = True
+                            await db.commit()
+                            logger.info("Marked unavailable MangaDex relation target %s", related_id)
+                        else:
+                            logger.warning("Related title import failed for mangadex_id=%s", related_id, exc_info=True)
+                    except Exception:
+                        await db.rollback()
+                        logger.warning("Related title import failed for mangadex_id=%s", related_id, exc_info=True)
+    except Exception:
+        logger.warning("Relation refresh failed for title_id=%s", title_id, exc_info=True)
 
 
 @router.get("/", response_model=TitleListResponse)
@@ -305,6 +363,55 @@ async def get_chapter_pages(chapter_mangadex_id: str):
         "pages": pages,
         "total": len(pages),
         "chapter_id": chapter_mangadex_id,
+    }
+
+
+@router.get("/{title_id}/related", response_model=RelatedTitleListResponse)
+async def get_related_titles(
+    title_id: int,
+    background_tasks: BackgroundTasks,
+    limit: int = Query(8, ge=1, le=24),
+    db: AsyncSession = Depends(get_db),
+):
+    source = await db.scalar(select(Title).where(Title.id == title_id))
+    if source is None:
+        raise HTTPException(status_code=404, detail="Тайтл не найден")
+
+    rows = (await db.execute(
+        select(TitleRelation, Title)
+        .join(Title, Title.mangadex_id == TitleRelation.related_mangadex_id)
+        .where(TitleRelation.title_id == title_id, Title.id != title_id)
+        .options(*TITLE_LOAD_OPTIONS)
+    )).all()
+    missing_count = await db.scalar(
+        select(func.count(func.distinct(TitleRelation.related_mangadex_id)))
+        .outerjoin(Title, Title.mangadex_id == TitleRelation.related_mangadex_id)
+        .where(
+            TitleRelation.title_id == title_id,
+            Title.id.is_(None),
+            TitleRelation.target_unavailable.is_(False),
+        )
+    ) or 0
+    # Defensive deduplication keeps one card if MangaDex reports more than one
+    # relation label for the same work.
+    rows.sort(key=lambda row: (RELATED_PRIORITY.get(row[0].relation_type, 99), -float(row[1].rating or 0), row[1].id))
+    unique = []
+    seen_title_ids = set()
+    for relation, title in rows:
+        if title.id in seen_title_ids:
+            continue
+        seen_title_ids.add(title.id)
+        unique.append({"relation_type": relation.relation_type, "title": title})
+
+    refresh_pending = source.relations_refreshed_at is None or missing_count > 0
+    # A normal refresh still runs for locally complete data, but polling is only
+    # requested while the initial relation discovery/import is unfinished.
+    background_tasks.add_task(_refresh_and_import_relations, source.id, source.mangadex_id)
+    return {
+        "total": len(unique),
+        "items": unique[:limit],
+        "refresh_pending": refresh_pending,
+        "retry_after_ms": 1500 if refresh_pending else None,
     }
 
 

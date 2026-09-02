@@ -36,6 +36,7 @@ export const useUiLocale = create<UiLocaleState>((set) => ({
 
 export function translate(locale: UiLocale, key: UiMessageKey, values?: Record<string, string | number>) {
   let message: string = messages[locale][key];
+  if (key === "homeAria") message = message.replace("WebManga", "MangaLibre");
   for (const [name, value] of Object.entries(values ?? {})) message = message.replace(`{${name}}`, String(value));
   return message;
 }

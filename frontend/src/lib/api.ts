@@ -14,6 +14,8 @@ import type {
   UserRating,
   CommentReactionState,
   ReadingHomeItem,
+  RelatedTitlesResponse,
+  Review,
 } from "@/types/types";
 
 // Browser → localhost:8000, SSR (inside container) → backend:8000
@@ -128,6 +130,11 @@ export async function fetchTitle(id: number): Promise<Title> {
 
 export async function fetchSimilarTitles(titleId: number): Promise<PaginatedResponse<Title>> {
   const { data } = await api.get<PaginatedResponse<Title>>(`/api/catalog/${titleId}/similar`);
+  return data;
+}
+
+export async function fetchRelatedTitles(titleId: number): Promise<RelatedTitlesResponse> {
+  const { data } = await api.get<RelatedTitlesResponse>(`/api/catalog/${titleId}/related`);
   return data;
 }
 
@@ -321,4 +328,32 @@ export async function reactToComment(commentId: number, value: 1 | -1): Promise<
 
 export async function removeCommentReaction(commentId: number): Promise<void> {
   await api.delete(`/api/social/comments/${commentId}/reaction`);
+}
+
+// ─── Reviews ───
+
+export type ReviewPayload = { heading?: string | null; body: string; is_spoiler: boolean };
+
+export async function fetchReviews(titleId: number): Promise<Review[]> {
+  const { data } = await api.get<Review[]>(`/api/social/titles/${titleId}/reviews`);
+  return data;
+}
+
+export async function createReview(titleId: number, payload: ReviewPayload): Promise<Review> {
+  const { data } = await api.post<Review>(`/api/social/titles/${titleId}/reviews`, payload);
+  return data;
+}
+
+export async function updateReview(reviewId: number, payload: ReviewPayload): Promise<Review> {
+  const { data } = await api.patch<Review>(`/api/social/reviews/${reviewId}`, payload);
+  return data;
+}
+
+export async function deleteReview(reviewId: number): Promise<void> {
+  await api.delete(`/api/social/reviews/${reviewId}`);
+}
+
+export async function toggleReviewLike(reviewId: number): Promise<{ review_id: number; liked: boolean; likes_count: number }> {
+  const { data } = await api.put(`/api/social/reviews/${reviewId}/like`);
+  return data;
 }

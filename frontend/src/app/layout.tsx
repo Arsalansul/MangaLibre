@@ -3,7 +3,7 @@ import "./globals.css";
 import { QueryProvider } from "@/lib/query-provider";
 
 export const metadata: Metadata = {
-  title: "WebManga — Манга онлайн",
+  title: "MangaLibre — Манга онлайн",
   description: "Читай мангу, манхву и маньхуа онлайн",
 };
 

@@ -31,6 +31,9 @@ async def create_tables():
             "ALTER TABLE titles ADD COLUMN IF NOT EXISTS chapter_count_hint INTEGER"
         ))
         await conn.execute(text(
+            "ALTER TABLE titles ADD COLUMN IF NOT EXISTS relations_refreshed_at TIMESTAMPTZ"
+        ))
+        await conn.execute(text(
             "ALTER TABLE titles ADD COLUMN IF NOT EXISTS "
             "chapter_counts_by_language JSON NOT NULL DEFAULT '{}'::json"
         ))
@@ -44,6 +47,21 @@ async def create_tables():
         await conn.execute(text(
             "ALTER TABLE user_library ADD COLUMN IF NOT EXISTS "
             "awareness_initialized BOOLEAN NOT NULL DEFAULT false"
+        ))
+        await conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS title_relations (
+                id SERIAL PRIMARY KEY,
+                title_id INTEGER NOT NULL REFERENCES titles(id) ON DELETE CASCADE,
+                related_mangadex_id VARCHAR NOT NULL,
+                relation_type VARCHAR NOT NULL,
+                CONSTRAINT uq_title_relation UNIQUE (title_id, related_mangadex_id, relation_type)
+            )
+        """))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_title_relations_title_id ON title_relations (title_id)"))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_title_relations_related_mangadex_id ON title_relations (related_mangadex_id)"))
+        await conn.execute(text(
+            "ALTER TABLE title_relations ADD COLUMN IF NOT EXISTS "
+            "target_unavailable BOOLEAN NOT NULL DEFAULT false"
         ))
         await conn.execute(text("ALTER TABLE comments ALTER COLUMN title_id DROP NOT NULL"))
         await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS chapter_id INTEGER REFERENCES chapters(id) ON DELETE CASCADE"))

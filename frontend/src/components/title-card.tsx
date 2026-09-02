@@ -13,7 +13,7 @@ export function TitleCard({ title, featured = false }: TitleCardProps) {
   const language = useTitleLanguage((state) => state.language);
   const locale = useUiLocale((state) => state.locale);
   const displayTitle = getLocalizedTitle(title, language);
-  const cover = title.cover_image || "https://placehold.co/600x840/171917/b8aa93?text=WebManga";
+  const cover = title.cover_image || "https://placehold.co/600x840/171917/b8aa93?text=MangaLibre";
   const typeLabel = title.type ? (locale === "en" ? title.type[0].toUpperCase() + title.type.slice(1) : TYPE_LABELS[title.type] ?? title.type) : localize(locale, "Манга", "Manga");
   const genre = title.genres?.[0]?.name ?? typeLabel;
 

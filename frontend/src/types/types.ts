@@ -123,6 +123,32 @@ export interface CommentReactionState {
   dislikes_count: number;
 }
 
+export interface RelatedTitle {
+  relation_type: string;
+  title: Title;
+}
+
+export interface RelatedTitlesResponse extends PaginatedResponse<RelatedTitle> {
+  refresh_pending: boolean;
+  retry_after_ms: number | null;
+}
+
+export interface Review {
+  id: number;
+  title_id: number;
+  user_id: number | null;
+  username: string;
+  rating: number;
+  heading: string | null;
+  body: string;
+  is_spoiler: boolean;
+  likes_count: number;
+  liked_by_me: boolean;
+  is_deleted: boolean;
+  edited_at: string | null;
+  created_at: string;
+}
+
 export interface ChapterPages {
   pages: string[];
   total: number;

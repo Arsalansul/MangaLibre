@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
-from app.api import catalog, search, users, library, ratings, social, admin, recommendations
+from app.api import catalog, search, users, library, ratings, social, reviews, admin, recommendations
 from app.database.session import async_session
 from app.services.sync_service import SyncService
 from app.services.mangadex_service import mangadex_service
@@ -90,6 +90,7 @@ app.include_router(users.router, prefix="/api/users", tags=["users"])
 app.include_router(library.router, prefix="/api/library", tags=["library"])
 app.include_router(ratings.router, prefix="/api/ratings", tags=["ratings"])
 app.include_router(social.router, prefix="/api/social", tags=["social"])
+app.include_router(reviews.router, prefix="/api/social", tags=["reviews"])
 app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
 
 

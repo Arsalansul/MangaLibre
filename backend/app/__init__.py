@@ -1,1 +1,1 @@
-"""WebManga Backend"""
+"""MangaLibre Backend"""

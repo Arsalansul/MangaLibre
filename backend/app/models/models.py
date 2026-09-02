@@ -26,6 +26,7 @@ class Title(Base):
     is_favorite = Column(Boolean, default=False)
     year = Column(Integer)
     is_adult = Column(Boolean, default=False)
+    relations_refreshed_at = Column(DateTime(timezone=True), nullable=True)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -92,6 +93,19 @@ class TitleAuthor(Base):
     author_id = Column(Integer, ForeignKey("authors.id"), primary_key=True)
 
 
+class TitleRelation(Base):
+    __tablename__ = "title_relations"
+    __table_args__ = (
+        UniqueConstraint("title_id", "related_mangadex_id", "relation_type", name="uq_title_relation"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    title_id = Column(Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True)
+    related_mangadex_id = Column(String, nullable=False, index=True)
+    relation_type = Column(String, nullable=False)
+    target_unavailable = Column(Boolean, nullable=False, default=False, server_default="false")
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -112,6 +126,8 @@ class User(Base):
     ratings = relationship("UserRating", back_populates="user", cascade="all, delete-orphan")
     favorites = relationship("UserFavorite", back_populates="user", cascade="all, delete-orphan")
     comment_reactions = relationship("CommentReaction", back_populates="user", cascade="all, delete-orphan")
+    reviews = relationship("Review", back_populates="user", passive_deletes=True)
+    review_likes = relationship("ReviewLike", back_populates="user", cascade="all, delete-orphan")
     refresh_sessions = relationship("RefreshSession", back_populates="user", cascade="all, delete-orphan")
 
 
@@ -233,3 +249,40 @@ class UserRating(Base):
 
     user = relationship("User", back_populates="ratings")
     title = relationship("Title", back_populates="user_ratings")
+
+
+class Review(Base):
+    __tablename__ = "reviews"
+    __table_args__ = (
+        UniqueConstraint("user_id", "title_id", name="uq_review_user_title"),
+        CheckConstraint("rating BETWEEN 1 AND 10", name="ck_review_rating"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    title_id = Column(Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True)
+    rating = Column(Integer, nullable=False)
+    heading = Column(String(200), nullable=True)
+    body = Column(Text, nullable=False)
+    is_spoiler = Column(Boolean, default=False, nullable=False)
+    likes_count = Column(Integer, default=0, nullable=False)
+    is_deleted = Column(Boolean, default=False, nullable=False)
+    edited_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    user = relationship("User", back_populates="reviews")
+    title = relationship("Title")
+    likes = relationship("ReviewLike", back_populates="review", cascade="all, delete-orphan")
+
+
+class ReviewLike(Base):
+    __tablename__ = "review_likes"
+    __table_args__ = (UniqueConstraint("user_id", "review_id", name="uq_review_like"),)
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    review_id = Column(Integer, ForeignKey("reviews.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    user = relationship("User", back_populates="review_likes")
+    review = relationship("Review", back_populates="likes")

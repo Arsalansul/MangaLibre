@@ -51,7 +51,7 @@ export function Header() {
         {/* Logo */}
         <div className="flex shrink-0 items-center gap-8">
           <Link href="/" className="brand-mark" aria-label={t("homeAria")}>
-            Web<span>Manga</span>
+            Manga<span>Libre</span>
           </Link>
 
           <nav className="hidden items-center gap-6 text-sm lg:flex" aria-label={t("mainNavigation")}>

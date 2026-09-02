@@ -1,4 +1,4 @@
-# WebManga
+# MangaLibre
 
 Full-stack приложение для каталога и чтения манги, манхвы и маньхуа. Метаданные, главы и страницы поступают из [MangaDex API](https://api.mangadex.org/docs/), а каталог хранится локально в PostgreSQL.
 
@@ -212,7 +212,7 @@ python -m pytest -q
 ## Структура
 
 ```text
-WebManga/
+MangaLibre/
 ├── backend/
 │   ├── app/api/        # HTTP-маршруты
 │   ├── app/core/       # конфигурация, JWT и зависимости

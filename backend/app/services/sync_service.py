@@ -8,13 +8,22 @@ from datetime import datetime, timezone
 import httpx
 from tenacity import RetryError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import delete, exists, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from app.models.models import Title, Chapter, Genre, Author, TitleGenre, TitleAuthor
+from app.models.models import Title, Chapter, Genre, Author, TitleGenre, TitleAuthor, TitleRelation, UserReadProgress
 from app.services.mangadex_service import mangadex_service
 
 logger = logging.getLogger(__name__)
+
+RELATED_TYPE_ALIASES = {"adapted_from": "based_on"}
+RELATED_TYPES = {"prequel", "sequel", "spin_off", "side_story", "adaptation", "based_on", "doujinshi", "main_story"}
+INVERSE_RELATION = {
+    "prequel": "sequel", "sequel": "prequel",
+    "spin_off": "main_story", "side_story": "main_story",
+    "main_story": "spin_off", "adaptation": "based_on",
+    "based_on": "adaptation", "doujinshi": "main_story",
+}
 
 
 class SyncService:
@@ -192,6 +201,41 @@ class SyncService:
         await self.db.flush()
         return genre.id
 
+    async def _sync_title_relations(self, title: Title, relationships: List[Dict]) -> None:
+        for relationship in relationships:
+            if relationship.get("type") != "manga" or not relationship.get("id"):
+                continue
+            raw_type = relationship.get("related") or relationship.get("attributes", {}).get("relation")
+            relation_type = RELATED_TYPE_ALIASES.get(raw_type, raw_type)
+            if relation_type not in RELATED_TYPES or relationship["id"] == title.mangadex_id:
+                continue
+            exists = await self.db.scalar(select(TitleRelation.id).where(
+                TitleRelation.title_id == title.id,
+                TitleRelation.related_mangadex_id == relationship["id"],
+                TitleRelation.relation_type == relation_type,
+            ))
+            if not exists:
+                self.db.add(TitleRelation(
+                    title_id=title.id,
+                    related_mangadex_id=relationship["id"],
+                    relation_type=relation_type,
+                ))
+
+            related_title = await self.db.scalar(select(Title).where(Title.mangadex_id == relationship["id"]))
+            inverse_type = INVERSE_RELATION[relation_type]
+            if related_title is not None:
+                inverse_exists = await self.db.scalar(select(TitleRelation.id).where(
+                    TitleRelation.title_id == related_title.id,
+                    TitleRelation.related_mangadex_id == title.mangadex_id,
+                    TitleRelation.relation_type == inverse_type,
+                ))
+                if not inverse_exists:
+                    self.db.add(TitleRelation(
+                        title_id=related_title.id,
+                        related_mangadex_id=title.mangadex_id,
+                        relation_type=inverse_type,
+                    ))
+
     async def sync_manga(self, manga_data: Dict[str, Any]) -> Title:
         """Синхронизировать один тайтл из MangaDex.
 
@@ -231,6 +275,7 @@ class SyncService:
             self.db.add(title)
 
         await self.db.flush()
+        await self._sync_title_relations(title, relationships)
 
         # Sync genres
         for genre_name in genre_names:
@@ -335,8 +380,6 @@ class SyncService:
         }
         existing_by_mangadex_id = {ch.mangadex_id: ch for ch in existing_chapters}
         chapter_numbers_by_language: dict[str, set[str]] = {}
-        for chapter in existing_chapters:
-            chapter_numbers_by_language.setdefault(chapter.language, set()).add(chapter.chapter_number)
         seen = set()  # (volume_number, chapter_number, translated_language)
 
         for ch_data in chapters_data:
@@ -406,6 +449,23 @@ class SyncService:
             )
             self.db.add(chapter)
             count += 1
+
+        # The feed pages above are authoritative for supported languages.
+        # Remove vanished unread releases so notification badges cannot retain
+        # chapters that MangaDex has deleted. Read history remains intact.
+        stale_ids = [
+            chapter.id
+            for chapter in existing_chapters
+            if chapter.language in supported_languages
+            and (chapter.volume_number, chapter.chapter_number, chapter.language) not in seen
+        ]
+        if stale_ids:
+            await self.db.execute(
+                delete(Chapter).where(
+                    Chapter.id.in_(stale_ids),
+                    ~exists().where(UserReadProgress.chapter_id == Chapter.id),
+                )
+            )
 
         title_result = await self.db.execute(select(Title).where(Title.id == title_id))
         title = title_result.scalar_one_or_none()
