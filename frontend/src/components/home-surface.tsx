@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { fetchLibrary, fetchReadProgress, fetchReadingHome, fetchTitleChapters } from "@/lib/api";
 import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
+import { descriptionForDisplay } from "@/lib/title-description";
 import type { Chapter, LibraryEntry, ReadingHomeItem, Title } from "@/types/types";
 import styles from "./home-surface.module.css";
 import readingStyles from "./home-reading.module.css";
@@ -22,6 +23,7 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
   const shelf = popular.filter((title) => title.cover_image).slice(0, 8);
   const discoveries = newest.filter((title) => title.cover_image).slice(0, 10);
   const leadTitle = lead ? getLocalizedTitle(lead, language) : "";
+  const leadDescription = lead?.description ? descriptionForDisplay(lead.description) : "";
 
   useEffect(() => {
     if (!localStorage.getItem("access_token")) return;
@@ -112,7 +114,7 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
           {continuation && continuation.chapterCount > 0 && <p className={styles.readingProgress}>{t("chaptersRead", { read: continuation.readCount, total: continuation.chapterCount })}</p>}
           <Link href={continuationHref} className={styles.primaryAction}>{continuation?.chapter ? t("continueReading") : t("openTitle")} <span aria-hidden="true">→</span></Link>
         </div>
-        <p className={styles.description}>{lead.description || t("mangadexSelection")}</p>
+        <p className={styles.description}>{leadDescription || t("mangadexSelection")}</p>
       </div>
       <Link href={continuationHref} className={styles.heroArt} aria-label={`${continuation?.chapter ? t("continue") : t("open")} «${leadTitle}»`}><img src={lead.cover_image!} alt="" /><span className={styles.heroShade} /></Link>
       <div className={styles.spine} aria-hidden="true"><span>{leadTitle}</span><i /></div>

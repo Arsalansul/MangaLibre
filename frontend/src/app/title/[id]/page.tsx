@@ -9,6 +9,7 @@ import { TitleRating } from "@/components/title-rating";
 import { UiText } from "@/components/ui-text";
 import { UiMetadataValue } from "@/components/ui-metadata-value";
 import { TitleTabs } from "@/components/title-tabs";
+import { descriptionForDisplay } from "@/lib/title-description";
 import styles from "./title-page.module.css";
 
 export const dynamic = "force-dynamic";
@@ -39,6 +40,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
   const cover = title.cover_image || `https://placehold.co/400x560/1e1e2e/f97316?text=No+Cover`;
   const authors = title.authors ?? [];
   const authorNames = authors.filter((a) => a.role === "author").map((a) => a.name);
+  const description = title.description ? descriptionForDisplay(title.description) : "";
 
   return (
     <div className="min-h-screen">
@@ -96,12 +98,12 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
             </div>
 
             {/* Description */}
-            {title.description && (
+            {description && (
               <div className="mb-5">
                 <h3 className="font-medium mb-2"><UiText ru="Описание" en="Description" /></h3>
                 <div className={styles.descriptionShell}>
                 <p className={`${styles.descriptionText} text-sm text-muted-foreground`}>
-                  {title.description}
+                  {description}
                 </p>
                 </div>
               </div>
