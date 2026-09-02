@@ -130,7 +130,7 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
 
     <section className={styles.catalogSection} aria-labelledby="new-heading">
       <div className={styles.catalogTop}><h2 id="new-heading">{t("newArrivals")}</h2><Link href="/catalog?sort=created_at">{t("entireCatalog")} <span aria-hidden="true">→</span></Link></div>
-      {discoveries.length ? <div className={styles.catalogGrid}>{discoveries.map((title) => <CoverLink key={title.id} title={title} language={language} showTitle />)}</div> : <p className={styles.empty}>{t("arrivalsPending")}</p>}
+      {discoveries.length ? <div className={`${styles.catalogGrid} ${readingStyles.compactShelf}`}>{discoveries.map((title) => <CoverLink key={title.id} title={title} language={language} showTitle />)}</div> : <p className={styles.empty}>{t("arrivalsPending")}</p>}
     </section>
   </main>;
 }

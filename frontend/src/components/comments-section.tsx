@@ -136,7 +136,7 @@ function CommentItem({ comment, target, currentUserId, requireAuth, reload, l, n
       : comment.is_spoiler && !revealed ? <button type="button" className={styles.spoiler} onClick={() => setRevealed(true)}><Eye aria-hidden /><span><strong>{l("Спойлер скрыт", "Spoiler hidden")}</strong>{l("Нажмите, чтобы показать", "Click to reveal")}</span></button>
       : <p className={styles.body}>{comment.text}{comment.edited_at && <small>{l("изменено", "edited")}</small>}</p>}
     {!comment.is_deleted && <div className={styles.actions}>
-      <button type="button" aria-pressed={comment.my_reaction === 1} onClick={() => void react()(1)}><ThumbsUp aria-hidden />{comment.likes_count}</button>
+      <button type="button" aria-pressed={comment.my_reaction === 1} onClick={() => void react()(1)} style={{ color: "#74bf7f" }}><ThumbsUp aria-hidden />{comment.likes_count}</button>
       <button type="button" aria-pressed={comment.my_reaction === -1} onClick={() => void react()(-1)}><ThumbsDown aria-hidden />{comment.dislikes_count}</button>
       {!nested && <button type="button" onClick={() => { if (requireAuth()) setReplying(!replying); }}>{l("Ответить", "Reply")}<ChevronDown aria-hidden /></button>}
       {mine && <><button type="button" onClick={() => setEditing(true)}><Pencil aria-hidden />{l("Изменить", "Edit")}</button><button type="button" onClick={() => void mutate(() => deleteComment(comment.id))}><Trash2 aria-hidden />{l("Удалить", "Delete")}</button></>}
