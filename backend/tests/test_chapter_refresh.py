@@ -19,6 +19,9 @@ class _Result:
     def scalars(self):
         return SimpleNamespace(all=lambda: self._rows)
 
+    def all(self):
+        return self._rows
+
 
 def _mock_db():
     db = MagicMock()
@@ -110,7 +113,7 @@ async def test_get_title_chapters_refreshes_even_when_saved_chapters_exist():
     db = _mock_db()
     title = SimpleNamespace(id=7, mangadex_id="manga-1")
     saved = SimpleNamespace(chapter_number="1")
-    db.execute.side_effect = [_Result(scalar=title), _Result(rows=[saved])]
+    db.execute.side_effect = [_Result(scalar=title), _Result(rows=[]), _Result(rows=[saved])]
 
     with patch("app.api.catalog.SyncService") as service_cls:
         service_cls.return_value.sync_title_chapters = AsyncMock(return_value=0)
@@ -125,7 +128,7 @@ async def test_get_title_chapters_serves_saved_rows_when_refresh_fails():
     db = _mock_db()
     title = SimpleNamespace(id=7, mangadex_id="manga-1")
     saved = SimpleNamespace(chapter_number="2")
-    db.execute.side_effect = [_Result(scalar=title), _Result(rows=[saved])]
+    db.execute.side_effect = [_Result(scalar=title), _Result(rows=[]), _Result(rows=[saved])]
 
     with patch("app.api.catalog.SyncService") as service_cls:
         service_cls.return_value.sync_title_chapters = AsyncMock(side_effect=RuntimeError("offline"))
@@ -170,11 +173,11 @@ async def test_get_title_chapters_can_filter_by_translation_language():
     db = _mock_db()
     title = SimpleNamespace(id=7, mangadex_id="manga-1")
     english = SimpleNamespace(chapter_number="1", language="en")
-    db.execute.side_effect = [_Result(scalar=title), _Result(rows=[english])]
+    db.execute.side_effect = [_Result(scalar=title), _Result(rows=[]), _Result(rows=[english])]
 
     with patch("app.api.catalog.SyncService") as service_cls:
         service_cls.return_value.sync_title_chapters = AsyncMock(return_value=0)
         result = await get_title_chapters(7, db, language="en")
 
     assert result == [english]
-    assert "chapters.language" in str(db.execute.await_args_list[1].args[0])
+    assert "chapters.language" in str(db.execute.await_args_list[2].args[0])

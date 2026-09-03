@@ -117,8 +117,8 @@ export function ReaderPages({ title, titleId, chapters, currentChapter, previous
     } catch {
       // Storage can be unavailable in private/restricted browser contexts.
     }
-    if (window.localStorage.getItem("access_token")) {
-      void markChapterRead(currentChapter.id).catch(() => {
+    if (window.localStorage.getItem("access_token") && currentChapter.legacy_chapter_id) {
+      void markChapterRead(currentChapter.legacy_chapter_id).catch(() => {
         // Reading remains available even if progress cannot be saved right now.
       });
     }

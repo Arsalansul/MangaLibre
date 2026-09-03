@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,7 +15,7 @@ settings = get_settings()
 
 
 class SourceMappingRequest(BaseModel):
-    source_title_id: str
+    source_title_id: str = Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9_-]+$")
 
 
 @router.get("/chapter-providers")
@@ -45,7 +45,7 @@ async def list_chapter_providers(
 async def find_source_title_candidates(
     provider_key: str,
     title_id: int,
-    query: str | None = None,
+    query: str | None = Query(None, max_length=200),
     current_user: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ):
@@ -59,8 +59,29 @@ async def find_source_title_candidates(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if not isinstance(provider, TitleSearchProvider):
         raise HTTPException(status_code=409, detail="Источник не поддерживает поиск тайтлов")
-    candidates = await provider.search_titles(query or title.title)
-    normalized_local = " ".join(title.title.casefold().split())
+    local_names = [title.title]
+    if isinstance(title.localized_titles, dict):
+        local_names.extend(
+            name for language, name in title.localized_titles.items()
+            if language in {"en", "en-us", "en-gb"} and isinstance(name, str)
+        )
+    if isinstance(title.alt_titles, list):
+        local_names.extend(name for name in title.alt_titles if isinstance(name, str))
+    distinct_names = list(dict.fromkeys(name.strip() for name in local_names if name.strip()))
+    search_names = [query.strip()] if query and query.strip() else distinct_names[:8]
+    candidates_by_id = {}
+    for search_name in search_names:
+        for candidate in await provider.search_titles(search_name):
+            candidates_by_id.setdefault(candidate.source_id, candidate)
+        # An exact primary-title hit is decisive enough; avoid unnecessary
+        # external calls through dozens of translated aliases.
+        if any(
+            " ".join(item.title.casefold().split()) == " ".join(search_name.casefold().split())
+            for item in candidates_by_id.values()
+        ):
+            break
+    candidates = tuple(candidates_by_id.values())
+    normalized_local_names = {" ".join(name.casefold().split()) for name in distinct_names}
     return {
         "title_id": title_id,
         "provider": provider_key,
@@ -69,7 +90,7 @@ async def find_source_title_candidates(
                 "source_title_id": item.source_id,
                 "title": item.title,
                 "cover_url": item.cover_url,
-                "exact_title_match": " ".join(item.title.casefold().split()) == normalized_local,
+                "exact_title_match": " ".join(item.title.casefold().split()) in normalized_local_names,
             }
             for item in candidates
         ],

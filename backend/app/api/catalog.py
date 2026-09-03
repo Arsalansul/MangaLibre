@@ -10,7 +10,7 @@ from sqlalchemy.orm import selectinload
 from typing import Annotated, Optional, List
 
 from app.database.session import async_session, get_db
-from app.models.models import Title, Genre, Author, Chapter, TitleRelation
+from app.models.models import Title, Genre, Author, Chapter, LogicalChapter, SourceRelease, TitleRelation
 from app.schemas.schemas import RelatedTitleListResponse, TitleResponse, TitleListResponse, ChapterResponse, TitleUpdate
 from app.services.mangadex_service import mangadex_service
 from app.services.chapter_providers import chapter_provider_registry
@@ -367,6 +367,24 @@ async def get_chapter_pages(chapter_mangadex_id: str):
     }
 
 
+@router.get("/release/{release_id}/pages")
+async def get_source_release_pages(release_id: int, db: AsyncSession = Depends(get_db)):
+    """Get pages through the provider that owns this stored source release."""
+    release = await db.scalar(
+        select(SourceRelease).where(
+            SourceRelease.id == release_id,
+            SourceRelease.is_available.is_(True),
+        )
+    )
+    if release is None:
+        raise HTTPException(status_code=404, detail="Глава не найдена")
+
+    provider = chapter_provider_registry.get(release.source_key)
+    chapter_pages = await provider.get_pages(release.source_chapter_id)
+    pages = list(chapter_pages.pages)
+    return {"pages": pages, "total": len(pages), "chapter_id": str(release.id)}
+
+
 @router.get("/{title_id}/related", response_model=RelatedTitleListResponse)
 async def get_related_titles(
     title_id: int,
@@ -461,13 +479,61 @@ async def get_title_chapters(
             exc_info=True,
         )
 
-    chapter_query = select(Chapter).where(Chapter.title_id == title_id)
+    release_query = (
+        select(SourceRelease, LogicalChapter)
+        .join(LogicalChapter, SourceRelease.logical_chapter_id == LogicalChapter.id)
+        .where(
+            LogicalChapter.title_id == title_id,
+            SourceRelease.is_available.is_(True),
+        )
+    )
     if language:
-        chapter_query = chapter_query.where(Chapter.language == language)
-    result = await db.execute(chapter_query.order_by(Chapter.chapter_number))
-    chapters = result.scalars().all()
+        release_query = release_query.where(SourceRelease.language == language)
+    release_rows = (await db.execute(release_query)).all()
 
-    def sort_key(ch: Chapter):
+    # A work can have several providers for the same language. Choose the one
+    # with the greatest unique logical-chapter coverage, so a manually synced
+    # source augments MangaDex instead of being hidden by legacy rows.
+    coverage: dict[tuple[str, str], set[int]] = {}
+    for release, logical in release_rows:
+        coverage.setdefault((release.language, release.source_key), set()).add(logical.id)
+    preferred_source: dict[str, str] = {}
+    for (release_language, source_key), logical_ids in coverage.items():
+        previous = preferred_source.get(release_language)
+        if previous is None or len(logical_ids) > len(coverage[(release_language, previous)]):
+            preferred_source[release_language] = source_key
+
+    chapters = []
+    for release, logical in release_rows:
+        if preferred_source.get(release.language) != release.source_key:
+            continue
+        chapters.append(ChapterResponse(
+            # Negative values let the existing route keep a numeric ID for a
+            # source-only release while avoiding collisions with legacy rows.
+            id=release.legacy_chapter_id or -release.id,
+            mangadex_id=release.source_chapter_id,
+            title_id=title_id,
+            chapter_number=logical.chapter_number,
+            name=release.name,
+            volume_number=logical.volume_number or None,
+            translator=release.translator,
+            language=release.language,
+            pages_count=release.pages_count,
+            external_url=release.external_url,
+            release_id=release.id,
+            source_key=release.source_key,
+            legacy_chapter_id=release.legacy_chapter_id,
+            logical_chapter_id=logical.id,
+        ))
+
+    # Compatibility for databases not yet backfilled into source_releases.
+    if not chapters:
+        chapter_query = select(Chapter).where(Chapter.title_id == title_id)
+        if language:
+            chapter_query = chapter_query.where(Chapter.language == language)
+        chapters = (await db.execute(chapter_query.order_by(Chapter.chapter_number))).scalars().all()
+
+    def sort_key(ch: ChapterResponse | Chapter):
         num_str = (ch.chapter_number or "").strip()
         match = re.match(r"^(\d+)", num_str)
         if match:

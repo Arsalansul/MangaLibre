@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
-import { Menu, User, BookOpen, LogOut } from "lucide-react";
+import { Menu, User, BookOpen, LogOut, Database } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { SearchAutocomplete } from "@/components/search-autocomplete";
 import { UI_LOCALE_LABELS, useTranslations, useUiLocale, type UiLocale } from "@/stores/ui-locale";
@@ -94,6 +94,12 @@ export function Header() {
           </label>
           {isAuthenticated ? (
             <>
+              {user?.is_admin && (
+                <Link href="/admin/sources" className="header-action" aria-label="Источники">
+                  <Database className="w-4 h-4" />
+                  <span className="hidden 2xl:inline">Источники</span>
+                </Link>
+              )}
               <Link href="/profile" className="header-action">
                 <User className="w-4 h-4" />
                 <span className="hidden sm:inline">{user?.username ?? t("profile")}</span>

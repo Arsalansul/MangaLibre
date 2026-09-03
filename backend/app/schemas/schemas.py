@@ -131,6 +131,12 @@ class ChapterResponse(BaseModel):
     language: str
     pages_count: int
     external_url: Optional[str] = None
+    # Source-neutral identifiers. `mangadex_id` remains for compatibility with
+    # existing clients and contains the provider's chapter ID for new releases.
+    release_id: Optional[int] = None
+    source_key: Optional[str] = None
+    legacy_chapter_id: Optional[int] = None
+    logical_chapter_id: Optional[int] = None
 
     class Config:
         from_attributes = True
@@ -195,6 +201,7 @@ class UserResponse(UserBase):
     avatar: Optional[str]
     rating: int
     is_active: bool
+    is_admin: bool
 
     class Config:
         from_attributes = True

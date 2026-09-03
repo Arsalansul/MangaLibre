@@ -16,6 +16,8 @@ import type {
   ReadingHomeItem,
   RelatedTitlesResponse,
   Review,
+  ChapterProviderInfo,
+  SourceTitleCandidate,
 } from "@/types/types";
 
 // Browser → localhost:8000, SSR (inside container) → backend:8000
@@ -85,6 +87,31 @@ api.interceptors.response.use(
 
 export default api;
 
+export async function fetchChapterProviders(): Promise<{ active: string; providers: ChapterProviderInfo[] }> {
+  const { data } = await api.get("/api/admin/chapter-providers");
+  return data;
+}
+
+export async function fetchSourceCandidates(provider: string, titleId: number, query?: string): Promise<SourceTitleCandidate[]> {
+  const { data } = await api.get(`/api/admin/chapter-providers/${provider}/titles/${titleId}/candidates`, {
+    params: query ? { query } : undefined,
+  });
+  return data.candidates;
+}
+
+export async function confirmSourceMapping(provider: string, titleId: number, sourceTitleId: string): Promise<void> {
+  await api.put(`/api/admin/chapter-providers/${provider}/titles/${titleId}/mapping`, {
+    source_title_id: sourceTitleId,
+  });
+}
+
+export async function syncTitleFromProvider(provider: string, titleId: number): Promise<{ synced_chapters: number }> {
+  const { data } = await api.post(`/api/admin/sync/titles/${titleId}/chapters`, undefined, {
+    params: { provider },
+  });
+  return data;
+}
+
 // ─── Catalog ───
 
 export async function fetchCatalog(params: {
@@ -152,6 +179,11 @@ export async function syncTitleChapters(titleId: number): Promise<{ synced_chapt
 
 export async function fetchChapterPages(chapterMangadexId: string): Promise<ChapterPages> {
   const { data } = await api.get<ChapterPages>(`/api/catalog/chapter/${chapterMangadexId}/pages`);
+  return data;
+}
+
+export async function fetchSourceReleasePages(releaseId: number): Promise<ChapterPages> {
+  const { data } = await api.get<ChapterPages>(`/api/catalog/release/${releaseId}/pages`);
   return data;
 }
 

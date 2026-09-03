@@ -1,4 +1,4 @@
-import { fetchChapterPages, fetchTitle, fetchTitleChapters } from "@/lib/api";
+import { fetchChapterPages, fetchSourceReleasePages, fetchTitle, fetchTitleChapters } from "@/lib/api";
 import type { ChapterPages } from "@/types/types";
 import { ReaderPages } from "@/components/reader-pages";
 
@@ -30,7 +30,9 @@ export default async function ReadPage({ params }: { params: { titleId: string; 
     pagesError = "chapterMissing";
   } else if (!currentChapter.external_url) {
     try {
-      pagesData = await fetchChapterPages(currentChapter.mangadex_id);
+      pagesData = currentChapter.release_id
+        ? await fetchSourceReleasePages(currentChapter.release_id)
+        : await fetchChapterPages(currentChapter.mangadex_id);
     } catch {
       pagesError = "pagesUnavailable";
     }

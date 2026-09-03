@@ -39,6 +39,10 @@ export interface Chapter {
   language: string;
   pages_count: number;
   external_url: string | null;
+  release_id?: number | null;
+  source_key?: string | null;
+  legacy_chapter_id?: number | null;
+  logical_chapter_id?: number | null;
 }
 
 export interface PaginatedResponse<T> {
@@ -53,6 +57,26 @@ export interface User {
   avatar: string | null;
   rating: number;
   is_active: boolean;
+  is_admin: boolean;
+}
+
+export interface ChapterProviderInfo {
+  key: string;
+  active: boolean;
+  capabilities: {
+    provides_pages: boolean;
+    allows_embedding: boolean;
+    allows_proxying: boolean;
+    metadata_only: boolean;
+    supported_languages: string[];
+  };
+}
+
+export interface SourceTitleCandidate {
+  source_title_id: string;
+  title: string;
+  cover_url: string | null;
+  exact_title_match: boolean;
 }
 
 export interface Token {
