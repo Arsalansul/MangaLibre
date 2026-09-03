@@ -35,6 +35,30 @@ class MangaPdfChapterProvider:
             f"{self.base_url}/api/v1/mihon/search",
             params={"q": query, "page": page},
         )
+
+    async def list_catalog(self) -> tuple[SourceTitleCandidate, ...]:
+        """Return MangaPDF's public catalog without per-title search calls."""
+        page = 1
+        catalog: list[SourceTitleCandidate] = []
+        while True:
+            response = await self.client.get(
+                f"{self.base_url}/api/v1/mihon/popular",
+                params={"page": page},
+            )
+            response.raise_for_status()
+            payload = response.json()
+            catalog.extend(
+                SourceTitleCandidate(
+                    source_id=str(item["id"]),
+                    title=str(item["title"]),
+                    cover_url=item.get("thumbnail_url"),
+                )
+                for item in payload.get("items", [])
+                if item.get("id") and item.get("title")
+            )
+            if not payload.get("has_next"):
+                return tuple(catalog)
+            page += 1
         response.raise_for_status()
         return tuple(
             SourceTitleCandidate(
