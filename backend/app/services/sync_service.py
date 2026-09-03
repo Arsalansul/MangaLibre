@@ -621,19 +621,43 @@ class SyncService:
         logger.info(f"Synced {count} chapters for title_id={title_id}")
         return count
 
-    async def sync_title_chapters(self, title_id: int) -> int:
+    async def sync_title_chapters(self, title_id: int, source_key: str | None = None) -> int:
         """Synchronize a local title through the active chapter provider."""
+        provider = (
+            chapter_provider_registry.get(source_key)
+            if source_key is not None
+            else self.chapter_provider
+        )
         mapping = await self.db.scalar(
             select(SourceTitleMapping).where(
                 SourceTitleMapping.title_id == title_id,
-                SourceTitleMapping.source_key == self.chapter_provider.key,
+                SourceTitleMapping.source_key == provider.key,
             )
         )
         if mapping is None:
             raise LookupError(
-                f"Title {title_id} is not mapped to provider {self.chapter_provider.key!r}"
+                f"Title {title_id} is not mapped to provider {provider.key!r}"
             )
-        return await self.sync_chapters(mapping.source_title_id, title_id)
+        worker = self if provider is self.chapter_provider else SyncService(self.db, chapter_provider=provider)
+        if provider.key != "mangadex":
+            return await worker.sync_provider_releases(mapping.source_title_id, title_id)
+        return await worker.sync_chapters(mapping.source_title_id, title_id)
+
+    async def sync_provider_releases(self, source_title_id: str, title_id: int) -> int:
+        """Sync an extra provider without writing its IDs into legacy MangaDex rows."""
+        languages = tuple(sorted(self.chapter_provider.capabilities.supported_languages))
+        language_results = await asyncio.gather(*(
+            self._fetch_all_chapters(source_title_id, language)
+            for language in languages
+        ))
+        chapters = [chapter for result in language_results for chapter in result]
+        await self._sync_provider_records(source_title_id, title_id, chapters, languages)
+        await self.db.commit()
+        return len({
+            chapter.source_id
+            for chapter in chapters
+            if chapter.pages_count or chapter.external_url
+        })
 
     async def sync_popular(self, limit: int = 100) -> int:
         """Синхронизировать популярные тайтлы"""

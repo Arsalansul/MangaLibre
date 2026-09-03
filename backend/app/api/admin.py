@@ -1,15 +1,21 @@
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
+from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import get_db
 from app.core.auth import get_current_admin, get_current_user
-from app.models.models import User
+from app.models.models import SourceTitleMapping, Title, User
 from app.services.sync_service import SyncService
-from app.services.chapter_providers import chapter_provider_registry
+from app.services.chapter_providers import TitleSearchProvider, chapter_provider_registry
 from app.core.config import get_settings
 
 router = APIRouter()
 settings = get_settings()
+
+
+class SourceMappingRequest(BaseModel):
+    source_title_id: str
 
 
 @router.get("/chapter-providers")
@@ -33,6 +39,75 @@ async def list_chapter_providers(
             },
         })
     return {"active": settings.CHAPTER_PROVIDER, "providers": providers}
+
+
+@router.get("/chapter-providers/{provider_key}/titles/{title_id}/candidates")
+async def find_source_title_candidates(
+    provider_key: str,
+    title_id: int,
+    query: str | None = None,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Find mappings without automatically trusting a title-name match."""
+    title = await db.get(Title, title_id)
+    if title is None:
+        raise HTTPException(status_code=404, detail="Тайтл не найден")
+    try:
+        provider = chapter_provider_registry.get(provider_key)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if not isinstance(provider, TitleSearchProvider):
+        raise HTTPException(status_code=409, detail="Источник не поддерживает поиск тайтлов")
+    candidates = await provider.search_titles(query or title.title)
+    normalized_local = " ".join(title.title.casefold().split())
+    return {
+        "title_id": title_id,
+        "provider": provider_key,
+        "candidates": [
+            {
+                "source_title_id": item.source_id,
+                "title": item.title,
+                "cover_url": item.cover_url,
+                "exact_title_match": " ".join(item.title.casefold().split()) == normalized_local,
+            }
+            for item in candidates
+        ],
+    }
+
+
+@router.put("/chapter-providers/{provider_key}/titles/{title_id}/mapping")
+async def set_source_title_mapping(
+    provider_key: str,
+    title_id: int,
+    payload: SourceMappingRequest,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Confirm an administrator-selected source title mapping."""
+    try:
+        chapter_provider_registry.get(provider_key)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if await db.get(Title, title_id) is None:
+        raise HTTPException(status_code=404, detail="Тайтл не найден")
+    owner = await db.scalar(select(SourceTitleMapping).where(
+        SourceTitleMapping.source_key == provider_key,
+        SourceTitleMapping.source_title_id == payload.source_title_id,
+    ))
+    if owner is not None and owner.title_id != title_id:
+        raise HTTPException(status_code=409, detail="Этот source title уже связан с другим тайтлом")
+    mapping = await db.scalar(select(SourceTitleMapping).where(
+        SourceTitleMapping.title_id == title_id,
+        SourceTitleMapping.source_key == provider_key,
+    ))
+    if mapping is None:
+        mapping = SourceTitleMapping(title_id=title_id, source_key=provider_key)
+        db.add(mapping)
+    mapping.source_title_id = payload.source_title_id
+    mapping.confirmed = True
+    await db.commit()
+    return {"title_id": title_id, "provider": provider_key, "source_title_id": payload.source_title_id}
 
 
 @router.post("/sync/popular")
@@ -109,13 +184,14 @@ async def sync_full_catalog_no_auth(
 @router.post("/sync/titles/{title_id}/chapters")
 async def sync_chapters(
     title_id: int,
+    provider: str | None = Query(None),
     current_user: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """Синхронизировать главы локального тайтла через активный источник."""
     sync = SyncService(db)
     try:
-        count = await sync.sync_title_chapters(title_id)
+        count = await sync.sync_title_chapters(title_id, provider)
     except LookupError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"synced_chapters": count}

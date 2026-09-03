@@ -42,6 +42,13 @@ class ChapterPages:
     pages: tuple[str, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class SourceTitleCandidate:
+    source_id: str
+    title: str
+    cover_url: str | None = None
+
+
 @runtime_checkable
 class ChapterProvider(Protocol):
     key: str
@@ -59,3 +66,8 @@ class ChapterProvider(Protocol):
     async def get_pages(self, source_chapter_id: str) -> ChapterPages: ...
 
     async def close(self) -> None: ...
+
+
+@runtime_checkable
+class TitleSearchProvider(Protocol):
+    async def search_titles(self, query: str, *, page: int = 1) -> tuple[SourceTitleCandidate, ...]: ...

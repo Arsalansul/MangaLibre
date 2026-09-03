@@ -156,7 +156,7 @@ async def test_sync_local_title_resolves_active_provider_mapping():
             calls.append((source_title_id, title_id))
             return 4
 
-        service.sync_chapters = sync
+        service.sync_provider_releases = sync
         assert await service.sync_title_chapters(title.id) == 4
         assert calls == [("provider-title", title.id)]
 

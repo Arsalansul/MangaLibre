@@ -37,6 +37,13 @@ CHAPTER_PROVIDER=mangadex
 релизы разных провайдеров, не смешивая их идентификаторы и доступность. После
 проверки наполнения reader можно будет переключить на новую модель отдельно.
 
+Вторым экспериментальным адаптером зарегистрирован `mangapdf`. Его публичный
+read-only API заявляет поддержку сторонних web-reader'ов, однако происхождение
+прав на каталог в документации не раскрыто, поэтому автоматический fallback для
+пользователей не включён. Администратор сначала ищет кандидата и подтверждает
+сопоставление; синхронизация этого источника пишет только в новую модель и не
+подменяет legacy MangaDex-ID.
+
 ## Быстрый запуск через Docker
 
 Требуются Docker с Compose и доступ к `api.mangadex.org` / `uploads.mangadex.org`.
@@ -157,9 +164,11 @@ APScheduler создаёт следующие задачи:
 | POST | `/api/admin/sync/popular?limit=50` | admin JWT | Популярные тайтлы |
 | POST | `/api/admin/sync/recent?limit=50` | admin JWT | Новые тайтлы |
 | POST | `/api/admin/sync/full-catalog?limit_per_page=100&max_pages=10` | admin JWT | Полный/ограниченный проход |
-| POST | `/api/admin/sync/titles/{title_id}/chapters` | admin JWT | Главы локального тайтла через активный источник |
+| POST | `/api/admin/sync/titles/{title_id}/chapters?provider=mangapdf` | admin JWT | Главы локального тайтла через выбранный/активный источник |
 | POST | `/api/catalog/{title_id}/chapters/sync` | без auth | Главы локального тайтла |
 | GET | `/api/admin/chapter-providers` | admin JWT | Активный провайдер и его возможности |
+| GET | `/api/admin/chapter-providers/{provider}/titles/{title_id}/candidates` | admin JWT | Кандидаты для сопоставления тайтла |
+| PUT | `/api/admin/chapter-providers/{provider}/titles/{title_id}/mapping` | admin JWT | Подтвердить `source_title_id` из JSON-тела |
 
 `max_pages` удобен для пробного импорта, а `limit_per_page` должен быть от 1 до 100.
 
