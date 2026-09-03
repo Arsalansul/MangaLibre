@@ -33,6 +33,8 @@ class Title(Base):
 
     # Relationships
     chapters = relationship("Chapter", back_populates="title", cascade="all, delete-orphan")
+    source_mappings = relationship("SourceTitleMapping", back_populates="title", cascade="all, delete-orphan")
+    logical_chapters = relationship("LogicalChapter", back_populates="title", cascade="all, delete-orphan")
     genres = relationship("Genre", secondary="title_genres", back_populates="titles")
     authors = relationship("Author", secondary="title_authors", back_populates="titles")
     user_library = relationship("UserLibrary", back_populates="title")
@@ -54,11 +56,73 @@ class Chapter(Base):
     pages_count = Column(Integer, default=0)
     hash = Column(String)
     external_url = Column(String, nullable=True)
+    logical_chapter_id = Column(Integer, ForeignKey("logical_chapters.id", ondelete="SET NULL"), nullable=True, index=True)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     title = relationship("Title", back_populates="chapters")
     user_read_progress = relationship("UserReadProgress", back_populates="chapter")
+    logical_chapter = relationship("LogicalChapter", back_populates="legacy_releases")
+
+
+class SourceTitleMapping(Base):
+    __tablename__ = "source_title_mappings"
+    __table_args__ = (
+        UniqueConstraint("source_key", "source_title_id", name="uq_source_title_identity"),
+        UniqueConstraint("title_id", "source_key", name="uq_title_source"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    title_id = Column(Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_key = Column(String, nullable=False, index=True)
+    source_title_id = Column(String, nullable=False)
+    confirmed = Column(Boolean, nullable=False, default=True, server_default="true")
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+    title = relationship("Title", back_populates="source_mappings")
+
+
+class LogicalChapter(Base):
+    __tablename__ = "logical_chapters"
+    __table_args__ = (
+        UniqueConstraint("title_id", "volume_number", "chapter_number", name="uq_logical_chapter_number"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    title_id = Column(Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True)
+    chapter_number = Column(String, nullable=False)
+    volume_number = Column(String, nullable=False, default="", server_default="")
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    title = relationship("Title", back_populates="logical_chapters")
+    releases = relationship("SourceRelease", back_populates="logical_chapter", cascade="all, delete-orphan")
+    legacy_releases = relationship("Chapter", back_populates="logical_chapter")
+
+
+class SourceRelease(Base):
+    __tablename__ = "source_releases"
+    __table_args__ = (
+        UniqueConstraint("source_key", "source_chapter_id", name="uq_source_release_identity"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    logical_chapter_id = Column(Integer, ForeignKey("logical_chapters.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_key = Column(String, nullable=False, index=True)
+    source_chapter_id = Column(String, nullable=False)
+    language = Column(String, nullable=False, index=True)
+    translator = Column(String, nullable=True)
+    name = Column(String, nullable=True)
+    pages_count = Column(Integer, nullable=False, default=0, server_default="0")
+    content_hash = Column(String, nullable=True)
+    external_url = Column(String, nullable=True)
+    is_available = Column(Boolean, nullable=False, default=True, server_default="true")
+    legacy_chapter_id = Column(Integer, ForeignKey("chapters.id", ondelete="SET NULL"), nullable=True, unique=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+    logical_chapter = relationship("LogicalChapter", back_populates="releases")
+    legacy_chapter = relationship("Chapter")
 
 
 class Genre(Base):

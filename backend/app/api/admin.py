@@ -106,14 +106,16 @@ async def sync_full_catalog_no_auth(
     return {"synced": count}
 
 
-@router.post("/sync/{mangadex_id}/chapters")
+@router.post("/sync/titles/{title_id}/chapters")
 async def sync_chapters(
-    mangadex_id: str,
     title_id: int,
     current_user: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    """Синхронизировать главы тайтла (только админ)"""
+    """Синхронизировать главы локального тайтла через активный источник."""
     sync = SyncService(db)
-    count = await sync.sync_chapters(mangadex_id, title_id)
+    try:
+        count = await sync.sync_title_chapters(title_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"synced_chapters": count}

@@ -25,13 +25,21 @@ def _mock_db():
     db.execute = AsyncMock()
     db.commit = AsyncMock()
     db.rollback = AsyncMock()
+    db.flush = AsyncMock()
     return db
+
+
+def _legacy_sync(db):
+    """Isolate legacy chapter assertions from the separately tested dual-write."""
+    sync = SyncService(db)
+    sync._sync_provider_records = AsyncMock()
+    return sync
 
 
 @pytest.mark.asyncio
 async def test_chapter_fetch_paginates_all_feed_pages():
     db = _mock_db()
-    sync = SyncService(db)
+    sync = _legacy_sync(db)
     first_page = {"data": [{"id": str(i)} for i in range(100)], "total": 101}
     second_page = {"data": [{"id": "last"}], "total": 101}
 
@@ -50,7 +58,7 @@ async def test_sync_requests_all_supported_languages():
     db = _mock_db()
     rows = _Result(rows=[])
     db.execute.return_value = rows
-    sync = SyncService(db)
+    sync = _legacy_sync(db)
     russian = SourceChapter(source_id="ru-1", chapter_number="1", language="ru", pages_count=10)
     english = SourceChapter(source_id="en-2", chapter_number="2", language="en", pages_count=10)
     sync._fetch_all_chapters = AsyncMock(side_effect=[[russian], [english], [], [], []])
@@ -69,7 +77,7 @@ async def test_sync_requests_all_supported_languages():
 async def test_sync_keeps_external_chapter_without_mangadex_pages():
     db = _mock_db()
     db.execute.return_value = _Result(rows=[])
-    sync = SyncService(db)
+    sync = _legacy_sync(db)
     external_url = "https://mangaplus.shueisha.co.jp/viewer/1"
     external = SourceChapter(
         source_id="external-1",
@@ -89,7 +97,7 @@ async def test_sync_keeps_external_chapter_without_mangadex_pages():
 async def test_sync_skips_unavailable_chapter_without_pages_or_external_url():
     db = _mock_db()
     db.execute.return_value = _Result(rows=[])
-    sync = SyncService(db)
+    sync = _legacy_sync(db)
     unavailable = SourceChapter(source_id="missing-1", chapter_number="1", language="en")
     sync._fetch_all_chapters = AsyncMock(side_effect=[[], [unavailable], [], [], []])
 
@@ -105,11 +113,11 @@ async def test_get_title_chapters_refreshes_even_when_saved_chapters_exist():
     db.execute.side_effect = [_Result(scalar=title), _Result(rows=[saved])]
 
     with patch("app.api.catalog.SyncService") as service_cls:
-        service_cls.return_value.sync_chapters = AsyncMock(return_value=0)
+        service_cls.return_value.sync_title_chapters = AsyncMock(return_value=0)
         result = await get_title_chapters(7, db)
 
     assert result == [saved]
-    service_cls.return_value.sync_chapters.assert_awaited_once_with("manga-1", 7)
+    service_cls.return_value.sync_title_chapters.assert_awaited_once_with(7)
 
 
 @pytest.mark.asyncio
@@ -120,7 +128,7 @@ async def test_get_title_chapters_serves_saved_rows_when_refresh_fails():
     db.execute.side_effect = [_Result(scalar=title), _Result(rows=[saved])]
 
     with patch("app.api.catalog.SyncService") as service_cls:
-        service_cls.return_value.sync_chapters = AsyncMock(side_effect=RuntimeError("offline"))
+        service_cls.return_value.sync_title_chapters = AsyncMock(side_effect=RuntimeError("offline"))
         result = await get_title_chapters(7, db)
 
     assert result == [saved]
@@ -131,7 +139,7 @@ async def test_get_title_chapters_serves_saved_rows_when_refresh_fails():
 async def test_sync_keeps_same_chapter_number_in_different_languages():
     db = _mock_db()
     db.execute.return_value = _Result(rows=[])
-    sync = SyncService(db)
+    sync = _legacy_sync(db)
     russian = SourceChapter(source_id="ru-1", chapter_number="1", language="ru", pages_count=10)
     english = SourceChapter(source_id="en-1", chapter_number="1", language="en", pages_count=12)
     sync._fetch_all_chapters = AsyncMock(side_effect=[[russian], [english], [], [], []])
@@ -145,7 +153,7 @@ async def test_sync_updates_unique_chapter_counts_per_language():
     db = _mock_db()
     title = SimpleNamespace(chapter_counts_by_language={})
     db.execute.side_effect = [_Result(rows=[]), _Result(scalar=title)]
-    sync = SyncService(db)
+    sync = _legacy_sync(db)
     ru_1 = SourceChapter(source_id="ru-1", chapter_number="1", language="ru", pages_count=10)
     ru_1_alt = SourceChapter(source_id="ru-1-alt", chapter_number="1", language="ru", pages_count=11)
     en_1 = SourceChapter(source_id="en-1", chapter_number="1", language="en", pages_count=12)
@@ -165,7 +173,7 @@ async def test_get_title_chapters_can_filter_by_translation_language():
     db.execute.side_effect = [_Result(scalar=title), _Result(rows=[english])]
 
     with patch("app.api.catalog.SyncService") as service_cls:
-        service_cls.return_value.sync_chapters = AsyncMock(return_value=0)
+        service_cls.return_value.sync_title_chapters = AsyncMock(return_value=0)
         result = await get_title_chapters(7, db, language="en")
 
     assert result == [english]

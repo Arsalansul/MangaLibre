@@ -451,7 +451,7 @@ async def get_title_chapters(
 
     try:
         sync = SyncService(db)
-        await sync.sync_chapters(title.mangadex_id, title.id)
+        await sync.sync_title_chapters(title.id)
     except Exception:
         # A failed flush/request may leave the session unusable until rollback.
         await db.rollback()
@@ -480,14 +480,17 @@ async def get_title_chapters(
 
 @router.post("/{title_id}/chapters/sync")
 async def sync_title_chapters(title_id: int, db: AsyncSession = Depends(get_db)):
-    """Синхронизировать главы тайтла из MangaDex"""
+    """Синхронизировать главы тайтла через активный источник."""
     result = await db.execute(select(Title).where(Title.id == title_id))
     title = result.scalar_one_or_none()
     if not title:
         raise HTTPException(status_code=404, detail="Тайтл не найден")
 
     sync = SyncService(db)
-    count = await sync.sync_chapters(title.mangadex_id, title.id)
+    try:
+        count = await sync.sync_title_chapters(title.id)
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"synced_chapters": count, "total_chapters": await db.scalar(
         select(func.count(Chapter.id)).where(Chapter.title_id == title_id)
     )}

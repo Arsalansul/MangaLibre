@@ -1,0 +1,163 @@
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
+
+from app.models.models import (
+    Base,
+    Chapter,
+    LogicalChapter,
+    SourceRelease,
+    SourceTitleMapping,
+    Title,
+)
+from app.services.chapter_providers import (
+    ChapterBatch,
+    ChapterPages,
+    ProviderCapabilities,
+    SourceChapter,
+)
+from app.services.sync_service import SyncService
+
+
+class _Provider:
+    key = "test-source"
+    capabilities = ProviderCapabilities(
+        provides_pages=True,
+        allows_embedding=True,
+        allows_proxying=False,
+        supported_languages=frozenset({"ru", "en"}),
+    )
+
+    async def get_chapters(self, source_title_id, *, languages, limit=100, offset=0):
+        return ChapterBatch((), 0)
+
+    async def get_pages(self, source_chapter_id):
+        return ChapterPages(source_chapter_id, ())
+
+    async def close(self):
+        return None
+
+
+@pytest.mark.asyncio
+async def test_provider_records_share_logical_chapter_across_translations():
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async with factory() as db:
+        title = Title(mangadex_id="legacy-title", title="Title")
+        db.add(title)
+        await db.flush()
+        legacy = Chapter(
+            mangadex_id="release-ru",
+            title_id=title.id,
+            chapter_number="12",
+            language="ru",
+            pages_count=5,
+        )
+        db.add(legacy)
+        await db.flush()
+
+        service = SyncService(db, chapter_provider=_Provider())
+        await service._sync_provider_records(
+            "provider-title",
+            title.id,
+            [
+                SourceChapter("release-ru", "12", "ru", pages_count=5),
+                SourceChapter("release-en", "12", "en", pages_count=6),
+            ],
+            ("ru", "en"),
+        )
+        await db.commit()
+
+        mappings = (await db.execute(select(SourceTitleMapping))).scalars().all()
+        logical = (await db.execute(select(LogicalChapter))).scalars().all()
+        releases = (await db.execute(select(SourceRelease))).scalars().all()
+
+        assert [(row.source_key, row.source_title_id) for row in mappings] == [
+            ("test-source", "provider-title")
+        ]
+        assert [(row.chapter_number, row.volume_number) for row in logical] == [("12", "")]
+        assert {row.language for row in releases} == {"ru", "en"}
+        assert {row.logical_chapter_id for row in releases} == {logical[0].id}
+        assert legacy.logical_chapter_id == logical[0].id
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_missing_provider_release_is_marked_unavailable():
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async with factory() as db:
+        title = Title(mangadex_id="legacy-title", title="Title")
+        logical = LogicalChapter(title=title, chapter_number="1", volume_number="")
+        release = SourceRelease(
+            logical_chapter=logical,
+            source_key="test-source",
+            source_chapter_id="gone",
+            language="ru",
+            pages_count=2,
+        )
+        db.add_all([title, logical, release])
+        await db.commit()
+
+        service = SyncService(db, chapter_provider=_Provider())
+        await service._sync_provider_records(
+            "provider-title",
+            title.id,
+            [],
+            ("ru", "en"),
+        )
+        await db.commit()
+
+        assert release.is_available is False
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sync_local_title_resolves_active_provider_mapping():
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async with factory() as db:
+        title = Title(mangadex_id="legacy-title", title="Title")
+        title.source_mappings.append(SourceTitleMapping(
+            source_key="test-source",
+            source_title_id="provider-title",
+        ))
+        db.add(title)
+        await db.commit()
+
+        service = SyncService(db, chapter_provider=_Provider())
+        calls = []
+
+        async def sync(source_title_id, title_id):
+            calls.append((source_title_id, title_id))
+            return 4
+
+        service.sync_chapters = sync
+        assert await service.sync_title_chapters(title.id) == 4
+        assert calls == [("provider-title", title.id)]
+
+    await engine.dispose()

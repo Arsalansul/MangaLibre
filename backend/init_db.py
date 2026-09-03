@@ -20,6 +20,14 @@ async def create_tables():
             "ALTER TABLE chapters ADD COLUMN IF NOT EXISTS external_url VARCHAR"
         ))
         await conn.execute(text(
+            "ALTER TABLE chapters ADD COLUMN IF NOT EXISTS "
+            "logical_chapter_id INTEGER REFERENCES logical_chapters(id) ON DELETE SET NULL"
+        ))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_chapters_logical_chapter_id "
+            "ON chapters (logical_chapter_id)"
+        ))
+        await conn.execute(text(
             "ALTER TABLE titles ADD COLUMN IF NOT EXISTS "
             "localized_titles JSON NOT NULL DEFAULT '{}'::json"
         ))
@@ -69,6 +77,42 @@ async def create_tables():
         await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS is_spoiler BOOLEAN NOT NULL DEFAULT false"))
         await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false"))
         await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ"))
+        await conn.execute(text("""
+            INSERT INTO source_title_mappings (title_id, source_key, source_title_id, confirmed)
+            SELECT id, 'mangadex', mangadex_id, true
+            FROM titles
+            ON CONFLICT (source_key, source_title_id) DO NOTHING
+        """))
+        await conn.execute(text("""
+            INSERT INTO logical_chapters (title_id, volume_number, chapter_number)
+            SELECT DISTINCT title_id, COALESCE(volume_number, ''), chapter_number
+            FROM chapters
+            ON CONFLICT (title_id, volume_number, chapter_number) DO NOTHING
+        """))
+        await conn.execute(text("""
+            UPDATE chapters AS chapter
+            SET logical_chapter_id = logical.id
+            FROM logical_chapters AS logical
+            WHERE chapter.logical_chapter_id IS NULL
+              AND logical.title_id = chapter.title_id
+              AND logical.volume_number = COALESCE(chapter.volume_number, '')
+              AND logical.chapter_number = chapter.chapter_number
+        """))
+        await conn.execute(text("""
+            INSERT INTO source_releases (
+                logical_chapter_id, source_key, source_chapter_id, language,
+                translator, name, pages_count, content_hash, external_url,
+                is_available, legacy_chapter_id
+            )
+            SELECT
+                chapter.logical_chapter_id, 'mangadex', chapter.mangadex_id,
+                chapter.language, chapter.translator, chapter.name,
+                COALESCE(chapter.pages_count, 0), chapter.hash,
+                chapter.external_url, true, chapter.id
+            FROM chapters AS chapter
+            WHERE chapter.logical_chapter_id IS NOT NULL
+            ON CONFLICT (source_key, source_chapter_id) DO NOTHING
+        """))
         await conn.execute(text("""
             DO $$ BEGIN
                 ALTER TABLE comments ADD CONSTRAINT ck_comment_exactly_one_target

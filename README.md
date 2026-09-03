@@ -30,9 +30,12 @@ CHAPTER_PROVIDER=mangadex
 пропуская собственный JSON в синхронизацию. Это удерживает особенности API,
 лимиты и правила каждого источника внутри его адаптера.
 
-Пока таблицы сохраняют прежние поля `mangadex_id`, чтобы первый этап не менял
-публичные маршруты и данные. Следующий этап мульти-источников потребует
-`SourceTitleMapping`, логической главы и отдельных релизов источников.
+Переход на несколько источников выполняется через безопасный dual-write. Старые
+поля и таблица `chapters` пока обслуживают публичные маршруты, прогресс чтения и
+комментарии. Параллельно синхронизация заполняет `SourceTitleMapping`,
+`LogicalChapter` и `SourceRelease`: одна логическая глава объединяет переводы и
+релизы разных провайдеров, не смешивая их идентификаторы и доступность. После
+проверки наполнения reader можно будет переключить на новую модель отдельно.
 
 ## Быстрый запуск через Docker
 
@@ -154,7 +157,7 @@ APScheduler создаёт следующие задачи:
 | POST | `/api/admin/sync/popular?limit=50` | admin JWT | Популярные тайтлы |
 | POST | `/api/admin/sync/recent?limit=50` | admin JWT | Новые тайтлы |
 | POST | `/api/admin/sync/full-catalog?limit_per_page=100&max_pages=10` | admin JWT | Полный/ограниченный проход |
-| POST | `/api/admin/sync/{mangadex_id}/chapters?title_id=1` | admin JWT | Главы конкретного тайтла |
+| POST | `/api/admin/sync/titles/{title_id}/chapters` | admin JWT | Главы локального тайтла через активный источник |
 | POST | `/api/catalog/{title_id}/chapters/sync` | без auth | Главы локального тайтла |
 | GET | `/api/admin/chapter-providers` | admin JWT | Активный провайдер и его возможности |
 

@@ -11,7 +11,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import delete, exists, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from app.models.models import Title, Chapter, Genre, Author, TitleGenre, TitleAuthor, TitleRelation, UserReadProgress
+from app.models.models import (
+    Author,
+    Chapter,
+    Genre,
+    LogicalChapter,
+    SourceRelease,
+    SourceTitleMapping,
+    Title,
+    TitleAuthor,
+    TitleGenre,
+    TitleRelation,
+    UserReadProgress,
+)
 from app.core.config import get_settings
 from app.services.chapter_providers import (
     ChapterProvider,
@@ -289,6 +301,19 @@ class SyncService:
             self.db.add(title)
 
         await self.db.flush()
+        source_mapping = (await self.db.execute(
+            select(SourceTitleMapping).where(
+                SourceTitleMapping.title_id == title.id,
+                SourceTitleMapping.source_key == "mangadex",
+            )
+        )).scalar_one_or_none()
+        if source_mapping is None:
+            self.db.add(SourceTitleMapping(
+                title_id=title.id,
+                source_key="mangadex",
+                source_title_id=mangadex_id,
+                confirmed=True,
+            ))
         await self._sync_title_relations(title, relationships)
 
         # Sync genres
@@ -366,7 +391,114 @@ class SyncService:
             offset += len(page)
         return result
 
-    async def sync_chapters(self, manga_id: str, title_id: int) -> int:
+    async def _sync_provider_records(
+        self,
+        source_title_id: str,
+        title_id: int,
+        chapters: list[SourceChapter],
+        supported_languages: tuple[str, ...],
+    ) -> None:
+        """Mirror provider releases into the source-neutral chapter model."""
+        source_key = self.chapter_provider.key
+        mapping = (await self.db.execute(
+            select(SourceTitleMapping).where(
+                SourceTitleMapping.source_key == source_key,
+                SourceTitleMapping.source_title_id == source_title_id,
+            )
+        )).scalar_one_or_none()
+        if mapping is None:
+            self.db.add(SourceTitleMapping(
+                title_id=title_id,
+                source_key=source_key,
+                source_title_id=source_title_id,
+                confirmed=True,
+            ))
+
+        logical_rows = (await self.db.execute(
+            select(LogicalChapter).where(LogicalChapter.title_id == title_id)
+        )).scalars().all()
+        logical_by_key = {
+            (row.volume_number, row.chapter_number): row
+            for row in logical_rows
+        }
+
+        accepted = [
+            chapter for chapter in chapters
+            if chapter.pages_count or chapter.external_url
+        ]
+        for chapter in accepted:
+            key = (chapter.volume_number or "", chapter.chapter_number)
+            if key not in logical_by_key:
+                logical = LogicalChapter(
+                    title_id=title_id,
+                    volume_number=key[0],
+                    chapter_number=key[1],
+                )
+                self.db.add(logical)
+                logical_by_key[key] = logical
+
+        await self.db.flush()
+
+        legacy_rows = (await self.db.execute(
+            select(Chapter).where(Chapter.title_id == title_id)
+        )).scalars().all()
+        legacy_by_source_id = {row.mangadex_id: row for row in legacy_rows}
+        release_rows = (await self.db.execute(
+            select(SourceRelease).where(
+                SourceRelease.source_key == source_key,
+                SourceRelease.logical_chapter_id.in_([
+                    row.id for row in logical_by_key.values()
+                ]),
+            )
+        )).scalars().all() if logical_by_key else []
+        releases_by_source_id = {
+            row.source_chapter_id: row for row in release_rows
+        }
+        seen_source_ids: set[str] = set()
+
+        for chapter in accepted:
+            seen_source_ids.add(chapter.source_id)
+            logical = logical_by_key[(chapter.volume_number or "", chapter.chapter_number)]
+            legacy = legacy_by_source_id.get(chapter.source_id)
+            if legacy is not None:
+                legacy.logical_chapter_id = logical.id
+
+            release = releases_by_source_id.get(chapter.source_id)
+            if release is None:
+                self.db.add(SourceRelease(
+                    logical_chapter_id=logical.id,
+                    source_key=source_key,
+                    source_chapter_id=chapter.source_id,
+                    language=chapter.language,
+                    translator=chapter.translator,
+                    name=chapter.title,
+                    pages_count=chapter.pages_count,
+                    content_hash=chapter.content_hash,
+                    external_url=chapter.external_url,
+                    is_available=True,
+                    legacy_chapter_id=legacy.id if legacy is not None else None,
+                ))
+                continue
+
+            release.logical_chapter_id = logical.id
+            release.language = chapter.language
+            release.translator = chapter.translator
+            release.name = chapter.title
+            release.pages_count = chapter.pages_count
+            release.content_hash = chapter.content_hash
+            release.external_url = chapter.external_url
+            release.is_available = True
+            if legacy is not None:
+                release.legacy_chapter_id = legacy.id
+
+        for release in release_rows:
+            if (
+                release.language in supported_languages
+                and release.source_chapter_id not in seen_source_ids
+            ):
+                release.is_available = False
+
+    async def sync_chapters(self, source_title_id: str, title_id: int) -> int:
         """Синхронизировать доступные переводы глав поддерживаемых языков.
 
         MangaDex выдаёт отдельный chapter id для каждого перевода. Поэтому
@@ -375,7 +507,7 @@ class SyncService:
         """
         supported_languages = ("ru", "en", "ja", "ko", "zh")
         language_results = await asyncio.gather(*(
-            self._fetch_all_chapters(manga_id, language)
+            self._fetch_all_chapters(source_title_id, language)
             for language in supported_languages
         ))
         chapters_data = [chapter for result in language_results for chapter in result]
@@ -479,9 +611,29 @@ class SyncService:
                 language: len(numbers)
                 for language, numbers in sorted(chapter_numbers_by_language.items())
             }
+        await self._sync_provider_records(
+            source_title_id,
+            title_id,
+            chapters_data,
+            supported_languages,
+        )
         await self.db.commit()
         logger.info(f"Synced {count} chapters for title_id={title_id}")
         return count
+
+    async def sync_title_chapters(self, title_id: int) -> int:
+        """Synchronize a local title through the active chapter provider."""
+        mapping = await self.db.scalar(
+            select(SourceTitleMapping).where(
+                SourceTitleMapping.title_id == title_id,
+                SourceTitleMapping.source_key == self.chapter_provider.key,
+            )
+        )
+        if mapping is None:
+            raise LookupError(
+                f"Title {title_id} is not mapped to provider {self.chapter_provider.key!r}"
+            )
+        return await self.sync_chapters(mapping.source_title_id, title_id)
 
     async def sync_popular(self, limit: int = 100) -> int:
         """Синхронизировать популярные тайтлы"""

@@ -42,15 +42,15 @@ def _unique_numeric_chapters(chapters):
     return sorted(by_number.items(), key=lambda item: item[0])
 
 
-async def _refresh_reading_titles(title_refs: list[tuple[int, str]]) -> None:
+async def _refresh_reading_titles(title_ids: list[int]) -> None:
     """Best-effort refresh after the home response, deduplicated per title."""
-    for title_id, mangadex_id in title_refs:
+    for title_id in title_ids:
         try:
             async with redis_lock_manager.lock(f"reading-title:{title_id}", ttl=300) as acquired:
                 if not acquired:
                     continue
                 async with async_session() as db:
-                    await SyncService(db).sync_chapters(mangadex_id, title_id)
+                    await SyncService(db).sync_title_chapters(title_id)
         except Exception:
             logger.warning("Reading shelf refresh failed for title_id=%s", title_id, exc_info=True)
 
@@ -126,7 +126,7 @@ async def get_reading_home(
     selected_ids = {item.title.id for item in selected}
     background_tasks.add_task(
         _refresh_reading_titles,
-        [(entry.title_id, entry.title.mangadex_id) for entry in entries if entry.title_id in selected_ids],
+        [entry.title_id for entry in entries if entry.title_id in selected_ids],
     )
     return selected
 
