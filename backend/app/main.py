@@ -8,7 +8,7 @@ from app.core.config import get_settings
 from app.api import catalog, search, users, library, ratings, social, reviews, admin, recommendations
 from app.database.session import async_session
 from app.services.sync_service import SyncService
-from app.services.mangadex_service import mangadex_service
+from app.services.chapter_providers import chapter_provider_registry
 from app.services.redis_lock import redis_lock_manager
 
 settings = get_settings()
@@ -63,7 +63,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         scheduler.shutdown(wait=False)
-        await mangadex_service.close()
+        await chapter_provider_registry.close_all()
         await redis_lock_manager.close()
 
 

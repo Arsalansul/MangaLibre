@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.services.sync_service import SyncService
+from app.services.chapter_providers import SourceChapter
 from app.api.catalog import get_title_chapters
 
 
@@ -50,14 +51,8 @@ async def test_sync_requests_all_supported_languages():
     rows = _Result(rows=[])
     db.execute.return_value = rows
     sync = SyncService(db)
-    russian = {
-        "id": "ru-1",
-        "attributes": {"chapter": "1", "pages": 10, "translatedLanguage": "ru"},
-    }
-    english = {
-        "id": "en-2",
-        "attributes": {"chapter": "2", "pages": 10, "translatedLanguage": "en"},
-    }
+    russian = SourceChapter(source_id="ru-1", chapter_number="1", language="ru", pages_count=10)
+    english = SourceChapter(source_id="en-2", chapter_number="2", language="en", pages_count=10)
     sync._fetch_all_chapters = AsyncMock(side_effect=[[russian], [english], [], [], []])
 
     count = await sync.sync_chapters("manga-1", 7)
@@ -75,20 +70,19 @@ async def test_sync_keeps_external_chapter_without_mangadex_pages():
     db = _mock_db()
     db.execute.return_value = _Result(rows=[])
     sync = SyncService(db)
-    external = {
-        "id": "external-1",
-        "attributes": {
-            "chapter": "1",
-            "pages": 0,
-            "externalUrl": "https://mangaplus.shueisha.co.jp/viewer/1",
-        },
-    }
+    external_url = "https://mangaplus.shueisha.co.jp/viewer/1"
+    external = SourceChapter(
+        source_id="external-1",
+        chapter_number="1",
+        language="en",
+        external_url=external_url,
+    )
     sync._fetch_all_chapters = AsyncMock(side_effect=[[], [external], [], [], []])
 
     assert await sync.sync_chapters("manga-1", 7) == 1
     saved = db.add.call_args.args[0]
     assert saved.pages_count == 0
-    assert saved.external_url == external["attributes"]["externalUrl"]
+    assert saved.external_url == external_url
 
 
 @pytest.mark.asyncio
@@ -96,7 +90,7 @@ async def test_sync_skips_unavailable_chapter_without_pages_or_external_url():
     db = _mock_db()
     db.execute.return_value = _Result(rows=[])
     sync = SyncService(db)
-    unavailable = {"id": "missing-1", "attributes": {"chapter": "1", "pages": 0}}
+    unavailable = SourceChapter(source_id="missing-1", chapter_number="1", language="en")
     sync._fetch_all_chapters = AsyncMock(side_effect=[[], [unavailable], [], [], []])
 
     assert await sync.sync_chapters("manga-1", 7) == 0
@@ -138,14 +132,8 @@ async def test_sync_keeps_same_chapter_number_in_different_languages():
     db = _mock_db()
     db.execute.return_value = _Result(rows=[])
     sync = SyncService(db)
-    russian = {
-        "id": "ru-1",
-        "attributes": {"chapter": "1", "pages": 10, "translatedLanguage": "ru"},
-    }
-    english = {
-        "id": "en-1",
-        "attributes": {"chapter": "1", "pages": 12, "translatedLanguage": "en"},
-    }
+    russian = SourceChapter(source_id="ru-1", chapter_number="1", language="ru", pages_count=10)
+    english = SourceChapter(source_id="en-1", chapter_number="1", language="en", pages_count=12)
     sync._fetch_all_chapters = AsyncMock(side_effect=[[russian], [english], [], [], []])
 
     assert await sync.sync_chapters("manga-1", 7) == 2
@@ -158,10 +146,10 @@ async def test_sync_updates_unique_chapter_counts_per_language():
     title = SimpleNamespace(chapter_counts_by_language={})
     db.execute.side_effect = [_Result(rows=[]), _Result(scalar=title)]
     sync = SyncService(db)
-    ru_1 = {"id": "ru-1", "attributes": {"chapter": "1", "pages": 10, "translatedLanguage": "ru"}}
-    ru_1_alt = {"id": "ru-1-alt", "attributes": {"chapter": "1", "pages": 11, "translatedLanguage": "ru"}}
-    en_1 = {"id": "en-1", "attributes": {"chapter": "1", "pages": 12, "translatedLanguage": "en"}}
-    en_2 = {"id": "en-2", "attributes": {"chapter": "2", "pages": 12, "translatedLanguage": "en"}}
+    ru_1 = SourceChapter(source_id="ru-1", chapter_number="1", language="ru", pages_count=10)
+    ru_1_alt = SourceChapter(source_id="ru-1-alt", chapter_number="1", language="ru", pages_count=11)
+    en_1 = SourceChapter(source_id="en-1", chapter_number="1", language="en", pages_count=12)
+    en_2 = SourceChapter(source_id="en-2", chapter_number="2", language="en", pages_count=12)
     sync._fetch_all_chapters = AsyncMock(side_effect=[[ru_1, ru_1_alt], [en_1, en_2], [], [], []])
 
     await sync.sync_chapters("manga-1", 7)

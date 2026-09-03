@@ -13,10 +13,13 @@ from app.database.session import async_session, get_db
 from app.models.models import Title, Genre, Author, Chapter, TitleRelation
 from app.schemas.schemas import RelatedTitleListResponse, TitleResponse, TitleListResponse, ChapterResponse, TitleUpdate
 from app.services.mangadex_service import mangadex_service
+from app.services.chapter_providers import chapter_provider_registry
+from app.core.config import get_settings
 from app.services.redis_lock import redis_lock_manager
 from app.services.sync_service import SyncService
 
 router = APIRouter()
+settings = get_settings()
 logger = logging.getLogger(__name__)
 
 # Общие опции для загрузки связей тайтла (нужны схемам TitleResponse/TitleListResponse)
@@ -353,13 +356,10 @@ async def get_mangadex_chapters(manga_id: str):
 
 @router.get("/chapter/{chapter_mangadex_id}/pages")
 async def get_chapter_pages(chapter_mangadex_id: str):
-    """Получить страницы главы из MangaDex at-home server"""
-    data = await mangadex_service.get_chapter_pages(chapter_mangadex_id)
-    base_url = data.get("baseUrl", "")
-    chapter_info = data.get("chapter", {})
-    hash_str = chapter_info.get("hash", "")
-    data_files = chapter_info.get("data", [])
-    pages = [f"{base_url}/data/{hash_str}/{f}" for f in data_files]
+    """Получить страницы главы через активный источник."""
+    provider = chapter_provider_registry.get(settings.CHAPTER_PROVIDER)
+    chapter_pages = await provider.get_pages(chapter_mangadex_id)
+    pages = list(chapter_pages.pages)
     return {
         "pages": pages,
         "total": len(pages),

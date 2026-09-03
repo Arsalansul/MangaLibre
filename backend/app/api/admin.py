@@ -5,8 +5,34 @@ from app.database.session import get_db
 from app.core.auth import get_current_admin, get_current_user
 from app.models.models import User
 from app.services.sync_service import SyncService
+from app.services.chapter_providers import chapter_provider_registry
+from app.core.config import get_settings
 
 router = APIRouter()
+settings = get_settings()
+
+
+@router.get("/chapter-providers")
+async def list_chapter_providers(
+    current_user: User = Depends(get_current_admin),
+):
+    """Показать доступные источники глав и активный источник."""
+    providers = []
+    for key in chapter_provider_registry.keys():
+        provider = chapter_provider_registry.get(key)
+        capabilities = provider.capabilities
+        providers.append({
+            "key": key,
+            "active": key == settings.CHAPTER_PROVIDER,
+            "capabilities": {
+                "provides_pages": capabilities.provides_pages,
+                "allows_embedding": capabilities.allows_embedding,
+                "allows_proxying": capabilities.allows_proxying,
+                "metadata_only": capabilities.metadata_only,
+                "supported_languages": sorted(capabilities.supported_languages),
+            },
+        })
+    return {"active": settings.CHAPTER_PROVIDER, "providers": providers}
 
 
 @router.post("/sync/popular")

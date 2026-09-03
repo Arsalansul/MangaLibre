@@ -12,9 +12,16 @@ from sqlalchemy import delete, exists, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.models.models import Title, Chapter, Genre, Author, TitleGenre, TitleAuthor, TitleRelation, UserReadProgress
+from app.core.config import get_settings
+from app.services.chapter_providers import (
+    ChapterProvider,
+    SourceChapter,
+    chapter_provider_registry,
+)
 from app.services.mangadex_service import mangadex_service
 
 logger = logging.getLogger(__name__)
+settings = get_settings()
 
 RELATED_TYPE_ALIASES = {"adapted_from": "based_on"}
 RELATED_TYPES = {"prequel", "sequel", "spin_off", "side_story", "adaptation", "based_on", "doujinshi", "main_story"}
@@ -29,8 +36,15 @@ INVERSE_RELATION = {
 class SyncService:
     """Синхронизация данных из MangaDex в локальную БД"""
 
-    def __init__(self, db: AsyncSession):
+    def __init__(
+        self,
+        db: AsyncSession,
+        chapter_provider: ChapterProvider | None = None,
+    ):
         self.db = db
+        self.chapter_provider = chapter_provider or chapter_provider_registry.get(
+            settings.CHAPTER_PROVIDER
+        )
 
     @staticmethod
     def _normalize_created_at_for_mangadex(value: str | None) -> str | None:
@@ -333,22 +347,21 @@ class SyncService:
             raise
         return count
 
-    async def _fetch_all_chapters(self, manga_id: str, language: str) -> List[Dict[str, Any]]:
-        """Fetch a complete feed within MangaDex's 100-record page limit."""
-        result: List[Dict[str, Any]] = []
+    async def _fetch_all_chapters(self, source_title_id: str, language: str) -> List[SourceChapter]:
+        """Fetch a provider's complete chapter feed within its page limit."""
+        result: List[SourceChapter] = []
         offset = 0
         page_limit = 100
         while offset < 10_000:
-            data = await mangadex_service.get_chapters(
-                manga_id,
-                translated_language=[language],
-                order={"chapter": "asc"},
+            batch = await self.chapter_provider.get_chapters(
+                source_title_id,
+                languages=frozenset({language}),
                 limit=page_limit,
                 offset=offset,
             )
-            page = data.get("data", [])
+            page = batch.items
             result.extend(page)
-            if len(page) < page_limit or offset + len(page) >= data.get("total", 0):
+            if len(page) < page_limit or offset + len(page) >= batch.total:
                 break
             offset += len(page)
         return result
@@ -382,22 +395,21 @@ class SyncService:
         chapter_numbers_by_language: dict[str, set[str]] = {}
         seen = set()  # (volume_number, chapter_number, translated_language)
 
-        for ch_data in chapters_data:
-            attributes = ch_data.get("attributes", {})
-            mangadex_ch_id = ch_data.get("id")
+        for source_chapter in chapters_data:
+            source_chapter_id = source_chapter.source_id
 
-            # Licensed chapters often have no MangaDex pages but do provide a
+            # Licensed chapters often have no provider pages but do provide a
             # publisher URL (for example MangaPlus). Preserve those entries so
             # they can be opened externally. Truly unavailable placeholders are
             # still omitted.
-            external_url = attributes.get("externalUrl")
-            if not attributes.get("pages") and not external_url:
+            external_url = source_chapter.external_url
+            if not source_chapter.pages_count and not external_url:
                 continue
 
-            translated_language = attributes.get("translatedLanguage") or "ru"
+            translated_language = source_chapter.language
             key = (
-                attributes.get("volume"),
-                attributes.get("chapter") or "0",
+                source_chapter.volume_number,
+                source_chapter.chapter_number,
                 translated_language,
             )
             if key in seen:
@@ -408,43 +420,36 @@ class SyncService:
             # Глава с таким номером уже есть в БД — оставляем её, обновляя название
             existing_chapter = existing_by_key.get(key)
             if existing_chapter:
-                chapter_name_attr = attributes.get("title") or None
+                chapter_name_attr = source_chapter.title
                 if existing_chapter and chapter_name_attr and existing_chapter.name != chapter_name_attr:
                     existing_chapter.name = chapter_name_attr
                 if existing_chapter:
-                    existing_chapter.pages_count = attributes.get("pages", 0)
+                    existing_chapter.pages_count = source_chapter.pages_count
                     existing_chapter.external_url = external_url
                 continue
 
-            chapter = existing_by_mangadex_id.get(mangadex_ch_id)
+            chapter = existing_by_mangadex_id.get(source_chapter_id)
 
-            chapter_name = attributes.get("title") or None
+            chapter_name = source_chapter.title
 
             if chapter:
                 # Обновляем название, если оно появилось/изменилось
                 if chapter_name and chapter.name != chapter_name:
                     chapter.name = chapter_name
-                chapter.pages_count = attributes.get("pages", 0)
+                chapter.pages_count = source_chapter.pages_count
                 chapter.external_url = external_url
                 continue  # Уже синхронизирован
 
-            # Extract translator from relationships
-            translator = None
-            for rel in ch_data.get("relationships", []):
-                if rel.get("type") == "scanlation_group":
-                    translator = rel.get("attributes", {}).get("name")
-                    break
-
             chapter = Chapter(
-                mangadex_id=mangadex_ch_id,
+                mangadex_id=source_chapter_id,
                 title_id=title_id,
-                chapter_number=attributes.get("chapter") or "0",
+                chapter_number=source_chapter.chapter_number,
                 name=chapter_name,
-                volume_number=attributes.get("volume"),
-                translator=translator,
+                volume_number=source_chapter.volume_number,
+                translator=source_chapter.translator,
                 language=translated_language,
-                pages_count=attributes.get("pages", 0),
-                hash=attributes.get("hash"),
+                pages_count=source_chapter.pages_count,
+                hash=source_chapter.content_hash,
                 external_url=external_url,
             )
             self.db.add(chapter)
