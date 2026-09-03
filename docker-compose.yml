@@ -76,6 +76,17 @@ services:
     depends_on:
       - backend
 
+  nyora-bridge:
+    build:
+      context: ./nyora-bridge
+    ports:
+      - "8010:8010"
+    # Isolated from the data plane on purpose: it has no database or Redis
+    # access and serves the reader only through its page-image proxy.
+    volumes:
+      - nyora_cache:/root/.cache/nyora
+    restart: unless-stopped
+
   nginx:
     image: nginx:alpine
     ports:
@@ -89,3 +100,4 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  nyora_cache:

@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     CHAPTER_PROVIDER: str = "mangadex"
     MANGAPDF_API_URL: str = "https://api.mangapdf.org"
     MANGAPDF_TIMEOUT_SECONDS: float = 20.0
+    NYORA_BRIDGE_URL: str = "http://nyora-bridge:8010"
+    # Browser-facing base URL. Keep it separate from NYORA_BRIDGE_URL because
+    # Docker service names are not resolvable by visitors.
+    NYORA_BRIDGE_PUBLIC_URL: str = "http://localhost:8010"
+    NYORA_BRIDGE_TIMEOUT_SECONDS: float = 30.0
     EXTRA_PROVIDER_SYNC_INTERVAL_HOURS: int = 24
 
     # CORS

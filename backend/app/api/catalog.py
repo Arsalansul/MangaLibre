@@ -30,6 +30,28 @@ RELATED_PRIORITY = {name: index for index, name in enumerate((
 ))}
 
 
+def _redirect_url(release: SourceRelease) -> Optional[str]:
+    """Return an external link only when the release is unreadable in our reader.
+
+    The frontend treats any `external_url` as "open the source in a new tab", so
+    it must stay empty whenever `/release/{id}/pages` can serve the chapter.
+    MangaDex records a publisher URL (MangaPlus) for chapters it hosts no pages
+    for, while a proxied source such as Nyora keeps the source URL purely as its
+    identifier — deciding per release keeps both correct without a re-sync.
+    """
+    if not release.external_url or not release.pages_count:
+        return release.external_url
+    try:
+        capabilities = chapter_provider_registry.get(release.source_key).capabilities
+    except LookupError:
+        # Data from a provider this build no longer registers: the source link
+        # is the only way left to read it.
+        return release.external_url
+    if capabilities.provides_pages and (capabilities.allows_embedding or capabilities.allows_proxying):
+        return None
+    return release.external_url
+
+
 async def _refresh_and_import_relations(title_id: int, mangadex_id: str) -> None:
     """Refresh relation metadata and import a bounded set of missing targets."""
     try:
@@ -519,7 +541,7 @@ async def get_title_chapters(
             translator=release.translator,
             language=release.language,
             pages_count=release.pages_count,
-            external_url=release.external_url,
+            external_url=_redirect_url(release),
             release_id=release.id,
             source_key=release.source_key,
             legacy_chapter_id=release.legacy_chapter_id,

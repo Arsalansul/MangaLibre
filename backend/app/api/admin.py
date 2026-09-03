@@ -15,7 +15,9 @@ settings = get_settings()
 
 
 class SourceMappingRequest(BaseModel):
-    source_title_id: str = Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9_-]+$")
+    # Some source adapters use an opaque URL rather than a numeric provider ID.
+    # It is accepted only from an administrator-selected search result.
+    source_title_id: str = Field(min_length=1, max_length=2000)
 
 
 @router.get("/chapter-providers")

@@ -39,6 +39,40 @@ class _Provider:
         return None
 
 
+def test_redirect_url_only_survives_for_releases_we_cannot_render():
+    from app.api.catalog import _redirect_url
+
+    # A proxied source stores the source URL as its chapter identifier; sending
+    # it as external_url would bounce the reader to the scanlation site.
+    proxied = SourceRelease(
+        source_key="nyora-demonicscans",
+        source_chapter_id="https://demonicscans.org/chaptered.php?manga=208&chapter=1.007",
+        language="en",
+        pages_count=1,
+        external_url="https://demonicscans.org/chaptered.php?manga=208&chapter=1.007",
+    )
+    # MangaDex hosts no pages for a MangaPlus release, so the publisher link is
+    # the only way to read it.
+    publisher_only = SourceRelease(
+        source_key="mangadex",
+        source_chapter_id="mangaplus-release",
+        language="en",
+        pages_count=0,
+        external_url="https://mangaplus.shueisha.co.jp/viewer/1",
+    )
+    retired = SourceRelease(
+        source_key="source-removed-from-this-build",
+        source_chapter_id="old",
+        language="en",
+        pages_count=4,
+        external_url="https://example.test/chapter/4",
+    )
+
+    assert _redirect_url(proxied) is None
+    assert _redirect_url(publisher_only) == "https://mangaplus.shueisha.co.jp/viewer/1"
+    assert _redirect_url(retired) == "https://example.test/chapter/4"
+
+
 @pytest.mark.asyncio
 async def test_provider_records_share_logical_chapter_across_translations():
     engine = create_async_engine(
