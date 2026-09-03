@@ -42,14 +42,20 @@ class _Provider:
 def test_redirect_url_only_survives_for_releases_we_cannot_render():
     from app.api.catalog import _redirect_url
 
+    proxied_capabilities = ProviderCapabilities(
+        provides_pages=True,
+        allows_embedding=False,
+        allows_proxying=True,
+        supported_languages=frozenset({"ru"}),
+    )
     # A proxied source stores the source URL as its chapter identifier; sending
     # it as external_url would bounce the reader to the scanlation site.
     proxied = SourceRelease(
-        source_key="nyora-demonicscans",
-        source_chapter_id="https://demonicscans.org/chaptered.php?manga=208&chapter=1.007",
-        language="en",
+        source_key="nyora-readmanga-ru",
+        source_chapter_id="https://readmanga.example/eleceed/vol1/7",
+        language="ru",
         pages_count=1,
-        external_url="https://demonicscans.org/chaptered.php?manga=208&chapter=1.007",
+        external_url="https://readmanga.example/eleceed/vol1/7",
     )
     # MangaDex hosts no pages for a MangaPlus release, so the publisher link is
     # the only way to read it.
@@ -60,17 +66,21 @@ def test_redirect_url_only_survives_for_releases_we_cannot_render():
         pages_count=0,
         external_url="https://mangaplus.shueisha.co.jp/viewer/1",
     )
-    retired = SourceRelease(
-        source_key="source-removed-from-this-build",
-        source_chapter_id="old",
-        language="en",
-        pages_count=4,
-        external_url="https://example.test/chapter/4",
+
+    assert _redirect_url(proxied, proxied_capabilities) is None
+    assert _redirect_url(publisher_only, _Provider.capabilities) == (
+        "https://mangaplus.shueisha.co.jp/viewer/1"
     )
 
-    assert _redirect_url(proxied) is None
-    assert _redirect_url(publisher_only) == "https://mangaplus.shueisha.co.jp/viewer/1"
-    assert _redirect_url(retired) == "https://example.test/chapter/4"
+
+def test_releases_from_a_retired_source_are_not_served_at_all():
+    from app.api.catalog import _registered_capabilities
+
+    # Dropping a source leaves its rows behind. They must disappear from the
+    # reader rather than fall back to their stored source URL, which would keep
+    # redirecting readers to a site we deliberately stopped using.
+    assert _registered_capabilities("source-removed-from-this-build") is None
+    assert _registered_capabilities("mangadex") is not None
 
 
 @pytest.mark.asyncio

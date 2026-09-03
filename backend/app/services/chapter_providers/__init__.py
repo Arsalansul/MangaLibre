@@ -10,7 +10,11 @@ from app.services.chapter_providers.base import (
 )
 from app.services.chapter_providers.mangadex import MangaDexChapterProvider
 from app.services.chapter_providers.mangapdf import MangaPdfChapterProvider
-from app.services.chapter_providers.nyora import NyoraDemonicScansChapterProvider
+from app.services.chapter_providers.nyora import (
+    NyoraChapterProvider,
+    NyoraSourceSpec,
+    build_nyora_providers,
+)
 from app.services.chapter_providers.registry import ChapterProviderRegistry
 
 
@@ -21,11 +25,13 @@ chapter_provider_registry.register(MangaPdfChapterProvider(
     base_url=settings.MANGAPDF_API_URL,
     timeout=settings.MANGAPDF_TIMEOUT_SECONDS,
 ))
-chapter_provider_registry.register(NyoraDemonicScansChapterProvider(
+for nyora_provider in build_nyora_providers(
+    settings.NYORA_SOURCES,
     base_url=settings.NYORA_BRIDGE_URL,
     public_url=settings.NYORA_BRIDGE_PUBLIC_URL,
     timeout=settings.NYORA_BRIDGE_TIMEOUT_SECONDS,
-))
+):
+    chapter_provider_registry.register(nyora_provider)
 
 __all__ = [
     "ChapterBatch",
@@ -34,10 +40,12 @@ __all__ = [
     "ChapterProviderRegistry",
     "MangaDexChapterProvider",
     "MangaPdfChapterProvider",
-    "NyoraDemonicScansChapterProvider",
+    "NyoraChapterProvider",
+    "NyoraSourceSpec",
     "ProviderCapabilities",
     "SourceChapter",
     "SourceTitleCandidate",
     "TitleSearchProvider",
+    "build_nyora_providers",
     "chapter_provider_registry",
 ]

@@ -32,6 +32,11 @@ class Settings(BaseSettings):
     # Docker service names are not resolvable by visitors.
     NYORA_BRIDGE_PUBLIC_URL: str = "http://localhost:8010"
     NYORA_BRIDGE_TIMEOUT_SECONDS: float = 30.0
+    # Nyora sources exposed as chapter providers, as '<source id>@<language>'
+    # (e.g. "parser:READMANGA_RU@ru"). Empty by default: the bridge lists ~390
+    # parsers, and each one has to be checked against a real title before it is
+    # trusted to number chapters the way the rest of the catalogue does.
+    NYORA_SOURCES: list[str] = []
     EXTRA_PROVIDER_SYNC_INTERVAL_HOURS: int = 24
 
     # CORS

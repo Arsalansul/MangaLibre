@@ -42,6 +42,11 @@ services:
       MANGADEX_BASE_URL: https://api.mangadex.org
       DEBUG: "False"
       CORS_ORIGINS: '["http://localhost:3000","http://localhost","http://localhost:8000"]'
+      # Nyora sources to expose as chapter providers, '<source id>@<language>'.
+      # Empty until a source is checked against a real title: browse the
+      # candidates with `curl localhost:8010/sources`, then e.g.
+      # NYORA_SOURCES: '["parser:READMANGA_RU@ru"]'
+      NYORA_SOURCES: '[]'
     volumes:
       - ./backend:/app
       - /app/__pycache__

@@ -13,7 +13,7 @@ from app.database.session import async_session, get_db
 from app.models.models import Title, Genre, Author, Chapter, LogicalChapter, SourceRelease, TitleRelation
 from app.schemas.schemas import RelatedTitleListResponse, TitleResponse, TitleListResponse, ChapterResponse, TitleUpdate
 from app.services.mangadex_service import mangadex_service
-from app.services.chapter_providers import chapter_provider_registry
+from app.services.chapter_providers import ProviderCapabilities, chapter_provider_registry
 from app.core.config import get_settings
 from app.services.redis_lock import redis_lock_manager
 from app.services.sync_service import SyncService
@@ -30,7 +30,22 @@ RELATED_PRIORITY = {name: index for index, name in enumerate((
 ))}
 
 
-def _redirect_url(release: SourceRelease) -> Optional[str]:
+def _registered_capabilities(source_key: str) -> Optional[ProviderCapabilities]:
+    """Capabilities of the provider owning a release, or None once it is gone.
+
+    Releases outlive the source that produced them: dropping a provider from the
+    build leaves its rows behind. Such a release cannot be served — nothing can
+    fetch its pages — and its stored source URL is not a fallback, because
+    handing it to the reader would keep redirecting readers to a site we
+    deliberately stopped using.
+    """
+    try:
+        return chapter_provider_registry.get(source_key).capabilities
+    except LookupError:
+        return None
+
+
+def _redirect_url(release: SourceRelease, capabilities: ProviderCapabilities) -> Optional[str]:
     """Return an external link only when the release is unreadable in our reader.
 
     The frontend treats any `external_url` as "open the source in a new tab", so
@@ -40,12 +55,6 @@ def _redirect_url(release: SourceRelease) -> Optional[str]:
     identifier — deciding per release keeps both correct without a re-sync.
     """
     if not release.external_url or not release.pages_count:
-        return release.external_url
-    try:
-        capabilities = chapter_provider_registry.get(release.source_key).capabilities
-    except LookupError:
-        # Data from a provider this build no longer registers: the source link
-        # is the only way left to read it.
         return release.external_url
     if capabilities.provides_pages and (capabilities.allows_embedding or capabilities.allows_proxying):
         return None
@@ -401,7 +410,11 @@ async def get_source_release_pages(release_id: int, db: AsyncSession = Depends(g
     if release is None:
         raise HTTPException(status_code=404, detail="Глава не найдена")
 
-    provider = chapter_provider_registry.get(release.source_key)
+    try:
+        provider = chapter_provider_registry.get(release.source_key)
+    except LookupError as exc:
+        # Stored by a source this build no longer registers: nothing can read it.
+        raise HTTPException(status_code=404, detail="Глава не найдена") from exc
     chapter_pages = await provider.get_pages(release.source_chapter_id)
     pages = list(chapter_pages.pages)
     return {"pages": pages, "total": len(pages), "chapter_id": str(release.id)}
@@ -511,13 +524,20 @@ async def get_title_chapters(
     )
     if language:
         release_query = release_query.where(SourceRelease.language == language)
-    release_rows = (await db.execute(release_query)).all()
+    # Discard releases left behind by a retired source before anything else: a
+    # source with hundreds of stored chapters would otherwise still win the
+    # coverage vote below and hide the sources we do serve.
+    readable_rows = [
+        (release, logical, capabilities)
+        for release, logical in (await db.execute(release_query)).all()
+        if (capabilities := _registered_capabilities(release.source_key)) is not None
+    ]
 
     # A work can have several providers for the same language. Choose the one
     # with the greatest unique logical-chapter coverage, so a manually synced
     # source augments MangaDex instead of being hidden by legacy rows.
     coverage: dict[tuple[str, str], set[int]] = {}
-    for release, logical in release_rows:
+    for release, logical, _ in readable_rows:
         coverage.setdefault((release.language, release.source_key), set()).add(logical.id)
     preferred_source: dict[str, str] = {}
     for (release_language, source_key), logical_ids in coverage.items():
@@ -526,7 +546,7 @@ async def get_title_chapters(
             preferred_source[release_language] = source_key
 
     chapters = []
-    for release, logical in release_rows:
+    for release, logical, capabilities in readable_rows:
         if preferred_source.get(release.language) != release.source_key:
             continue
         chapters.append(ChapterResponse(
@@ -541,7 +561,7 @@ async def get_title_chapters(
             translator=release.translator,
             language=release.language,
             pages_count=release.pages_count,
-            external_url=_redirect_url(release),
+            external_url=_redirect_url(release, capabilities),
             release_id=release.id,
             source_key=release.source_key,
             legacy_chapter_id=release.legacy_chapter_id,
