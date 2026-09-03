@@ -1,8 +1,11 @@
+import logging
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import and_, func, select
 
 from app.core.config import get_settings
 from app.api import catalog, search, users, library, ratings, social, reviews, admin, recommendations
@@ -10,6 +13,7 @@ from app.database.session import async_session
 from app.services.sync_service import SyncService
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.redis_lock import redis_lock_manager
+from app.models.models import LogicalChapter, SourceRelease, SourceTitleMapping
 
 settings = get_settings()
 
@@ -48,6 +52,57 @@ async def sync_recent_job() -> None:
                 await sync.sync_recent(limit=50)
 
 
+async def sync_extra_chapter_providers_job() -> None:
+    """Refresh mapped non-MangaDex sources only after their retention window.
+
+    Source releases are served directly from the database, so source polling is
+    decoupled from title-page visits. A source with no previous releases is
+    included to recover incomplete or first-time imports.
+    """
+    async with redis_lock_manager.lock("extra-chapter-provider-sync", ttl=3600) as acquired:
+        if not acquired:
+            return
+        stale_before = datetime.now(timezone.utc) - timedelta(
+            hours=settings.EXTRA_PROVIDER_SYNC_INTERVAL_HOURS
+        )
+        async with async_session() as db:
+            mappings = (await db.execute(
+                select(
+                    SourceTitleMapping.title_id,
+                    SourceTitleMapping.source_key,
+                    func.max(SourceRelease.updated_at).label("last_synced_at"),
+                )
+                .outerjoin(LogicalChapter, LogicalChapter.title_id == SourceTitleMapping.title_id)
+                .outerjoin(
+                    SourceRelease,
+                    and_(
+                        SourceRelease.logical_chapter_id == LogicalChapter.id,
+                        SourceRelease.source_key == SourceTitleMapping.source_key,
+                    ),
+                )
+                .where(SourceTitleMapping.source_key != "mangadex")
+                .group_by(SourceTitleMapping.title_id, SourceTitleMapping.source_key)
+            )).all()
+            sync = SyncService(db)
+            for title_id, source_key, last_synced_at in mappings:
+                if last_synced_at is not None:
+                    if last_synced_at.tzinfo is None:
+                        last_synced_at = last_synced_at.replace(tzinfo=timezone.utc)
+                    if last_synced_at > stale_before:
+                        continue
+                try:
+                    await sync.sync_title_chapters(title_id, source_key)
+                except Exception:
+                    await db.rollback()
+                    # A broken source/title must not abort all other sources.
+                    logging.getLogger(__name__).warning(
+                        "Extra provider sync failed for title_id=%s source=%s",
+                        title_id,
+                        source_key,
+                        exc_info=True,
+                    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     scheduler = AsyncIOScheduler(job_defaults={"coalesce": True, "max_instances": 1})
@@ -57,6 +112,12 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(sync_full_catalog_job, "interval", hours=12, id="full_catalog_sync")
     scheduler.add_job(sync_popular_job, "interval", hours=3, id="popular_sync")
     scheduler.add_job(sync_recent_job, "interval", hours=3, id="recent_sync")
+    scheduler.add_job(
+        sync_extra_chapter_providers_job,
+        "interval",
+        hours=settings.EXTRA_PROVIDER_SYNC_INTERVAL_HOURS,
+        id="extra_chapter_provider_sync",
+    )
     scheduler.start()
 
     try:

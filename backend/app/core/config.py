@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     CHAPTER_PROVIDER: str = "mangadex"
     MANGAPDF_API_URL: str = "https://api.mangapdf.org"
     MANGAPDF_TIMEOUT_SECONDS: float = 20.0
+    EXTRA_PROVIDER_SYNC_INTERVAL_HOURS: int = 24
 
     # CORS
     CORS_ORIGINS: list[str] = ["http://localhost:3000"]
