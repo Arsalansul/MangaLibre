@@ -11,7 +11,7 @@ from typing import Annotated, Optional, List
 
 from app.database.session import async_session, get_db
 from app.models.models import Title, Genre, Author, Chapter, LogicalChapter, SourceRelease, TitleRelation
-from app.schemas.schemas import ChapterSourceResponse, RelatedTitleListResponse, TitleResponse, TitleListResponse, ChapterResponse, TitleUpdate
+from app.schemas.schemas import ChapterSourceResponse, RelatedTitleListResponse, TitleResponse, TitleListResponse, TitleSourceResponse, ChapterResponse, TitleUpdate
 from app.services.mangadex_service import mangadex_service
 from app.services.chapter_providers import ChapterProvider, ProviderCapabilities, chapter_provider_registry
 from app.core.config import get_settings
@@ -503,6 +503,10 @@ async def get_title_chapters(
             description="Отдать источник, которому принадлежит эта глава, а не выбранный по покрытию",
         ),
     ] = None,
+    source: Annotated[
+        Optional[str],
+        Query(description="Отдать главы этого источника вместо выбранного по покрытию"),
+    ] = None,
 ):
     """Список глав, отсортированный по номеру (числовой порядок: 1,2,10,100).
 
@@ -565,6 +569,14 @@ async def get_title_chapters(
             if (release.legacy_chapter_id or -release.id) == for_chapter:
                 preferred_source[release.language] = release.source_key
                 break
+
+    # An explicit pick from the title page wins over both. It only applies to the
+    # languages that source actually publishes in, so asking for an English-only
+    # source does not empty the Russian tab.
+    if source is not None:
+        for release_language in list(preferred_source):
+            if (release_language, source) in coverage:
+                preferred_source[release_language] = source
 
     chapters = []
     for release, logical, capabilities in readable_rows:
@@ -643,12 +655,17 @@ async def get_chapter_sources(
         )
     )).scalars().all()
 
-    sources = []
+    # A site can publish the same chapter more than once — MangaDex carries one
+    # release per translation group. The group tells those apart, so keep one row
+    # per (source, group) and drop the rest: two options a reader cannot
+    # distinguish are worse than one, and the picker showed the same site three
+    # times over. Rows that actually open in our reader win over a link out.
+    best: dict[tuple[str, str, Optional[str]], ChapterSourceResponse] = {}
     for release in siblings:
         provider = _registered_provider(release.source_key)
         if provider is None:
             continue
-        sources.append(ChapterSourceResponse(
+        source = ChapterSourceResponse(
             chapter_id=release.legacy_chapter_id or -release.id,
             source_key=release.source_key,
             source_name=provider.name,
@@ -657,8 +674,49 @@ async def get_chapter_sources(
             translator=release.translator,
             pages_count=release.pages_count,
             external_url=_redirect_url(release, provider.capabilities),
+        )
+        rank = (source.external_url is None, source.pages_count)
+        previous = best.get((release.language, release.source_key, release.translator))
+        if previous is None or rank > (previous.external_url is None, previous.pages_count):
+            best[(release.language, release.source_key, release.translator)] = source
+
+    return sorted(
+        best.values(),
+        key=lambda source: (source.language, source.source_name.casefold(), (source.translator or "").casefold()),
+    )
+
+
+@router.get("/{title_id}/sources", response_model=List[TitleSourceResponse])
+async def get_title_sources(title_id: int, db: AsyncSession = Depends(get_db)):
+    """Every source publishing the title, so the chapter list can offer a choice.
+
+    The chapter list itself shows one source per language — whichever covers the
+    title best — which leaves the others invisible unless something names them.
+    Counting the logical chapters rather than the releases keeps the number
+    comparable between sources that split or merge chapters differently.
+    """
+    rows = (await db.execute(
+        select(SourceRelease.source_key, SourceRelease.language, SourceRelease.logical_chapter_id)
+        .join(LogicalChapter, SourceRelease.logical_chapter_id == LogicalChapter.id)
+        .where(LogicalChapter.title_id == title_id, SourceRelease.is_available.is_(True))
+    )).all()
+
+    coverage: dict[tuple[str, str], set[int]] = {}
+    for source_key, language, logical_chapter_id in rows:
+        coverage.setdefault((source_key, language), set()).add(logical_chapter_id)
+
+    sources = []
+    for (source_key, language), logical_ids in coverage.items():
+        provider = _registered_provider(source_key)
+        if provider is None:
+            continue
+        sources.append(TitleSourceResponse(
+            source_key=source_key,
+            source_name=provider.name,
+            language=language,
+            chapters_count=len(logical_ids),
         ))
-    return sorted(sources, key=lambda source: (source.language, source.source_name.casefold()))
+    return sorted(sources, key=lambda source: (source.language, -source.chapters_count, source.source_name.casefold()))
 
 
 @router.post("/{title_id}/chapters/sync")

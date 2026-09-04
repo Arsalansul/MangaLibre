@@ -159,6 +159,20 @@ class ChapterSourceResponse(BaseModel):
     external_url: Optional[str] = None
 
 
+class TitleSourceResponse(BaseModel):
+    """One source that publishes a title, for the chapter list's source picker.
+
+    `chapters_count` is what makes the choice informed: a source holding 12
+    chapters and one holding 1191 are not interchangeable, and the number says
+    so before the reader switches.
+    """
+
+    source_key: str
+    source_name: str
+    language: str
+    chapters_count: int
+
+
 # --- User Schemas ---
 
 class UserBase(BaseModel):
