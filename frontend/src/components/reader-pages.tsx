@@ -3,16 +3,16 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, BookOpen, ChevronLeft, ChevronRight, ExternalLink, Languages, List, MessageCircle, PanelLeftClose, PanelRightClose } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, ChevronLeft, ChevronRight, ExternalLink, Languages, Library, List, MessageCircle, PanelLeftClose, PanelRightClose } from "lucide-react";
 import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
 import { useUiLocale, type UiLocale } from "@/stores/ui-locale";
 import { markChapterRead } from "@/lib/api";
 import { AddToLibraryButton } from "@/components/add-to-library-button";
 import { CommentsSection } from "@/components/comments-section";
-import type { Chapter, ChapterPages, Title } from "@/types/types";
+import type { Chapter, ChapterPages, ChapterSource, Title } from "@/types/types";
 
 interface Props {
-  title: Title | null; titleId: number; chapters: Chapter[];
+  title: Title | null; titleId: number; chapters: Chapter[]; chapterSources: ChapterSource[];
   currentChapter: Chapter | null; previousChapter: Chapter | null; nextChapter: Chapter | null;
   pagesData: ChapterPages | null; pagesError: "chapterMissing" | "pagesUnavailable" | null;
 }
@@ -21,6 +21,7 @@ const readerMessages = {
   ru: {
     titleFallback: "Тайтл", chapter: "Глава", unavailableChapter: "Глава недоступна", skipToPages: "К страницам главы",
     readingLanguage: "Язык чтения", chooseTranslation: "Выбрать язык перевода", chaptersAria: "Главы на языке {language}",
+    source: "Источник", chooseSource: "Выбрать источник главы", sourceHint: "Тот же перевод с другого сайта — если страницы не грузятся",
     chapterNavigation: "Навигация по главам", collapseChapters: "Свернуть список глав", expandChapters: "Развернуть список глав",
     externalChapter: "Внешняя глава", backToTitle: "К странице тайтла", titleLanguage: "Название", translation: "Перевод",
     translatorMissing: "Команда перевода не указана", onlyAvailableLanguages: "Показаны только языки с доступными главами",
@@ -35,6 +36,7 @@ const readerMessages = {
   en: {
     titleFallback: "Title", chapter: "Chapter", unavailableChapter: "Chapter unavailable", skipToPages: "Skip to chapter pages",
     readingLanguage: "Reading language", chooseTranslation: "Choose translation language", chaptersAria: "Chapters in {language}",
+    source: "Source", chooseSource: "Choose the source of this chapter", sourceHint: "The same chapter from another site — try it when pages will not load",
     chapterNavigation: "Chapter navigation", collapseChapters: "Collapse chapter list", expandChapters: "Expand chapter list",
     externalChapter: "External chapter", backToTitle: "Back to title", titleLanguage: "Title", translation: "Translation",
     translatorMissing: "Translation group not specified", onlyAvailableLanguages: "Only languages with available chapters are shown",
@@ -66,7 +68,7 @@ function chapterDistance(left: Chapter, right: Chapter) {
     : Number.POSITIVE_INFINITY;
 }
 
-export function ReaderPages({ title, titleId, chapters, currentChapter, previousChapter, nextChapter, pagesData, pagesError }: Props) {
+export function ReaderPages({ title, titleId, chapters, chapterSources, currentChapter, previousChapter, nextChapter, pagesData, pagesError }: Props) {
   const router = useRouter();
   const locale = useUiLocale((state) => state.locale);
   const loadUiLocale = useUiLocale((state) => state.load);
@@ -91,6 +93,14 @@ export function ReaderPages({ title, titleId, chapters, currentChapter, previous
     () => chapters.filter((chapter) => chapter.language === readingLanguage),
     [chapters, readingLanguage],
   );
+  // Sources are offered per chapter rather than per title: a site that never
+  // released this one has nothing to switch to, and switching to it would drop
+  // the reader somewhere else in the story.
+  const sourcesInLanguage = useMemo(
+    () => chapterSources.filter((source) => source.language === readingLanguage),
+    [chapterSources, readingLanguage],
+  );
+  const currentSource = chapterSources.find((source) => source.chapter_id === currentChapter?.id) ?? null;
   const chapterIndex = currentChapter
     ? chaptersInLanguage.findIndex((chapter) => chapter.id === currentChapter.id)
     : -1;
@@ -137,6 +147,12 @@ export function ReaderPages({ title, titleId, chapters, currentChapter, previous
     }
   };
 
+  const changeSource = (chapterId: number) => {
+    if (!currentChapter || chapterId === currentChapter.id) return;
+    setMobileChaptersOpen(false);
+    router.push(`/read/${titleId}/${chapterId}`);
+  };
+
   useEffect(() => {
     const update = () => {
       const height = document.documentElement.scrollHeight - window.innerHeight;
@@ -174,7 +190,7 @@ export function ReaderPages({ title, titleId, chapters, currentChapter, previous
         </label>
       </header>
 
-      {mobileChaptersOpen && <nav className="fixed inset-x-0 top-14 z-[49] max-h-[60vh] overflow-y-auto border-b border-white/10 bg-[#0b0d0c] p-3 shadow-[0_18px_36px_rgba(0,0,0,.45)] xl:hidden" aria-label={t("chaptersAria", { language: chapterLanguage })}>{chaptersInLanguage.map((chapter) => <Link key={chapter.id} href={chapterLink(chapter)} target={chapter.external_url ? "_blank" : undefined} rel={chapter.external_url ? "noopener noreferrer" : undefined} onClick={() => setMobileChaptersOpen(false)} className={`flex min-h-11 items-center justify-between border-b border-white/[0.06] px-3 text-sm ${chapter.id === currentChapter?.id ? "text-[#f05a50]" : "text-[#bbb6ad]"}`}><span>{t("chapter")} {chapter.chapter_number}</span>{chapter.external_url && <ExternalLink className="h-3.5 w-3.5" />}</Link>)}</nav>}
+      {mobileChaptersOpen && <nav className="fixed inset-x-0 top-14 z-[49] max-h-[60vh] overflow-y-auto border-b border-white/10 bg-[#0b0d0c] p-3 shadow-[0_18px_36px_rgba(0,0,0,.45)] xl:hidden" aria-label={t("chaptersAria", { language: chapterLanguage })}>{sourcesInLanguage.length > 1 && <label className="mb-2 flex items-center gap-2 border-b border-white/10 px-3 pb-3 text-[11px] text-[#8e8b84]"><Library className="h-3.5 w-3.5" />{t("source")}<select value={currentChapter?.id ?? ""} onChange={(event) => changeSource(Number(event.target.value))} className="ml-auto h-9 min-w-32 border border-white/15 bg-[#111412] px-2 text-xs text-[#d8d3ca] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseSource")}>{sourcesInLanguage.map((source) => <option key={source.chapter_id} value={source.chapter_id}>{source.source_name}</option>)}</select></label>}{chaptersInLanguage.map((chapter) => <Link key={chapter.id} href={chapterLink(chapter)} target={chapter.external_url ? "_blank" : undefined} rel={chapter.external_url ? "noopener noreferrer" : undefined} onClick={() => setMobileChaptersOpen(false)} className={`flex min-h-11 items-center justify-between border-b border-white/[0.06] px-3 text-sm ${chapter.id === currentChapter?.id ? "text-[#f05a50]" : "text-[#bbb6ad]"}`}><span>{t("chapter")} {chapter.chapter_number}</span>{chapter.external_url && <ExternalLink className="h-3.5 w-3.5" />}</Link>)}</nav>}
 
       <aside className={`fixed inset-y-0 left-0 z-40 hidden border-r border-white/10 bg-[#0a0c0b] transition-[width] duration-300 xl:flex xl:flex-col ${leftOpen ? "w-[310px]" : "w-16"}`} aria-label={t("chapterNavigation")}>
         <div className="flex h-20 items-center justify-between border-b border-white/10 px-5">
@@ -209,14 +225,14 @@ export function ReaderPages({ title, titleId, chapters, currentChapter, previous
           <div className="border-b border-white/10 py-5 [&_.btn]:h-11 [&_.btn]:w-full [&_.btn]:justify-center [&_.btn]:border-white/20 [&_.btn]:bg-transparent [&_.btn]:text-[#e8e4dc] [&_.btn:hover]:border-white/40 [&_.btn:hover]:bg-white/[0.05] [&_.btn-secondary]:shadow-none">
             <AddToLibraryButton titleId={titleId} />
           </div>
-          <dl className="space-y-6 border-b border-white/10 py-7 text-sm"><div><dt className="flex items-center gap-2 text-[#89867f]"><Languages className="h-4 w-4" />{t("readingLanguage")}</dt><dd className="mt-3"><select value={readingLanguage} onChange={(event) => changeReadingLanguage(event.target.value)} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseTranslation")}>{availableLanguages.map((language) => <option key={language} value={language}>{languageLabel(language, locale)}</option>)}</select></dd><dd className="mt-2 text-xs leading-5 text-[#77746f]">{t("onlyAvailableLanguages")}</dd></div><div><dt className="text-[#89867f]">{t("translation")}</dt><dd className="mt-2 leading-6 text-[#d7d1c8]">{currentChapter?.translator || t("translatorMissing")}</dd></div><div><a href="#chapter-comments" className="flex h-11 items-center gap-2 border border-white/15 px-3 text-[#d7d1c8] hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("jumpToComments")}><MessageCircle className="h-4 w-4" />{t("comments")}</a></div></dl>
+          <dl className="space-y-6 border-b border-white/10 py-7 text-sm"><div><dt className="flex items-center gap-2 text-[#89867f]"><Languages className="h-4 w-4" />{t("readingLanguage")}</dt><dd className="mt-3"><select value={readingLanguage} onChange={(event) => changeReadingLanguage(event.target.value)} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseTranslation")}>{availableLanguages.map((language) => <option key={language} value={language}>{languageLabel(language, locale)}</option>)}</select></dd><dd className="mt-2 text-xs leading-5 text-[#77746f]">{t("onlyAvailableLanguages")}</dd></div>{sourcesInLanguage.length > 1 && <div><dt className="flex items-center gap-2 text-[#89867f]"><Library className="h-4 w-4" />{t("source")}</dt><dd className="mt-3"><select value={currentChapter?.id ?? ""} onChange={(event) => changeSource(Number(event.target.value))} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseSource")}>{sourcesInLanguage.map((source) => <option key={source.chapter_id} value={source.chapter_id}>{source.source_name}</option>)}</select></dd><dd className="mt-2 text-xs leading-5 text-[#77746f]">{t("sourceHint")}</dd></div>}<div><dt className="text-[#89867f]">{t("translation")}</dt><dd className="mt-2 leading-6 text-[#d7d1c8]">{currentChapter?.translator || t("translatorMissing")}</dd></div><div><a href="#chapter-comments" className="flex h-11 items-center gap-2 border border-white/15 px-3 text-[#d7d1c8] hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("jumpToComments")}><MessageCircle className="h-4 w-4" />{t("comments")}</a></div></dl>
           <div className="mt-auto border-t border-white/10 pt-6"><p className="text-sm text-[#89867f]">{t("nextChapter")}</p><p className="mt-2 text-xl font-semibold">{languageNextChapter ? `${t("chapter")} ${languageNextChapter.chapter_number}` : t("lastChapter")}</p>{nextHref && <Link href={nextHref} className="mt-5 flex h-12 items-center justify-between bg-[#b7352d] px-5 text-sm font-medium hover:bg-[#c83c33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]">{t("nextChapter")}<ChevronRight className="h-4 w-4" /></Link>}</div>
           <button onClick={() => setRightOpen(false)} className="mt-6 flex h-11 items-center justify-center gap-2 border border-white/15 text-sm text-[#b8b3aa] hover:border-white/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]"><PanelRightClose className="h-4 w-4" />{t("collapsePanel")}</button>
         </div> : <button onClick={() => setRightOpen(true)} className="m-auto grid h-11 w-11 place-items-center border border-white/15 text-[#aaa69f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("expandInfo")}><Languages className="h-4 w-4" /></button>}
       </aside>
 
       <footer className={`fixed inset-x-0 bottom-0 z-50 h-[76px] border-t border-white/10 bg-[#090b0a]/95 px-4 transition-[left,right] xl:px-6 ${leftOpen ? "xl:left-[310px]" : "xl:left-16"} ${rightOpen ? "xl:right-[324px]" : "xl:right-16"}`}>
-        <div className="mx-auto flex h-full max-w-[900px] items-center gap-4"><NavButton href={previousHref} label={t("previousChapter")}><ArrowLeft className="h-4 w-4" /></NavButton><div className="min-w-0 flex-1"><div className="mb-2 flex justify-between text-xs text-[#9b978f]"><span className="truncate">{chapterLabel} · {chapterLanguage}</span><span className="tabular-nums">{progress}%</span></div><div className="h-1 bg-white/10"><div className="h-full bg-[#d33b31] transition-[width]" style={{ width: `${progress}%` }} /></div></div><NavButton href={nextHref} label={t("nextChapter")}><ArrowRight className="h-4 w-4" /></NavButton></div>
+        <div className="mx-auto flex h-full max-w-[900px] items-center gap-4"><NavButton href={previousHref} label={t("previousChapter")}><ArrowLeft className="h-4 w-4" /></NavButton><div className="min-w-0 flex-1"><div className="mb-2 flex justify-between text-xs text-[#9b978f]"><span className="truncate">{chapterLabel} · {chapterLanguage}{sourcesInLanguage.length > 1 && currentSource ? ` · ${currentSource.source_name}` : ""}</span><span className="tabular-nums">{progress}%</span></div><div className="h-1 bg-white/10"><div className="h-full bg-[#d33b31] transition-[width]" style={{ width: `${progress}%` }} /></div></div><NavButton href={nextHref} label={t("nextChapter")}><ArrowRight className="h-4 w-4" /></NavButton></div>
       </footer>
     </div>
   );

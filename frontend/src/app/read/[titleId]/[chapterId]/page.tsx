@@ -1,4 +1,4 @@
-import { fetchChapterPages, fetchSourceReleasePages, fetchTitle, fetchTitleChapters } from "@/lib/api";
+import { fetchChapterPages, fetchChapterSources, fetchSourceReleasePages, fetchTitle, fetchTitleChapters } from "@/lib/api";
 import type { ChapterPages } from "@/types/types";
 import { ReaderPages } from "@/components/reader-pages";
 
@@ -7,9 +7,13 @@ export const dynamic = "force-dynamic";
 export default async function ReadPage({ params }: { params: { titleId: string; chapterId: string } }) {
   const titleId = Number(params.titleId);
   const chapterId = Number(params.chapterId);
-  const [title, chapters] = await Promise.all([
+  const [title, chapters, chapterSources] = await Promise.all([
     fetchTitle(titleId).catch(() => null),
-    fetchTitleChapters(titleId).catch(() => []),
+    // Ask for the list belonging to this chapter's own source; without that the
+    // API answers with whichever source covers the title best, and a chapter
+    // read from any other source looks like it does not exist.
+    fetchTitleChapters(titleId, chapterId).catch(() => []),
+    fetchChapterSources(titleId, chapterId).catch(() => []),
   ]);
   const chapterIndex = chapters.findIndex((chapter) => chapter.id === chapterId);
   const currentChapter = chapterIndex >= 0 ? chapters[chapterIndex] : null;
@@ -38,5 +42,5 @@ export default async function ReadPage({ params }: { params: { titleId: string; 
     }
   }
 
-  return <ReaderPages title={title} titleId={titleId} chapters={chapters} currentChapter={currentChapter} previousChapter={previousChapter} nextChapter={nextChapter} pagesData={pagesData} pagesError={pagesError} />;
+  return <ReaderPages title={title} titleId={titleId} chapters={chapters} chapterSources={chapterSources} currentChapter={currentChapter} previousChapter={previousChapter} nextChapter={nextChapter} pagesData={pagesData} pagesError={pagesError} />;
 }

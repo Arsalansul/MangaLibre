@@ -45,6 +45,17 @@ export interface Chapter {
   logical_chapter_id?: number | null;
 }
 
+export interface ChapterSource {
+  chapter_id: number;
+  source_key: string;
+  source_name: string;
+  language: string;
+  name: string | null;
+  translator: string | null;
+  pages_count: number;
+  external_url: string | null;
+}
+
 export interface PaginatedResponse<T> {
   total: number;
   items: T[];

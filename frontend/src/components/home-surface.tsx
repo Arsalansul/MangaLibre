@@ -62,9 +62,6 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
           ?? candidates[0];
         if (!selected || cancelled) return;
 
-        const chapters = await fetchTitleChapters(selected.entry.title_id);
-        if (cancelled) return;
-        const readIds = new Set(selected.progress.read_chapters);
         let lastChapterId: number | null = latest?.titleId === selected.entry.title_id ? latest.chapterId : null;
         try {
           const stored = localStorage.getItem(`webmanga:last-chapter:${selected.entry.title_id}`);
@@ -75,6 +72,12 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
         } catch {
           // Storage can be unavailable; fall back to server-side read progress.
         }
+        // Ask for the list of the source that chapter came from: a reader who
+        // picked a source other than the title's default would otherwise be
+        // offered the first chapter of the default one instead of their place.
+        const chapters = await fetchTitleChapters(selected.entry.title_id, lastChapterId ?? undefined);
+        if (cancelled) return;
+        const readIds = new Set(selected.progress.read_chapters);
         const lastChapter = lastChapterId === null ? null : chapters.find((chapter) => chapter.id === lastChapterId) ?? null;
         const firstUnread = chapters.find((chapter) => !readIds.has(chapter.id)) ?? null;
         setContinuation({ entry: selected.entry, chapter: lastChapter ?? firstUnread, readCount: selected.progress.total_read, chapterCount: chapters.length });
