@@ -206,26 +206,32 @@ async def get_catalog(
         )
         filters.append(effective_chapter_count >= min_chapters)
     if requested_chapter_language:
-        has_stored_chapter = (
-            select(Chapter.id)
-            .where(
-                Chapter.title_id == Title.id,
-                Chapter.language == requested_chapter_language,
-            )
-            .correlate(Title)
-            .exists()
+        # Keep this filter to the titles whose chapter page can actually show
+        # the language, rather than the ones MangaDex says exist in it.
+        # `availableTranslatedLanguages` describes MangaDex's catalogue, not
+        # ours, and filtering on the copy of it advertised thousands of Russian
+        # titles whose chapter list then had no Russian tab at all -- the filter
+        # promising a language nothing downstream could serve.
+        #
+        # So ask the same two places `get_title_chapters` reads, restricted to
+        # the sources still in the build for the reason it discards their
+        # releases: a retired source's rows cannot be served, so a language only
+        # they carry is not on offer. Written as `IN (subquery)` rather than a
+        # correlated EXISTS on purpose -- that lets Postgres gather the few
+        # matching titles and probe the primary key, where the correlated form
+        # walks the whole catalogue.
+        readable_titles = select(LogicalChapter.title_id).join(
+            SourceRelease, SourceRelease.logical_chapter_id == LogicalChapter.id
+        ).where(
+            SourceRelease.language == requested_chapter_language,
+            SourceRelease.is_available.is_(True),
+            SourceRelease.source_key.in_(chapter_provider_registry.keys()),
+        ).union(
+            # The pre-`source_releases` rows `get_title_chapters` still falls
+            # back to when a title has no readable release at all.
+            select(Chapter.title_id).where(Chapter.language == requested_chapter_language)
         )
-        available_languages = cast(Title.available_chapter_languages, JSONB)
-        metadata_is_legacy = or_(
-            Title.available_chapter_languages.is_(None),
-            func.jsonb_array_length(available_languages) == 0,
-        )
-        filters.append(
-            or_(
-                available_languages.contains([requested_chapter_language]),
-                and_(metadata_is_legacy, has_stored_chapter),
-            )
-        )
+        filters.append(Title.id.in_(readable_titles))
 
     if filters:
         query = query.where(and_(*filters))

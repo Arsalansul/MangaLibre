@@ -60,24 +60,34 @@ async def _catalog_query(
 
 
 @pytest.mark.asyncio
-async def test_catalog_language_filter_uses_mangadex_availability_with_legacy_fallback():
-    """Metadata serves cold titles; stored chapters keep legacy rows searchable."""
+async def test_catalog_language_filter_matches_releases_we_can_actually_serve():
+    """The filter answers with stored releases, never MangaDex's own catalogue.
+
+    `availableTranslatedLanguages` is a claim about MangaDex, so filtering on the
+    copy of it offered titles whose chapter list has no tab in that language at
+    all. Only a release from a source still in the build can be read.
+    """
     for compiled in await _catalog_query(chapter_language="ru"):
-        query = str(compiled)
-        assert "available_chapter_languages" in query
-        assert "@>" in query
-        assert "jsonb_array_length" in query
-        assert "EXISTS" in query
-        assert "chapters.language" in query
+        # The selected columns still carry the metadata; what matters is that
+        # nothing filters on it.
         where_clause = str(compiled.statement.whereclause)
+        assert "available_chapter_languages" not in where_clause
+        assert "source_releases.language" in where_clause
+        assert "source_releases.is_available" in where_clause
+        assert "source_releases.source_key IN" in where_clause
+        assert "logical_chapters.title_id" in where_clause
+        # The pre-`source_releases` fallback the chapter route still has.
+        assert "UNION" in where_clause
+        assert "chapters.language" in where_clause
         assert "localized_titles" not in where_clause
         assert "ru" in compiled.params.values()
+        assert "mangadex" in compiled.params.values()
 
 
 @pytest.mark.asyncio
 async def test_deprecated_title_language_alias_remains_supported():
     for compiled in await _catalog_query(title_language="en"):
-        assert "available_chapter_languages" in str(compiled)
+        assert "source_releases.language" in str(compiled.statement.whereclause)
         assert "en" in compiled.params.values()
 
 
