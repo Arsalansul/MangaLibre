@@ -4,20 +4,33 @@ The service owns the native parsers and proxies page images so MangaLibre never
 runs them itself nor stores image bytes. Only sources with a registered provider
 are reachable; everything else stays behind the discovery endpoints used to vet
 them.
+
+Nothing here is meant to face the internet: MangaLibre reaches it over the
+Compose network and readers reach the image proxy through the backend API. The
+published port is bound to the loopback interface for exactly that reason.
 """
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
+import hmac
+import logging
+import os
 import secrets
 import time
 from contextlib import asynccontextmanager
 from dataclasses import asdict, is_dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.responses import StreamingResponse
 from nyora import Nyora
+from starlette.background import BackgroundTask
+
+logger = logging.getLogger("nyora-bridge")
 
 
 def serialize(value: Any) -> Any:
@@ -30,6 +43,37 @@ def serialize(value: Any) -> Any:
     return value
 
 
+def _load_token_secret() -> bytes:
+    """The key page tokens are signed with, stable across bridge restarts.
+
+    Readers keep a chapter open for far longer than a redeploy takes, so a key
+    generated per process would break every already delivered page URL. The
+    environment wins; otherwise the key is kept in the cache volume, which
+    outlives the container.
+    """
+    configured = os.environ.get("NYORA_BRIDGE_SECRET")
+    if configured:
+        return configured.encode()
+    path = Path(os.environ.get("NYORA_BRIDGE_STATE_DIR", "/root/.cache/nyora")) / "token-secret"
+    try:
+        if path.exists():
+            return path.read_bytes()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        secret = secrets.token_bytes(32)
+        path.write_bytes(secret)
+        path.chmod(0o600)
+        return secret
+    except OSError:
+        # Without a writable cache the bridge still works; only the promise that
+        # open chapters survive a restart is lost, so say so out loud.
+        logger.warning(
+            "Cannot persist the page-token key at %s; tokens will not survive a restart",
+            path,
+            exc_info=True,
+        )
+        return secrets.token_bytes(32)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # AsyncNyora requires an independently managed helper URL. The synchronous
@@ -38,29 +82,62 @@ async def lifespan(app: FastAPI):
     client = await asyncio.to_thread(Nyora)
     await asyncio.to_thread(client.__enter__)
     app.state.client = client
+    app.state.token_secret = _load_token_secret()
+    app.state.http = httpx.AsyncClient(timeout=30.0, follow_redirects=True)
     try:
         yield
     finally:
+        await app.state.http.aclose()
         await asyncio.to_thread(client.__exit__, None, None, None)
 
 
 app = FastAPI(title="MangaLibre Nyora bridge", version="0.1.0", lifespan=lifespan)
 
-# Nyora returns page URLs served by its local helper (127.0.0.1 inside this
-# container). They cannot be handed to a browser directly. Keep a short-lived
-# opaque reference instead of exposing arbitrary helper URLs or storing images.
-_page_urls: dict[str, tuple[float, str]] = {}
-_PAGE_URL_TTL_SECONDS = 15 * 60
+# Nyora serves page images from its bundled helper on 127.0.0.1 inside this
+# container, on a port that changes with every restart. A browser cannot be
+# handed such a URL, and handing it an arbitrary one would turn the bridge into
+# an open proxy. Pages are therefore referenced by a signed token carrying only
+# the helper's path and query; the host is rebuilt from the live helper at fetch
+# time, so a restart keeps already delivered tokens working.
+_PAGE_TOKEN_TTL_SECONDS = 6 * 60 * 60
+
+
+def _b64(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def _unb64(value: str) -> bytes:
+    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+
+
+def _sign(payload: bytes) -> str:
+    return _b64(hmac.new(app.state.token_secret, payload, hashlib.sha256).digest()[:16])
 
 
 def _page_token(helper_url: str) -> str:
-    now = time.monotonic()
-    expired = [token for token, (until, _) in _page_urls.items() if until <= now]
-    for token in expired:
-        _page_urls.pop(token, None)
-    token = secrets.token_urlsafe(24)
-    _page_urls[token] = (now + _PAGE_URL_TTL_SECONDS, helper_url)
-    return token
+    reference = httpx.URL(helper_url).raw_path.decode()
+    payload = f"{int(time.time()) + _PAGE_TOKEN_TTL_SECONDS}:{reference}".encode()
+    return f"{_b64(payload)}.{_sign(payload)}"
+
+
+def _helper_url_from_token(token: str) -> str:
+    encoded, separator, signature = token.partition(".")
+    if not separator:
+        raise HTTPException(status_code=404, detail="Page link is not valid")
+    try:
+        payload = _unb64(encoded)
+        expires_at, _, reference = payload.decode().partition(":")
+        deadline = int(expires_at)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=404, detail="Page link is not valid") from exc
+    if not hmac.compare_digest(signature, _sign(payload)):
+        raise HTTPException(status_code=404, detail="Page link is not valid")
+    if deadline <= time.time():
+        raise HTTPException(status_code=404, detail="Page link expired")
+    url = f"{str(app.state.client.base_url).rstrip('/')}{reference}"
+    if not _is_helper_image_url(url):
+        raise HTTPException(status_code=502, detail="Nyora helper is not reachable locally")
+    return url
 
 
 def _is_helper_image_url(url: str) -> bool:
@@ -152,21 +229,28 @@ async def image(token: str):
     # Readable until the TTL runs out rather than once: a browser refetches a
     # page image on reload, retry or a second tab, and a one-shot token turns
     # those into a broken reader.
-    item = _page_urls.get(token)
-    if item is not None and item[0] <= time.monotonic():
-        _page_urls.pop(token, None)
-        item = None
-    if item is None or not _is_helper_image_url(item[1]):
-        raise HTTPException(status_code=404, detail="Page link expired")
+    url = _helper_url_from_token(token)
+    client: httpx.AsyncClient = app.state.http
     try:
-        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
-            response = await client.get(item[1])
-            response.raise_for_status()
-            content_type = response.headers.get("content-type", "image/webp")
-            return Response(
-                content=response.content,
-                media_type=content_type,
-                headers={"Cache-Control": "private, max-age=300"},
-            )
+        response = await client.send(client.build_request("GET", url), stream=True)
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"Nyora image failed: {exc}") from exc
+        # Transport errors often carry an empty message (a bare timeout, say),
+        # so name the class too or the log says nothing at all.
+        raise HTTPException(
+            status_code=502,
+            detail=f"Nyora image failed: {type(exc).__name__}: {exc}".rstrip(": "),
+        ) from exc
+    if response.status_code != 200:
+        # The source CDN refusing us (403 from a bot filter, say) is upstream
+        # news, not a bridge failure; report it without buffering the body.
+        await response.aclose()
+        raise HTTPException(
+            status_code=502,
+            detail=f"Nyora image failed: helper returned {response.status_code}",
+        )
+    return StreamingResponse(
+        response.aiter_bytes(),
+        media_type=response.headers.get("content-type", "image/webp"),
+        headers={"Cache-Control": "private, max-age=300"},
+        background=BackgroundTask(response.aclose),
+    )

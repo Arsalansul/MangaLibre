@@ -60,6 +60,10 @@ class NyoraChapterProvider:
     service stores release metadata and source URLs only, never image bytes.
     One instance serves one source; `build_nyora_providers` turns the configured
     list into instances.
+
+    `base_url` is the bridge on the internal network; `public_url` is where the
+    browser fetches page images from, which is this API's own Nyora proxy rather
+    than the bridge.
     """
 
     def __init__(
@@ -161,6 +165,10 @@ class NyoraChapterProvider:
             params={"source_id": self.source_id, "chapter_url": source_chapter_id},
         )
         response.raise_for_status()
+        # The bridge answers with its own '/images/<token>' paths. They are
+        # rebased onto the browser-facing proxy (this API), never onto the
+        # bridge itself, which stays unreachable from outside the Compose
+        # network -- so the token layout has to stay identical on both sides.
         pages = tuple(
             urljoin(f"{self.public_url}/", str(path).lstrip("/"))
             for path in response.json().get("pages", [])

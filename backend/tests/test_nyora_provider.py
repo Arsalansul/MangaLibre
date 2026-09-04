@@ -12,7 +12,7 @@ def _provider(spec: str, client: httpx.AsyncClient) -> NyoraChapterProvider:
     return NyoraChapterProvider(
         NyoraSourceSpec.parse(spec),
         base_url="http://bridge:8010",
-        public_url="http://localhost:8010",
+        public_url="http://localhost:8000/api/nyora",
         client=client,
     )
 
@@ -36,7 +36,7 @@ def test_build_nyora_providers_rejects_a_duplicated_source():
         build_nyora_providers(
             ["parser:READMANGA_RU@ru", "parser:READMANGA_RU@ru"],
             base_url="http://bridge:8010",
-            public_url="http://localhost:8010",
+            public_url="http://localhost:8000/api/nyora",
         )
 
 
@@ -81,7 +81,9 @@ async def test_nyora_provider_maps_search_chapters_and_proxied_pages():
     assert batch.items[0].external_url is None
 
     pages = await provider.get_pages(batch.items[0].source_id)
-    assert pages.pages == ("http://localhost:8010/images/opaque-token",)
+    # Rebased onto this API's proxy, never onto the bridge: the bridge runs
+    # parsers and is not reachable from a browser.
+    assert pages.pages == ("http://localhost:8000/api/nyora/images/opaque-token",)
     await client.aclose()
 
 

@@ -28,7 +28,7 @@ chapter_provider_registry.register(MangaPdfChapterProvider(
 for nyora_provider in build_nyora_providers(
     settings.NYORA_SOURCES,
     base_url=settings.NYORA_BRIDGE_URL,
-    public_url=settings.NYORA_BRIDGE_PUBLIC_URL,
+    public_url=settings.NYORA_IMAGE_PUBLIC_URL,
     timeout=settings.NYORA_BRIDGE_TIMEOUT_SECONDS,
 ):
     chapter_provider_registry.register(nyora_provider)

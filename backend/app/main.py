@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import and_, func, select
 
 from app.core.config import get_settings
-from app.api import catalog, search, users, library, ratings, social, reviews, admin, recommendations
+from app.api import catalog, search, users, library, ratings, social, reviews, admin, recommendations, nyora
 from app.database.session import async_session
 from app.services.sync_service import SyncService
 from app.services.chapter_providers import chapter_provider_registry
@@ -153,6 +153,7 @@ app.include_router(ratings.router, prefix="/api/ratings", tags=["ratings"])
 app.include_router(social.router, prefix="/api/social", tags=["social"])
 app.include_router(reviews.router, prefix="/api/social", tags=["reviews"])
 app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
+app.include_router(nyora.router, prefix="/api/nyora", tags=["nyora"])
 
 
 @app.get("/api/health")

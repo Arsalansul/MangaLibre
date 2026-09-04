@@ -28,9 +28,11 @@ class Settings(BaseSettings):
     MANGAPDF_API_URL: str = "https://api.mangapdf.org"
     MANGAPDF_TIMEOUT_SECONDS: float = 20.0
     NYORA_BRIDGE_URL: str = "http://nyora-bridge:8010"
-    # Browser-facing base URL. Keep it separate from NYORA_BRIDGE_URL because
-    # Docker service names are not resolvable by visitors.
-    NYORA_BRIDGE_PUBLIC_URL: str = "http://localhost:8010"
+    # Browser-facing base for page images. It points at this API rather than at
+    # the bridge: the bridge runs parsers and must not be reachable by visitors,
+    # and its Docker service name would not resolve for them anyway. Set it to
+    # the public origin ("https://example.org/api/nyora") when deploying.
+    NYORA_IMAGE_PUBLIC_URL: str = "http://localhost:8000/api/nyora"
     NYORA_BRIDGE_TIMEOUT_SECONDS: float = 30.0
     # Nyora sources exposed as chapter providers, as '<source id>@<language>'
     # (e.g. "parser:READMANGA_RU@ru"). Empty by default: the bridge lists ~390
