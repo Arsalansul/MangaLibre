@@ -2,15 +2,16 @@
 
 Enabling a source is one line of configuration, which makes it tempting to
 enable one on the strength of its name. The failures are quieter than that: a
-parser answers its listing but never yields pages, or it numbers chapters
-sequentially instead of by their real number and then merges into the wrong
-`LogicalChapter` rows -- visible only later, in the reader, as the wrong
-chapter under the right number.
+parser answers its listing and even lists pages but never yields the image
+bytes behind them, or it numbers chapters sequentially instead of by their real
+number and then merges into the wrong `LogicalChapter` rows -- visible only
+later, in the reader, as the wrong chapter under the right number.
 
-So walk the same path the application walks -- listing, chapter list, pages --
-through the provider class itself rather than the bridge's raw endpoints, and
-cross-check the numbering against what MangaDex already knows about the same
-title. The verdict is deliberately three-valued: a source whose numbering
+So walk the same path the application walks, through the provider class itself
+rather than the bridge's raw endpoints: listing, chapter list, pages, and down
+to the bytes of one page image, because a page list is cheap to produce and
+several sources hand one out and then refuse what it points at. Then cross-check
+the numbering against what MangaDex already knows about the same title. The verdict is deliberately three-valued: a source whose numbering
 could not be checked at all is not the same as one that passed.
 
 Usage: python -m app.scripts.vet_nyora_sources [--lang en] [--source ID ...]
@@ -49,6 +50,24 @@ UNUSABLE = "unusable"
 NUMBERING_MATCH_THRESHOLD = 0.5
 
 
+def describe(exc: Exception) -> str:
+    """One line naming why a step failed, from the bridge where it says so.
+
+    Every upstream problem reaches us as the bridge's own 502, so the status
+    alone cannot tell a site that is down from one demanding an account. The
+    reason is in the body it wraps around the parser's error, and that is the
+    difference between a source worth retrying and one that will never work.
+    """
+    if isinstance(exc, httpx.HTTPStatusError):
+        try:
+            detail = exc.response.json().get("detail")
+        except Exception:
+            detail = None
+        if detail:
+            return f"HTTP {exc.response.status_code}: {str(detail).strip().splitlines()[0]}"
+    return str(exc).strip().splitlines()[0] if str(exc).strip() else exc.__class__.__name__
+
+
 def normalize_title(value: str) -> str:
     return re.sub(r"\s+", " ", value.casefold()).strip()
 
@@ -71,6 +90,7 @@ class Report:
     listed: int = 0
     chapters: int = 0
     pages: int = 0
+    image_bytes: int = 0
     probe_title: str | None = None
     numbering: str = "unchecked"
     notes: list[str] = field(default_factory=list)
@@ -124,7 +144,7 @@ async def vet_source(
             response = await client.post(f"/sources/{report.source_id}/install", timeout=180.0)
             response.raise_for_status()
         except Exception as exc:
-            report.notes.append(f"install failed: {exc}")
+            report.notes.append(f"install failed: {describe(exc)}")
             return report
 
     provider = NyoraChapterProvider(
@@ -138,7 +158,7 @@ async def vet_source(
     try:
         listing = await provider.list_popular(page=1)
     except Exception as exc:
-        report.notes.append(f"listing failed: {exc}")
+        report.notes.append(f"listing failed: {describe(exc)}")
         return report
     report.listed = len(listing)
     if not listing:
@@ -161,7 +181,7 @@ async def vet_source(
             probe.source_id, languages=frozenset({spec.language}), limit=2000
         )
     except Exception as exc:
-        report.notes.append(f"chapter list failed: {exc}")
+        report.notes.append(f"chapter list failed: {describe(exc)}")
         return report
     report.chapters = batch.total
     if not batch.items:
@@ -171,12 +191,29 @@ async def vet_source(
     try:
         pages = await provider.get_pages(batch.items[0].source_id)
     except Exception as exc:
-        report.notes.append(f"pages failed: {exc}")
+        report.notes.append(f"pages failed: {describe(exc)}")
         return report
     report.pages = len(pages.pages)
     if not pages.pages:
         report.notes.append("chapter has no pages")
         return report
+
+    # A page list is not a page. Several sources hand out image urls and then
+    # refuse the bytes -- an account wall, a referer check -- which reads as a
+    # working source right up until a reader opens a chapter and gets nothing.
+    # The urls are addressed to the browser-facing proxy, so aim the same token
+    # back at the bridge, which is the only side reachable from here.
+    token_path = "/images/" + pages.pages[0].rsplit("/images/", 1)[-1]
+    try:
+        image = await client.get(f"{settings.NYORA_BRIDGE_URL}{token_path}", timeout=120.0)
+        image.raise_for_status()
+    except Exception as exc:
+        report.notes.append(f"page image failed: {describe(exc)}")
+        return report
+    if not image.content:
+        report.notes.append("page image came back empty")
+        return report
+    report.image_bytes = len(image.content)
 
     if probe_title_id is None:
         report.notes.append("no catalogue title matched, numbering unverified")
@@ -238,9 +275,10 @@ async def main() -> None:
             report = await vet_source(entry, index, client, args)
             reports.append(report)
             logger.info(
-                "[%s/%s] %s (%s): %s -- listing=%s chapters=%s pages=%s; %s",
+                "[%s/%s] %s (%s): %s -- listing=%s chapters=%s pages=%s image=%sB; %s",
                 position, len(candidates), report.source_id, report.language,
                 report.verdict, report.listed, report.chapters, report.pages,
+                report.image_bytes,
                 "; ".join(report.notes) or report.numbering,
             )
             if args.delay:
