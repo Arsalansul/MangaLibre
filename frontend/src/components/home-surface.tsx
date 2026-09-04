@@ -75,7 +75,7 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
         // Ask for the list of the source that chapter came from: a reader who
         // picked a source other than the title's default would otherwise be
         // offered the first chapter of the default one instead of their place.
-        const chapters = await fetchTitleChapters(selected.entry.title_id, lastChapterId ?? undefined);
+        const chapters = await fetchTitleChapters(selected.entry.title_id, { forChapter: lastChapterId ?? undefined });
         if (cancelled) return;
         const readIds = new Set(selected.progress.read_chapters);
         const lastChapter = lastChapterId === null ? null : chapters.find((chapter) => chapter.id === lastChapterId) ?? null;

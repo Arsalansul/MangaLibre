@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "react-query";
-import { syncTitleChapters, fetchTitleChapters } from "@/lib/api";
+import { syncTitleChapters, fetchTitleChapters, fetchTitleSources } from "@/lib/api";
 import type { Chapter } from "@/types/types";
-import { ArrowDownAZ, ArrowUpAZ, LayoutGrid, List } from "lucide-react";
+import { ArrowDownAZ, ArrowUpAZ, LayoutGrid, Library, List } from "lucide-react";
 import { localize, useUiLocale } from "@/stores/ui-locale";
 import { chapterLanguageLabel, chapterLanguages } from "@/lib/chapter-language";
 
@@ -13,6 +13,9 @@ interface ChapterListProps {
   titleId: number;
   initialChapters: Chapter[];
 }
+
+// Shared with the reader, which stores the source of the chapter being read.
+const SOURCE_STORAGE_PREFIX = "webmanga:source:";
 
 type ViewMode = "list" | "grid";
 type SortDirection = "asc" | "desc";
@@ -33,16 +36,29 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
   const [selectedLanguage, setSelectedLanguage] = useState<string | null>(null);
+  const [selectedSource, setSelectedSource] = useState<string | null>(null);
   const locale = useUiLocale((state) => state.locale);
   const l = (ru: string, en: string) => localize(locale, ru, en);
   const [syncState, setSyncState] = useState<"idle" | "syncing" | "done">("idle");
   const queryClient = useQueryClient();
 
+  // Carry over the source the reader last chose here or in the reader itself, so
+  // the list they left is the list they come back to instead of the site the
+  // coverage vote happens to favour.
+  useEffect(() => {
+    try {
+      setSelectedSource(localStorage.getItem(`${SOURCE_STORAGE_PREFIX}${titleId}`));
+    } catch {
+      // Storage can be unavailable; the coverage vote still picks a source.
+    }
+  }, [titleId]);
+
   const { data: chapters = initialChapters } = useQuery(
-    ["chapters", titleId],
-    () => fetchTitleChapters(titleId),
-    { initialData: initialChapters },
+    ["chapters", titleId, selectedSource],
+    () => fetchTitleChapters(titleId, { source: selectedSource ?? undefined }),
+    { initialData: selectedSource ? undefined : initialChapters, keepPreviousData: true },
   );
+  const { data: sources = [] } = useQuery(["title-sources", titleId], () => fetchTitleSources(titleId));
 
   // Автоматическая синхронизация глав при заходе на страницу
   useEffect(() => {
@@ -77,11 +93,29 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
     const result = compareChapters(left, right);
     return sortDirection === "asc" ? result : -result;
     });
+  // Only the sources publishing the language on screen: switching to one that
+  // has no chapters in it would empty the list the reader is looking at.
+  const sourcesForLanguage = sources.filter(
+    (source) => !activeLanguage || source.language.toLowerCase() === activeLanguage,
+  );
+  // Show the source the list actually came from, which stays the coverage vote's
+  // pick until the reader overrides it.
+  const activeSource = orderedChapters[0]?.source_key ?? null;
+
+  const changeSource = (sourceKey: string) => {
+    setSelectedSource(sourceKey);
+    try {
+      localStorage.setItem(`${SOURCE_STORAGE_PREFIX}${titleId}`, sourceKey);
+    } catch {
+      // Storage can be unavailable; the choice still holds for this visit.
+    }
+  };
 
   return (
     <div>
       {/* Toolbar */}
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-2" role="tablist" aria-label={l("Язык глав", "Chapter language")}>
           {languages.map(({ language, count }) => <button
             key={language}
@@ -91,6 +125,23 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
             className={`inline-flex h-8 items-center gap-1.5 border px-2.5 text-xs font-semibold tracking-wide transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d78a80] ${activeLanguage === language ? "border-[#a33734] bg-[#a33734] text-[#fff8eb]" : "border-[#d2c3a8]/25 bg-[#151715] text-[#cfc4b0] hover:border-[#a33734]/70 hover:text-[#eee6d8]"}`}
             onClick={() => setSelectedLanguage(language)}
           >{chapterLanguageLabel(language)} <span className="tabular-nums opacity-75">{count}</span></button>)}
+        </div>
+        {sourcesForLanguage.length > 1 && (
+          <label className="inline-flex h-8 items-center gap-1.5 border border-[#d2c3a8]/25 bg-[#151715] pl-2.5 text-xs text-[#cfc4b0]">
+            <Library className="h-3.5 w-3.5 shrink-0 text-[#a8a08f]" aria-hidden />
+            {l("Источник", "Source")}
+            <select
+              value={activeSource ?? ""}
+              onChange={(event) => changeSource(event.target.value)}
+              className="h-8 max-w-44 border-0 bg-[#151715] pr-2 text-xs font-semibold text-[#eee6d8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d78a80]"
+              aria-label={l("Источник глав", "Chapter source")}
+            >
+              {sourcesForLanguage.map((source) => (
+                <option key={source.source_key} value={source.source_key}>{source.source_name} · {source.chapters_count}</option>
+              ))}
+            </select>
+          </label>
+        )}
         </div>
         <div className="flex items-center gap-2">
           <button

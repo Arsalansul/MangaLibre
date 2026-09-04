@@ -9,6 +9,7 @@ import type {
   Comment,
   ChapterPages,
   ChapterSource,
+  TitleSource,
   LibraryStatus,
   FavoriteState,
   RatingSummary,
@@ -166,13 +167,24 @@ export async function fetchRelatedTitles(titleId: number): Promise<RelatedTitles
   return data;
 }
 
-export async function fetchTitleChapters(titleId: number, forChapter?: number): Promise<Chapter[]> {
-  // `for_chapter` keeps the list on the source that published that chapter. The
-  // API otherwise serves whichever source covers the most of the title, which
-  // would drop the chapter the reader is actually on out of its own list.
+export async function fetchTitleChapters(
+  titleId: number,
+  options: { forChapter?: number; source?: string } = {},
+): Promise<Chapter[]> {
+  // The API otherwise serves whichever source covers the most of the title.
+  // `for_chapter` keeps the list on the source that published that chapter, so a
+  // chapter never falls out of its own list; `source` is the reader's own pick.
+  const params: Record<string, string | number> = {};
+  if (options.forChapter !== undefined) params.for_chapter = options.forChapter;
+  if (options.source) params.source = options.source;
   const { data } = await api.get<Chapter[]>(`/api/catalog/${titleId}/chapters`, {
-    params: forChapter === undefined ? undefined : { for_chapter: forChapter },
+    params: Object.keys(params).length ? params : undefined,
   });
+  return data;
+}
+
+export async function fetchTitleSources(titleId: number): Promise<TitleSource[]> {
+  const { data } = await api.get<TitleSource[]>(`/api/catalog/${titleId}/sources`);
   return data;
 }
 

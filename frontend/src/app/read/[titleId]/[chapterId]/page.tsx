@@ -12,7 +12,7 @@ export default async function ReadPage({ params }: { params: { titleId: string; 
     // Ask for the list belonging to this chapter's own source; without that the
     // API answers with whichever source covers the title best, and a chapter
     // read from any other source looks like it does not exist.
-    fetchTitleChapters(titleId, chapterId).catch(() => []),
+    fetchTitleChapters(titleId, { forChapter: chapterId }).catch(() => []),
     fetchChapterSources(titleId, chapterId).catch(() => []),
   ]);
   const chapterIndex = chapters.findIndex((chapter) => chapter.id === chapterId);

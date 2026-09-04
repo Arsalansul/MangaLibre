@@ -56,6 +56,13 @@ export interface ChapterSource {
   external_url: string | null;
 }
 
+export interface TitleSource {
+  source_key: string;
+  source_name: string;
+  language: string;
+  chapters_count: number;
+}
+
 export interface PaginatedResponse<T> {
   total: number;
   items: T[];
