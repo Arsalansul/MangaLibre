@@ -117,6 +117,11 @@ async def lifespan(app: FastAPI):
         "interval",
         hours=settings.EXTRA_PROVIDER_SYNC_INTERVAL_HOURS,
         id="extra_chapter_provider_sync",
+        # An interval job first fires one whole interval after startup, so a
+        # daily one never ran on a box restarted more often than daily. Start it
+        # at boot instead: the job skips every mapping refreshed inside the
+        # window anyway, so an early pass costs nothing when nothing is stale.
+        next_run_time=datetime.now(timezone.utc),
     )
     scheduler.start()
 
