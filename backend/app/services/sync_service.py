@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import httpx
 from tenacity import RetryError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import delete, exists, select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.models.models import (
@@ -22,7 +22,6 @@ from app.models.models import (
     TitleAuthor,
     TitleGenre,
     TitleRelation,
-    UserReadProgress,
 )
 from app.core.config import get_settings
 from app.services.chapter_providers import (
@@ -590,8 +589,9 @@ class SyncService:
             count += 1
 
         # The feed pages above are authoritative for supported languages.
-        # Remove vanished unread releases so notification badges cannot retain
-        # chapters that MangaDex has deleted. Read history remains intact.
+        # Remove vanished releases so notification badges cannot retain chapters
+        # that MangaDex has deleted. Read history is unaffected: it is recorded
+        # against the logical chapter, which outlives any one source's row.
         stale_ids = [
             chapter.id
             for chapter in existing_chapters
@@ -599,12 +599,7 @@ class SyncService:
             and (chapter.volume_number, chapter.chapter_number, chapter.language) not in seen
         ]
         if stale_ids:
-            await self.db.execute(
-                delete(Chapter).where(
-                    Chapter.id.in_(stale_ids),
-                    ~exists().where(UserReadProgress.chapter_id == Chapter.id),
-                )
-            )
+            await self.db.execute(delete(Chapter).where(Chapter.id.in_(stale_ids)))
 
         title_result = await self.db.execute(select(Title).where(Title.id == title_id))
         title = title_result.scalar_one_or_none()

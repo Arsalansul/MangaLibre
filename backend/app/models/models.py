@@ -61,7 +61,6 @@ class Chapter(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     title = relationship("Title", back_populates="chapters")
-    user_read_progress = relationship("UserReadProgress", back_populates="chapter")
     logical_chapter = relationship("LogicalChapter", back_populates="legacy_releases")
 
 
@@ -104,6 +103,7 @@ class LogicalChapter(Base):
     title = relationship("Title", back_populates="logical_chapters")
     releases = relationship("SourceRelease", back_populates="logical_chapter", cascade="all, delete-orphan")
     legacy_releases = relationship("Chapter", back_populates="logical_chapter")
+    read_progress = relationship("UserReadProgress", back_populates="logical_chapter", cascade="all, delete-orphan")
 
 
 class SourceRelease(Base):
@@ -248,15 +248,31 @@ class UserFavorite(Base):
 
 
 class UserReadProgress(Base):
+    """One row per chapter a reader has finished, keyed by logical chapter.
+
+    Not by `Chapter`: that table only ever mirrored MangaDex, so keying on it
+    made progress unrecordable for every chapter served by another source. The
+    logical chapter is also the honest unit -- chapter 42 is read once, whatever
+    site's scan of it was open at the time.
+    """
+
     __tablename__ = "user_read_progress"
+    __table_args__ = (
+        UniqueConstraint("user_id", "logical_chapter_id", name="uq_user_logical_chapter"),
+    )
 
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    chapter_id = Column(Integer, ForeignKey("chapters.id"), nullable=False)
+    logical_chapter_id = Column(
+        Integer,
+        ForeignKey("logical_chapters.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     read_at = Column(DateTime(timezone=True), server_default=func.now())
 
     user = relationship("User", back_populates="read_progress")
-    chapter = relationship("Chapter", back_populates="user_read_progress")
+    logical_chapter = relationship("LogicalChapter", back_populates="read_progress")
 
 
 class Comment(Base):

@@ -122,6 +122,14 @@ export interface ReadingHomeItem {
   new_chapters_count: number;
 }
 
+// Read chapters are named by the logical chapter, the identity every source
+// shares, so a chapter read from one site is read whichever site served it.
+export interface ReadProgress {
+  title_id: number;
+  read_logical_chapters: number[];
+  total_read: number;
+}
+
 export interface FavoriteState {
   title_id: number;
   is_favorite: boolean;

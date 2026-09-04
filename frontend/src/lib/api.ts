@@ -16,6 +16,7 @@ import type {
   UserRating,
   CommentReactionState,
   ReadingHomeItem,
+  ReadProgress,
   RelatedTitlesResponse,
   Review,
   ChapterProviderInfo,
@@ -267,21 +268,19 @@ export async function fetchReadingHome(): Promise<ReadingHomeItem[]> {
   return data;
 }
 
-export async function fetchReadProgress(titleId: number): Promise<{
-  title_id: number;
-  read_chapters: number[];
-  total_read: number;
-}> {
-  const { data } = await api.get<{
-    title_id: number;
-    read_chapters: number[];
-    total_read: number;
-  }>(`/api/library/progress/${titleId}`);
+export async function fetchReadProgress(titleId: number): Promise<ReadProgress> {
+  const { data } = await api.get<ReadProgress>(`/api/library/progress/${titleId}`);
   return data;
 }
 
-export async function markChapterRead(chapterId: number): Promise<void> {
-  await api.post(`/api/library/progress/${chapterId}`);
+// Progress is recorded against the logical chapter rather than one source's row
+// for it, so opening chapter 42 anywhere marks chapter 42. `language` is what
+// the reader had open, which the library uses to keep its reading language and
+// its new-chapter baseline honest.
+export async function markChapterRead(logicalChapterId: number, language?: string): Promise<void> {
+  await api.post(`/api/library/progress/${logicalChapterId}`, null, {
+    params: language ? { language } : undefined,
+  });
 }
 
 export async function addToLibrary(payload: {

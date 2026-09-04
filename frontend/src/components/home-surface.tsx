@@ -56,9 +56,9 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
         );
         const candidates = resolved.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
         const selected = (latest ? candidates.find(({ entry }) => entry.title_id === latest?.titleId) : undefined)
-          ?? candidates.find(({ entry, progress }) => entry.status === "reading" && progress.read_chapters.length > 0)
+          ?? candidates.find(({ entry, progress }) => entry.status === "reading" && progress.read_logical_chapters.length > 0)
           ?? candidates.find(({ entry }) => entry.status === "reading")
-          ?? candidates.find(({ progress }) => progress.read_chapters.length > 0)
+          ?? candidates.find(({ progress }) => progress.read_logical_chapters.length > 0)
           ?? candidates[0];
         if (!selected || cancelled) return;
 
@@ -77,9 +77,13 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
         // offered the first chapter of the default one instead of their place.
         const chapters = await fetchTitleChapters(selected.entry.title_id, { forChapter: lastChapterId ?? undefined });
         if (cancelled) return;
-        const readIds = new Set(selected.progress.read_chapters);
+        // Progress names logical chapters, not the per-source rows the list is
+        // made of: the same chapter arrives with a different `id` from every
+        // source, so matching on `id` would call an already-read chapter unread
+        // the moment the reader switched sources.
+        const readIds = new Set(selected.progress.read_logical_chapters);
         const lastChapter = lastChapterId === null ? null : chapters.find((chapter) => chapter.id === lastChapterId) ?? null;
-        const firstUnread = chapters.find((chapter) => !readIds.has(chapter.id)) ?? null;
+        const firstUnread = chapters.find((chapter) => !chapter.logical_chapter_id || !readIds.has(chapter.logical_chapter_id)) ?? null;
         setContinuation({ entry: selected.entry, chapter: lastChapter ?? firstUnread, readCount: selected.progress.total_read, chapterCount: chapters.length });
       } catch {
         // Keep the discovery hero for expired auth and unavailable library data.

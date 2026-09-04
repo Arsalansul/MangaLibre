@@ -9,7 +9,16 @@ from typing import List
 
 from app.database.session import async_session, get_db
 from app.core.auth import get_current_user
-from app.models.models import User, UserFavorite, UserLibrary, Title, UserReadProgress, Chapter
+from app.models.models import (
+    Chapter,
+    LogicalChapter,
+    SourceRelease,
+    Title,
+    User,
+    UserFavorite,
+    UserLibrary,
+    UserReadProgress,
+)
 from app.schemas.schemas import LibraryCreate, LibraryUpdate, LibraryResponse, ReadingHomeItem, TitleResponse
 from app.services.redis_lock import redis_lock_manager
 from app.services.sync_service import SyncService
@@ -40,6 +49,26 @@ def _unique_numeric_chapters(chapters):
         if value is not None:
             by_number.setdefault(value, chapter)
     return sorted(by_number.items(), key=lambda item: item[0])
+
+
+async def _numbered_chapters_in_language(db: AsyncSession, title_id: int, language: str):
+    """The title's chapters in one language, by number, from stored releases.
+
+    Deliberately not the `chapters` table: that only ever mirrored MangaDex, so
+    a frontier measured against it stays empty for a title we serve from
+    anywhere else, and every later chapter then reads as unseen.
+    """
+    logical = (await db.execute(
+        select(LogicalChapter)
+        .join(SourceRelease, SourceRelease.logical_chapter_id == LogicalChapter.id)
+        .where(
+            LogicalChapter.title_id == title_id,
+            SourceRelease.language == language,
+            SourceRelease.is_available.is_(True),
+        )
+        .distinct()
+    )).scalars().all()
+    return _unique_numeric_chapters(logical)
 
 
 async def _refresh_reading_titles(title_ids: list[int]) -> None:
@@ -76,9 +105,12 @@ async def get_reading_home(
         )).scalars().all()
         numbered = _unique_numeric_chapters(chapters)
 
+        # The shelf still describes progress with legacy `Chapter` rows because
+        # `ReadingHomeItem` is built from them; joining through the logical
+        # chapter keeps that working now that progress no longer names one.
         progress_rows = (await db.execute(
             select(UserReadProgress, Chapter)
-            .join(Chapter, UserReadProgress.chapter_id == Chapter.id)
+            .join(Chapter, Chapter.logical_chapter_id == UserReadProgress.logical_chapter_id)
             .where(
                 UserReadProgress.user_id == current_user.id,
                 Chapter.title_id == entry.title_id,
@@ -299,13 +331,22 @@ async def remove_from_library(
     await db.commit()
 
 
-@router.post("/progress/{chapter_id}")
+@router.post("/progress/{logical_chapter_id}")
 async def mark_chapter_read(
-    chapter_id: int,
+    logical_chapter_id: int,
+    language: str | None = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    chapter = await db.scalar(select(Chapter).where(Chapter.id == chapter_id))
+    """Record a chapter as read, whichever source the reader opened it from.
+
+    `language` is the translation that was open. It only steers the library
+    entry's reading language and its new-chapter baseline; the chapter itself is
+    read once, so the progress row does not carry it.
+    """
+    chapter = await db.scalar(
+        select(LogicalChapter).where(LogicalChapter.id == logical_chapter_id)
+    )
     if chapter is None:
         raise HTTPException(status_code=404, detail="Глава не найдена")
 
@@ -315,30 +356,26 @@ async def mark_chapter_read(
         UserLibrary.status == "reading",
     ))
 
-    # Check if already marked
-    result = await db.execute(
+    existing_progress = await db.scalar(
         select(UserReadProgress).where(
             and_(
                 UserReadProgress.user_id == current_user.id,
-                UserReadProgress.chapter_id == chapter_id,
+                UserReadProgress.logical_chapter_id == logical_chapter_id,
             )
         )
     )
-    existing_progress = result.scalar_one_or_none()
     if not existing_progress:
-        progress = UserReadProgress(user_id=current_user.id, chapter_id=chapter_id)
-        db.add(progress)
+        db.add(UserReadProgress(
+            user_id=current_user.id,
+            logical_chapter_id=logical_chapter_id,
+        ))
 
-    if entry is not None:
+    if entry is not None and language:
         # Opening a translation also records the per-title reading language.
         # A language switch starts from the current catalogue baseline.
-        if entry.reading_language != chapter.language:
-            entry.reading_language = chapter.language
-            language_chapters = (await db.execute(select(Chapter).where(
-                Chapter.title_id == chapter.title_id,
-                Chapter.language == chapter.language,
-            ))).scalars().all()
-            numbered = _unique_numeric_chapters(language_chapters)
+        if entry.reading_language != language:
+            entry.reading_language = language
+            numbered = await _numbered_chapters_in_language(db, chapter.title_id, language)
             entry.awareness_frontier = str(numbered[-1][0]) if numbered else chapter.chapter_number
             entry.awareness_initialized = True
         else:
@@ -349,11 +386,7 @@ async def mark_chapter_read(
             # otherwise opening chapter 1 would turn every historical chapter
             # into a "new" notification.
             if not entry.awareness_initialized:
-                language_chapters = (await db.execute(select(Chapter).where(
-                    Chapter.title_id == chapter.title_id,
-                    Chapter.language == chapter.language,
-                ))).scalars().all()
-                numbered = _unique_numeric_chapters(language_chapters)
+                numbered = await _numbered_chapters_in_language(db, chapter.title_id, language)
                 entry.awareness_frontier = str(numbered[-1][0]) if numbered else chapter.chapter_number
             else:
                 frontier = _chapter_value(entry.awareness_frontier)
@@ -370,19 +403,24 @@ async def get_read_progress(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(
-        select(UserReadProgress)
-        .join(Chapter)
+    """Which of the title's chapters this reader has read, as logical chapters.
+
+    One id per chapter regardless of how many translations of it exist, which is
+    what the chapter list needs: every row there carries its logical chapter, so
+    a chapter read in one source shows as read in all of them.
+    """
+    read_chapters = (await db.execute(
+        select(UserReadProgress.logical_chapter_id)
+        .join(LogicalChapter, LogicalChapter.id == UserReadProgress.logical_chapter_id)
         .where(
             and_(
                 UserReadProgress.user_id == current_user.id,
-                Chapter.title_id == title_id,
+                LogicalChapter.title_id == title_id,
             )
         )
-    )
-    progress = result.scalars().all()
+    )).scalars().all()
     return {
         "title_id": title_id,
-        "read_chapters": [p.chapter_id for p in progress],
-        "total_read": len(progress),
+        "read_logical_chapters": list(read_chapters),
+        "total_read": len(read_chapters),
     }

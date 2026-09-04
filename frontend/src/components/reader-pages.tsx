@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, BookOpen, ChevronLeft, ChevronRight, ExternalLink, Languages, Library, List, MessageCircle, PanelLeftClose, PanelRightClose } from "lucide-react";
+import { useQuery, useQueryClient } from "react-query";
+import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, ExternalLink, Languages, Library, List, MessageCircle, PanelLeftClose, PanelRightClose } from "lucide-react";
 import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
 import { useUiLocale, type UiLocale } from "@/stores/ui-locale";
-import { markChapterRead } from "@/lib/api";
+import { fetchReadProgress, markChapterRead } from "@/lib/api";
 import { AddToLibraryButton } from "@/components/add-to-library-button";
 import { CommentsSection } from "@/components/comments-section";
 import type { Chapter, ChapterPages, ChapterSource, Title } from "@/types/types";
@@ -22,7 +23,7 @@ const readerMessages = {
     titleFallback: "Тайтл", chapter: "Глава", unavailableChapter: "Глава недоступна", skipToPages: "К страницам главы",
     readingLanguage: "Язык чтения", chooseTranslation: "Выбрать язык перевода", chaptersAria: "Главы на языке {language}",
     source: "Источник", chooseSource: "Выбрать источник главы", sourceHint: "Тот же перевод с другого сайта — если страницы не грузятся",
-    chapterNavigation: "Навигация по главам", collapseChapters: "Свернуть список глав", expandChapters: "Развернуть список глав",
+    chapterNavigation: "Навигация по главам", collapseChapters: "Свернуть список глав", expandChapters: "Развернуть список глав", chapterRead: "Прочитано",
     externalChapter: "Внешняя глава", backToTitle: "К странице тайтла", titleLanguage: "Название", translation: "Перевод",
     translatorMissing: "Команда перевода не указана", onlyAvailableLanguages: "Показаны только языки с доступными главами",
     readingInfo: "Информация о чтении", nextChapter: "Следующая глава", lastChapter: "Это последняя глава", collapsePanel: "Свернуть панель",
@@ -37,7 +38,7 @@ const readerMessages = {
     titleFallback: "Title", chapter: "Chapter", unavailableChapter: "Chapter unavailable", skipToPages: "Skip to chapter pages",
     readingLanguage: "Reading language", chooseTranslation: "Choose translation language", chaptersAria: "Chapters in {language}",
     source: "Source", chooseSource: "Choose the source of this chapter", sourceHint: "The same chapter from another site — try it when pages will not load",
-    chapterNavigation: "Chapter navigation", collapseChapters: "Collapse chapter list", expandChapters: "Expand chapter list",
+    chapterNavigation: "Chapter navigation", collapseChapters: "Collapse chapter list", expandChapters: "Expand chapter list", chapterRead: "Read",
     externalChapter: "External chapter", backToTitle: "Back to title", titleLanguage: "Title", translation: "Translation",
     translatorMissing: "Translation group not specified", onlyAvailableLanguages: "Only languages with available chapters are shown",
     readingInfo: "Reading information", nextChapter: "Next chapter", lastChapter: "This is the latest chapter", collapsePanel: "Collapse panel",
@@ -78,6 +79,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     return message;
   };
   const [progress, setProgress] = useState(0);
+  const [signedIn, setSignedIn] = useState(false);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
   const [mobileChaptersOpen, setMobileChaptersOpen] = useState(false);
@@ -121,9 +123,34 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   const chapterLanguage = readingLanguage ? languageLabel(readingLanguage, locale) : "—";
   const chapterLabel = currentChapter ? `${t("chapter")} ${currentChapter.chapter_number}` : t("unavailableChapter");
 
+  // The chapter list on the title page holds the same cache entry, so marking a
+  // chapter here is what makes it show as read when the reader goes back.
+  const queryClient = useQueryClient();
+  const { data: readProgress } = useQuery(
+    ["read-progress", titleId],
+    () => fetchReadProgress(titleId),
+    { enabled: signedIn, staleTime: 30_000 },
+  );
+  const readChapters = useMemo(
+    () => new Set(readProgress?.read_logical_chapters ?? []),
+    [readProgress],
+  );
+  // A chapter with no logical row behind it cannot be recorded, so it is shown
+  // unread rather than guessed at: an unread chapter marked read is the loss.
+  const isRead = (chapter: Chapter) =>
+    Boolean(chapter.logical_chapter_id && readChapters.has(chapter.logical_chapter_id));
+
   useEffect(() => {
     loadUiLocale();
   }, [loadUiLocale]);
+
+  useEffect(() => {
+    try {
+      setSignedIn(Boolean(window.localStorage.getItem("access_token")));
+    } catch {
+      // Storage can be unavailable; the reader simply records no progress.
+    }
+  }, []);
 
   // Keep the exact chapter the reader was opened on so the home hero can
   // resume it even when the chapter has not been marked as fully read yet.
@@ -138,12 +165,17 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     } catch {
       // Storage can be unavailable in private/restricted browser contexts.
     }
-    if (window.localStorage.getItem("access_token") && currentChapter.legacy_chapter_id) {
-      void markChapterRead(currentChapter.legacy_chapter_id).catch(() => {
-        // Reading remains available even if progress cannot be saved right now.
-      });
+    // Against the logical chapter, not the legacy row this used to send: that
+    // row exists for a fortieth of what we serve, so every chapter from any
+    // other source was silently never recorded as read at all.
+    if (signedIn && currentChapter.logical_chapter_id) {
+      void markChapterRead(currentChapter.logical_chapter_id, currentChapter.language)
+        .then(() => queryClient.invalidateQueries(["read-progress", titleId]))
+        .catch(() => {
+          // Reading remains available even if progress cannot be saved right now.
+        });
     }
-  }, [currentChapter, currentSource, titleId]);
+  }, [currentChapter, currentSource, queryClient, signedIn, titleId]);
 
   const changeReadingLanguage = (language: string) => {
     if (!currentChapter || language === readingLanguage) return;
@@ -201,11 +233,20 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
         </label>
       </header>
 
-      {mobileChaptersOpen && <nav className="fixed inset-x-0 top-14 z-[49] max-h-[60vh] overflow-y-auto border-b border-white/10 bg-[#0b0d0c] p-3 shadow-[0_18px_36px_rgba(0,0,0,.45)] xl:hidden" aria-label={t("chaptersAria", { language: chapterLanguage })}>{chaptersInLanguage.map((chapter) => <Link key={chapter.id} href={chapterLink(chapter)} target={chapter.external_url ? "_blank" : undefined} rel={chapter.external_url ? "noopener noreferrer" : undefined} onClick={() => setMobileChaptersOpen(false)} className={`flex min-h-11 items-center justify-between border-b border-white/[0.06] px-3 text-sm ${chapter.id === currentChapter?.id ? "text-[#f05a50]" : "text-[#bbb6ad]"}`}><span>{t("chapter")} {chapter.chapter_number}</span>{chapter.external_url && <ExternalLink className="h-3.5 w-3.5" />}</Link>)}</nav>}
+      {mobileChaptersOpen && <nav className="fixed inset-x-0 top-14 z-[49] max-h-[60vh] overflow-y-auto border-b border-white/10 bg-[#0b0d0c] p-3 shadow-[0_18px_36px_rgba(0,0,0,.45)] xl:hidden" aria-label={t("chaptersAria", { language: chapterLanguage })}>{chaptersInLanguage.map((chapter) => {
+        const active = chapter.id === currentChapter?.id;
+        const read = isRead(chapter);
+        return <Link key={chapter.id} href={chapterLink(chapter)} target={chapter.external_url ? "_blank" : undefined} rel={chapter.external_url ? "noopener noreferrer" : undefined} onClick={() => setMobileChaptersOpen(false)} className={`flex min-h-11 items-center justify-between gap-2 border-b border-white/[0.06] px-3 text-sm ${active ? "text-[#f05a50]" : read ? "text-[#8a867f]" : "text-[#bbb6ad]"}`}><span>{t("chapter")} {chapter.chapter_number}</span><span className="flex shrink-0 items-center gap-2">{read && !active && <Check className="h-3.5 w-3.5" role="img" aria-label={t("chapterRead")} />}{chapter.external_url && <ExternalLink className="h-3.5 w-3.5" />}</span></Link>;
+      })}</nav>}
 
       <aside className={`fixed inset-y-0 left-0 z-40 hidden border-r border-white/10 bg-[#0a0c0b] transition-[width] duration-300 xl:flex xl:flex-col ${leftOpen ? "w-[310px]" : "w-16"}`} aria-label={t("chapterNavigation")}>
         <div className="flex h-20 items-center justify-between border-b border-white/10 px-5">
-          {leftOpen && <Link href="/" className="text-xl font-semibold tracking-[-0.02em]">Web<span className="text-[#d33b31]">Manga</span></Link>}
+          {/* The site wordmark, not a second one: `brand-mark` is the same rule the
+              header uses, so the name is defined in one place. Only the accent is
+              overridden — reader chrome is darker than the rest of the site, and
+              `--primary` sits at 3:1 against it where the header's ground gives it
+              enough contrast. */}
+          {leftOpen && <Link href="/" className="brand-mark [&>span]:text-[#d33b31]">Manga<span>Libre</span></Link>}
           <button onClick={() => setLeftOpen(!leftOpen)} className="ml-auto grid h-10 w-10 place-items-center border border-white/10 text-[#aaa69f] hover:border-white/30 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={leftOpen ? t("collapseChapters") : t("expandChapters")}>{leftOpen ? <PanelLeftClose className="h-4 w-4" /> : <List className="h-4 w-4" />}</button>
         </div>
         {leftOpen && <>
@@ -213,7 +254,11 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
           <nav className="min-h-0 flex-1 overflow-y-auto border-y border-white/10 py-2 [scrollbar-color:#494641_transparent] [scrollbar-width:thin]">
             {chaptersInLanguage.map((chapter) => {
               const active = chapter.id === currentChapter?.id;
-              return <Link key={chapter.id} href={chapterLink(chapter)} target={chapter.external_url ? "_blank" : undefined} rel={chapter.external_url ? "noopener noreferrer" : undefined} aria-current={active ? "page" : undefined} className={`flex min-h-11 items-center justify-between border-l-2 px-5 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#d33b31] ${active ? "border-[#d33b31] bg-[#351512] text-[#f05a50]" : "border-transparent text-[#a8a49d] hover:bg-white/[0.04] hover:text-white"}`}><span>{t("chapter")} {chapter.chapter_number}</span>{chapter.external_url && <ExternalLink className="h-3.5 w-3.5" aria-label={t("externalChapter")} />}</Link>;
+              // Read chapters recede rather than get decorated: in a list this
+              // long what the reader is looking for is the first row that is
+              // still bright, and the check keeps that legible without colour.
+              const read = isRead(chapter);
+              return <Link key={chapter.id} href={chapterLink(chapter)} target={chapter.external_url ? "_blank" : undefined} rel={chapter.external_url ? "noopener noreferrer" : undefined} aria-current={active ? "page" : undefined} className={`flex min-h-11 items-center justify-between gap-2 border-l-2 px-5 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#d33b31] ${active ? "border-[#d33b31] bg-[#351512] text-[#f05a50]" : read ? "border-transparent text-[#8a867f] hover:bg-white/[0.04] hover:text-[#d8d3ca]" : "border-transparent text-[#a8a49d] hover:bg-white/[0.04] hover:text-white"}`}><span>{t("chapter")} {chapter.chapter_number}</span><span className="flex shrink-0 items-center gap-2">{read && !active && <Check className="h-3.5 w-3.5" role="img" aria-label={t("chapterRead")} />}{chapter.external_url && <ExternalLink className="h-3.5 w-3.5" aria-label={t("externalChapter")} />}</span></Link>;
             })}
           </nav>
           <Link href={`/title/${titleId}`} className="m-5 flex h-12 items-center justify-center gap-2 border border-white/15 text-sm text-[#d8d3ca] hover:border-white/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]"><ChevronLeft className="h-4 w-4" />{t("backToTitle")}</Link>

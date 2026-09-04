@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "react-query";
-import { syncTitleChapters, fetchTitleChapters, fetchTitleSources } from "@/lib/api";
+import { syncTitleChapters, fetchReadProgress, fetchTitleChapters, fetchTitleSources } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import type { Chapter } from "@/types/types";
-import { ArrowDownAZ, ArrowUpAZ, ChevronDown, LayoutGrid, Library, List } from "lucide-react";
+import { ArrowDownAZ, ArrowRight, ArrowUpAZ, Check, ChevronDown, LayoutGrid, Library, List } from "lucide-react";
 import { localize, useUiLocale } from "@/stores/ui-locale";
 import { chapterLanguageLabel, chapterLanguages } from "@/lib/chapter-language";
 
@@ -41,6 +42,7 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
   const l = (ru: string, en: string) => localize(locale, ru, en);
   const [syncState, setSyncState] = useState<"idle" | "syncing" | "done">("idle");
   const queryClient = useQueryClient();
+  const { isAuthenticated } = useAuth();
 
   // Carry over the source the reader last chose here or in the reader itself, so
   // the list they left is the list they come back to instead of the site the
@@ -59,6 +61,20 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
     { initialData: selectedSource ? undefined : initialChapters, keepPreviousData: true },
   );
   const { data: sources = [] } = useQuery(["title-sources", titleId], () => fetchTitleSources(titleId));
+  // Always refetched on mount: the reader marks chapters read under the same key,
+  // and coming back to a list that still calls the last chapter unread is worse
+  // than the one request it costs.
+  const { data: readProgress } = useQuery(
+    ["read-progress", titleId],
+    () => fetchReadProgress(titleId),
+    { enabled: isAuthenticated, refetchOnMount: "always" },
+  );
+  // Progress names logical chapters, the identity every source shares. Matching
+  // on `chapter.id` would forget the whole history the moment a reader switched
+  // source, since each site's row for chapter 42 has its own id.
+  const readIds = new Set(readProgress?.read_logical_chapters ?? []);
+  const isRead = (chapter: Chapter) =>
+    Boolean(chapter.logical_chapter_id && readIds.has(chapter.logical_chapter_id));
 
   // Автоматическая синхронизация глав при заходе на страницу
   useEffect(() => {
@@ -102,6 +118,19 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
   // pick until the reader overrides it.
   const activeSource = orderedChapters[0]?.source_key ?? null;
   const activeSourceName = sourcesForLanguage.find((source) => source.source_key === activeSource)?.source_name;
+
+  // Where the reader stopped is a fact about the story, not about the sort they
+  // happen to have on, so the frontier is read off the ascending order either
+  // way. On a list of a thousand rows this is the answer worth showing: marking
+  // nine hundred rows as read says far less than pointing at the next one.
+  const readCount = orderedChapters.filter(isRead).length;
+  const ascending = sortDirection === "asc" ? orderedChapters : [...orderedChapters].reverse();
+  const nextUnread = ascending.find((chapter) => !isRead(chapter)) ?? null;
+  const showProgress = isAuthenticated && readCount > 0 && orderedChapters.length > 0;
+  const readSummary = l(
+    `Прочитано ${readCount} из ${orderedChapters.length}`,
+    `${readCount} of ${orderedChapters.length} read`,
+  );
 
   const changeSource = (sourceKey: string) => {
     setSelectedSource(sourceKey);
@@ -188,6 +217,50 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
         </div>
       </div>
 
+      {/* Where the reader is. Placed above the list rather than inside it so it
+          is found without scrolling a thousand rows, and carrying the accent fill
+          alone: the row it points at is marked with a rule and a word, so the
+          page has one loud call to action instead of two competing ones. */}
+      {showProgress && (
+        <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-md border border-[#d2c3a8]/20 border-l-2 border-l-[#a33734] bg-[#151715] py-3 pl-[14px] pr-4">
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#a8a08f]">
+              {nextUnread ? l("Продолжить чтение", "Continue reading") : l("Всё прочитано", "All caught up")}
+            </p>
+            <p className="mt-1 truncate text-sm font-medium text-[#eee6d8]">
+              {nextUnread
+                ? `${l("Глава", "Chapter")} ${nextUnread.chapter_number}${nextUnread.name ? ` · ${nextUnread.name}` : ""}`
+                : l("Новые главы появятся здесь", "New chapters will show up here")}
+            </p>
+          </div>
+          <div className="flex items-center gap-4">
+            <div className="text-right" title={readSummary}>
+              <p className="text-xs tabular-nums text-[#cfc4b0]">
+                <span className="sr-only">{readSummary}</span>
+                <span aria-hidden>{readCount} / {orderedChapters.length}</span>
+              </p>
+              <div className="mt-1.5 hidden h-1 w-28 overflow-hidden rounded-full bg-[#2b2d29] sm:block" aria-hidden>
+                {/* A floor of a few pixels: on a thousand-chapter title the first
+                    dozen round to nothing, and a bar reading zero says the reader
+                    has not started when they have. */}
+                <div className="h-full rounded-full bg-[#a33734]" style={{ width: `${Math.round(readCount / orderedChapters.length * 100)}%`, minWidth: "4px" }} />
+              </div>
+            </div>
+            {nextUnread && (
+              <Link
+                href={nextUnread.external_url || `/read/${titleId}/${nextUnread.id}`}
+                target={nextUnread.external_url ? "_blank" : undefined}
+                rel={nextUnread.external_url ? "noopener noreferrer" : undefined}
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-[#a33734] px-3.5 text-sm font-semibold text-[#fff8eb] transition-colors hover:bg-[#b8403b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d78a80]"
+              >
+                {l("Читать", "Read")}
+                <ArrowRight className="h-4 w-4" aria-hidden />
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Chapters */}
       {showEmpty === "loading" ? (
         <div className="text-center py-12 text-muted-foreground">
@@ -200,35 +273,53 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
         </div>
       ) : viewMode === "list" ? (
         <div className="space-y-2">
-          {orderedChapters.map((ch) => (
+          {orderedChapters.map((ch) => {
+            // Read rows step back instead of collecting a badge each: the scan is
+            // for the first row still at full strength, and adding ink to the
+            // nine hundred behind it would bury the handful that are left.
+            const read = isRead(ch);
+            const isNext = nextUnread?.id === ch.id && readCount > 0;
+            return (
             <Link
               key={ch.id}
               href={ch.external_url || `/read/${titleId}/${ch.id}`}
               target={ch.external_url ? "_blank" : undefined}
               rel={ch.external_url ? "noopener noreferrer" : undefined}
-              className="flex items-center justify-between p-3 rounded-md hover:bg-muted transition-colors"
+              className={`flex items-center justify-between gap-3 rounded-md p-3 transition-colors hover:bg-muted ${isNext ? "border-l-2 border-[#a33734] bg-[#a33734]/[0.08] pl-[10px]" : ""}`}
             >
               <div className="flex items-center gap-3 min-w-0">
-                <span className="text-sm font-medium shrink-0">{l("Глава", "Chapter")} {ch.chapter_number}</span>
+                <span className={`text-sm font-medium shrink-0 ${read ? "text-muted-foreground" : ""}`}>{l("Глава", "Chapter")} {ch.chapter_number}</span>
                 <span className="rounded border border-border px-1.5 py-0.5 text-[11px] font-semibold leading-none text-muted-foreground" aria-label={l(`Язык: ${ch.language}`, `Language: ${ch.language}`)}>{chapterLanguageLabel(ch.language)}</span>
                 {ch.name && (
                   <span className="text-sm text-muted-foreground truncate">«{ch.name}»</span>
                 )}
               </div>
+              <span className="flex shrink-0 items-center gap-2.5">
+                {isNext && <span className="text-xs font-semibold text-[#e08b80]">{l("Продолжить", "Continue")}</span>}
+                {read && <Check className="h-4 w-4 text-muted-foreground" role="img" aria-label={l("Прочитано", "Read")} />}
+              </span>
             </Link>
-          ))}
+          );
+          })}
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-          {orderedChapters.map((ch) => (
+          {orderedChapters.map((ch) => {
+            // The big number carries the state here: bright red for what is left,
+            // grey for what is behind. A ring rather than a border on the next
+            // one, so the card does not grow a pixel out of the grid.
+            const read = isRead(ch);
+            const isNext = nextUnread?.id === ch.id && readCount > 0;
+            return (
             <Link
               key={ch.id}
               href={ch.external_url || `/read/${titleId}/${ch.id}`}
               target={ch.external_url ? "_blank" : undefined}
               rel={ch.external_url ? "noopener noreferrer" : undefined}
-              className="card hover:border-primary/50 transition-all p-3 text-center group"
+              className={`card relative transition-all p-3 text-center group ${isNext ? "ring-1 ring-[#a33734]" : ""}`}
             >
-              <div className="text-lg font-bold text-primary group-hover:scale-110 transition-transform">
+              {read && <Check className="absolute right-1.5 top-1.5 h-3.5 w-3.5 text-muted-foreground" role="img" aria-label={l("Прочитано", "Read")} />}
+              <div className={`text-lg font-bold group-hover:scale-110 transition-transform ${read ? "text-muted-foreground" : "text-primary"}`}>
                 {ch.chapter_number}
               </div>
               <div className="mt-1 text-[11px] font-semibold tracking-wide text-muted-foreground">{chapterLanguageLabel(ch.language)}</div>
@@ -238,7 +329,8 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
                 </div>
               )}
             </Link>
-          ))}
+          );
+          })}
         </div>
       )}
     </div>
