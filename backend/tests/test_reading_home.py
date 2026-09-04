@@ -8,7 +8,6 @@ from sqlalchemy.pool import StaticPool
 from app.api.library import get_reading_home, mark_chapter_read
 from app.models.models import (
     Base,
-    Chapter,
     LogicalChapter,
     SourceRelease,
     Title,
@@ -19,33 +18,28 @@ from app.models.models import (
 
 
 async def add_chapter(
-    db: AsyncSession, title: Title, number: str, *, language: str = "ru"
+    db: AsyncSession,
+    title: Title,
+    number: str,
+    *,
+    language: str = "ru",
+    source: str = "mangadex",
 ) -> LogicalChapter:
-    """One chapter as the application stores it: logical row, release, mirror.
+    """One chapter as the application stores it: a logical row and a release.
 
-    The reading shelf reads the legacy `Chapter` mirror while progress and the
-    new-chapter baseline read the release, so a fixture that creates only one of
-    them tests a state the sync service never produces.
+    No `chapters` mirror on purpose. That table only ever held MangaDex, so a
+    title served from anywhere else has no row in it, and a shelf that reads it
+    shows such a title as having no chapters at all.
     """
     logical = LogicalChapter(title_id=title.id, chapter_number=number)
     db.add(logical)
     await db.flush()
-    identifier = f"{title.id}-{number}-{language}"
-    db.add_all([
-        SourceRelease(
-            logical_chapter_id=logical.id,
-            source_key="mangadex",
-            source_chapter_id=identifier,
-            language=language,
-        ),
-        Chapter(
-            mangadex_id=identifier,
-            title_id=title.id,
-            chapter_number=number,
-            language=language,
-            logical_chapter_id=logical.id,
-        ),
-    ])
+    db.add(SourceRelease(
+        logical_chapter_id=logical.id,
+        source_key=source,
+        source_chapter_id=f"{source}-{title.id}-{number}-{language}",
+        language=language,
+    ))
     await db.flush()
     return logical
 
@@ -148,6 +142,76 @@ async def test_reading_home_orders_unread_after_last_read() -> None:
         assert len(result) == 8
         assert [item.title.title for item in result[:2]] == ["M3", "M1"]
         assert result[2].title.title == "M9"
+    finally:
+        await db.close()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_reading_shelf_sees_a_title_no_other_source_carries() -> None:
+    """A title only one provider carries is still a title being read.
+
+    Nothing mirrors it into `chapters`, which only ever held MangaDex, so a shelf
+    built from that table showed the card with no chapter to continue from and no
+    badge when the source published more.
+    """
+    engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    db = async_sessionmaker(engine, expire_on_commit=False)()
+    try:
+        user = User(username="reader", email="nyora@example.com", hashed_password="unused")
+        title = Title(mangadex_id="manga", title="Manga")
+        db.add_all([user, title])
+        await db.flush()
+        db.add(UserLibrary(user_id=user.id, title_id=title.id, status="reading", reading_language="ru"))
+        first = await add_chapter(db, title, "1", source="mangapdf")
+        await add_chapter(db, title, "2", source="mangapdf")
+        await db.commit()
+
+        await mark_chapter_read(first.id, language="ru", current_user=user, db=db)
+        shelf = await get_reading_home(BackgroundTasks(), user, db)
+
+        assert shelf[0].last_read_chapter.chapter_number == "1"
+        assert shelf[0].continue_chapter.chapter_number == "2"
+        assert shelf[0].continue_chapter.source_key == "mangapdf"
+    finally:
+        await db.close()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_reading_shelf_falls_back_to_the_language_the_title_has() -> None:
+    """A card with nothing to open is worse than a card in another language.
+
+    `reading_language` defaults to Russian on every entry while most of what we
+    serve exists only in English, so the preference has to yield to what the
+    title actually has.
+    """
+    engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    db = async_sessionmaker(engine, expire_on_commit=False)()
+    try:
+        user = User(username="reader", email="fallback@example.com", hashed_password="unused")
+        title = Title(mangadex_id="manga", title="Manga")
+        db.add_all([user, title])
+        await db.flush()
+        entry = UserLibrary(
+            user_id=user.id, title_id=title.id, status="reading", reading_language="ru"
+        )
+        db.add(entry)
+        await add_chapter(db, title, "1", language="en")
+        await add_chapter(db, title, "2", language="en")
+        await db.commit()
+
+        shelf = await get_reading_home(BackgroundTasks(), user, db)
+
+        assert shelf[0].reading_language == "en"
+        assert shelf[0].continue_chapter.chapter_number == "1"
+        # Recorded, so marking a chapter read measures the frontier against the
+        # same list the reader was given.
+        assert entry.reading_language == "en"
     finally:
         await db.close()
         await engine.dispose()

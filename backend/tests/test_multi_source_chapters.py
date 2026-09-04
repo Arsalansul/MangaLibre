@@ -40,7 +40,7 @@ class _Provider:
 
 
 def test_redirect_url_only_survives_for_releases_we_cannot_render():
-    from app.api.catalog import _redirect_url
+    from app.services.chapter_listing import redirect_url
 
     proxied_capabilities = ProviderCapabilities(
         provides_pages=True,
@@ -67,20 +67,20 @@ def test_redirect_url_only_survives_for_releases_we_cannot_render():
         external_url="https://mangaplus.shueisha.co.jp/viewer/1",
     )
 
-    assert _redirect_url(proxied, proxied_capabilities) is None
-    assert _redirect_url(publisher_only, _Provider.capabilities) == (
+    assert redirect_url(proxied, proxied_capabilities) is None
+    assert redirect_url(publisher_only, _Provider.capabilities) == (
         "https://mangaplus.shueisha.co.jp/viewer/1"
     )
 
 
 def test_releases_from_a_retired_source_are_not_served_at_all():
-    from app.api.catalog import _registered_capabilities
+    from app.services.chapter_listing import registered_capabilities
 
     # Dropping a source leaves its rows behind. They must disappear from the
     # reader rather than fall back to their stored source URL, which would keep
     # redirecting readers to a site we deliberately stopped using.
-    assert _registered_capabilities("source-removed-from-this-build") is None
-    assert _registered_capabilities("mangadex") is not None
+    assert registered_capabilities("source-removed-from-this-build") is None
+    assert registered_capabilities("mangadex") is not None
 
 
 @pytest.mark.asyncio

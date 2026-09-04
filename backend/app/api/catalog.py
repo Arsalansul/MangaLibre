@@ -1,5 +1,4 @@
 import logging
-import re
 from datetime import datetime, timezone
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -13,7 +12,12 @@ from app.database.session import async_session, get_db
 from app.models.models import Title, Genre, Author, Chapter, LogicalChapter, SourceRelease, TitleRelation
 from app.schemas.schemas import ChapterSourceResponse, RelatedTitleListResponse, TitleResponse, TitleListResponse, TitleSourceResponse, ChapterResponse, TitleUpdate
 from app.services.mangadex_service import mangadex_service
-from app.services.chapter_providers import ChapterProvider, ProviderCapabilities, chapter_provider_registry
+from app.services.chapter_listing import (
+    redirect_url,
+    registered_provider,
+    stored_title_chapters,
+)
+from app.services.chapter_providers import chapter_provider_registry
 from app.core.config import get_settings
 from app.services.redis_lock import redis_lock_manager
 from app.services.sync_service import SyncService
@@ -28,43 +32,6 @@ RELATED_PRIORITY = {name: index for index, name in enumerate((
     "sequel", "prequel", "main_story", "spin_off", "side_story",
     "adaptation", "based_on", "doujinshi",
 ))}
-
-
-def _registered_provider(source_key: str) -> Optional[ChapterProvider]:
-    """The provider owning a release, or None once it is gone from the build."""
-    try:
-        return chapter_provider_registry.get(source_key)
-    except LookupError:
-        return None
-
-
-def _registered_capabilities(source_key: str) -> Optional[ProviderCapabilities]:
-    """Capabilities of the provider owning a release, or None once it is gone.
-
-    Releases outlive the source that produced them: dropping a provider from the
-    build leaves its rows behind. Such a release cannot be served — nothing can
-    fetch its pages — and its stored source URL is not a fallback, because
-    handing it to the reader would keep redirecting readers to a site we
-    deliberately stopped using.
-    """
-    provider = _registered_provider(source_key)
-    return provider.capabilities if provider is not None else None
-
-
-def _redirect_url(release: SourceRelease, capabilities: ProviderCapabilities) -> Optional[str]:
-    """Return an external link only when the release is unreadable in our reader.
-
-    The frontend treats any `external_url` as "open the source in a new tab", so
-    it must stay empty whenever `/release/{id}/pages` can serve the chapter.
-    MangaDex records a publisher URL (MangaPlus) for chapters it hosts no pages
-    for, while a proxied source such as Nyora keeps the source URL purely as its
-    identifier — deciding per release keeps both correct without a re-sync.
-    """
-    if not release.external_url or not release.pages_count:
-        return release.external_url
-    if capabilities.provides_pages and (capabilities.allows_embedding or capabilities.allows_proxying):
-        return None
-    return release.external_url
 
 
 async def _refresh_and_import_relations(title_id: int, mangadex_id: str) -> None:
@@ -536,93 +503,13 @@ async def get_title_chapters(
             exc_info=True,
         )
 
-    release_query = (
-        select(SourceRelease, LogicalChapter)
-        .join(LogicalChapter, SourceRelease.logical_chapter_id == LogicalChapter.id)
-        .where(
-            LogicalChapter.title_id == title_id,
-            SourceRelease.is_available.is_(True),
-        )
+    return await stored_title_chapters(
+        db,
+        title_id,
+        language=language,
+        for_chapter=for_chapter,
+        source=source,
     )
-    if language:
-        release_query = release_query.where(SourceRelease.language == language)
-    # Discard releases left behind by a retired source before anything else: a
-    # source with hundreds of stored chapters would otherwise still win the
-    # coverage vote below and hide the sources we do serve.
-    readable_rows = [
-        (release, logical, capabilities)
-        for release, logical in (await db.execute(release_query)).all()
-        if (capabilities := _registered_capabilities(release.source_key)) is not None
-    ]
-
-    # A work can have several providers for the same language. Choose the one
-    # with the greatest unique logical-chapter coverage, so a manually synced
-    # source augments MangaDex instead of being hidden by legacy rows.
-    coverage: dict[tuple[str, str], set[int]] = {}
-    for release, logical, _ in readable_rows:
-        coverage.setdefault((release.language, release.source_key), set()).add(logical.id)
-    preferred_source: dict[str, str] = {}
-    for (release_language, source_key), logical_ids in coverage.items():
-        previous = preferred_source.get(release_language)
-        if previous is None or len(logical_ids) > len(coverage[(release_language, previous)]):
-            preferred_source[release_language] = source_key
-
-    # A reader arriving on a chapter has already chosen its source, whether by
-    # picking one or by following a saved link. Honour that choice over the vote,
-    # or the chapter they asked for would be missing from its own chapter list.
-    if for_chapter is not None:
-        for release, _, _ in readable_rows:
-            if (release.legacy_chapter_id or -release.id) == for_chapter:
-                preferred_source[release.language] = release.source_key
-                break
-
-    # An explicit pick from the title page wins over both. It only applies to the
-    # languages that source actually publishes in, so asking for an English-only
-    # source does not empty the Russian tab.
-    if source is not None:
-        for release_language in list(preferred_source):
-            if (release_language, source) in coverage:
-                preferred_source[release_language] = source
-
-    chapters = []
-    for release, logical, capabilities in readable_rows:
-        if preferred_source.get(release.language) != release.source_key:
-            continue
-        chapters.append(ChapterResponse(
-            # Negative values let the existing route keep a numeric ID for a
-            # source-only release while avoiding collisions with legacy rows.
-            id=release.legacy_chapter_id or -release.id,
-            mangadex_id=release.source_chapter_id,
-            title_id=title_id,
-            chapter_number=logical.chapter_number,
-            name=release.name,
-            volume_number=logical.volume_number or None,
-            translator=release.translator,
-            language=release.language,
-            pages_count=release.pages_count,
-            external_url=_redirect_url(release, capabilities),
-            release_id=release.id,
-            source_key=release.source_key,
-            legacy_chapter_id=release.legacy_chapter_id,
-            logical_chapter_id=logical.id,
-        ))
-
-    # Compatibility for databases not yet backfilled into source_releases.
-    if not chapters:
-        chapter_query = select(Chapter).where(Chapter.title_id == title_id)
-        if language:
-            chapter_query = chapter_query.where(Chapter.language == language)
-        chapters = (await db.execute(chapter_query.order_by(Chapter.chapter_number))).scalars().all()
-
-    def sort_key(ch: ChapterResponse | Chapter):
-        num_str = (ch.chapter_number or "").strip()
-        match = re.match(r"^(\d+)", num_str)
-        if match:
-            return (0, int(match.group(1)), num_str)
-        return (1, 0, num_str)
-
-    sorted_chapters = sorted(chapters, key=sort_key)
-    return sorted_chapters
 
 
 @router.get(
@@ -668,7 +555,7 @@ async def get_chapter_sources(
     # times over. Rows that actually open in our reader win over a link out.
     best: dict[tuple[str, str, Optional[str]], ChapterSourceResponse] = {}
     for release in siblings:
-        provider = _registered_provider(release.source_key)
+        provider = registered_provider(release.source_key)
         if provider is None:
             continue
         source = ChapterSourceResponse(
@@ -679,7 +566,7 @@ async def get_chapter_sources(
             name=release.name,
             translator=release.translator,
             pages_count=release.pages_count,
-            external_url=_redirect_url(release, provider.capabilities),
+            external_url=redirect_url(release, provider.capabilities),
         )
         rank = (source.external_url is None, source.pages_count)
         previous = best.get((release.language, release.source_key, release.translator))
@@ -713,7 +600,7 @@ async def get_title_sources(title_id: int, db: AsyncSession = Depends(get_db)):
 
     sources = []
     for (source_key, language), logical_ids in coverage.items():
-        provider = _registered_provider(source_key)
+        provider = registered_provider(source_key)
         if provider is None:
             continue
         sources.append(TitleSourceResponse(

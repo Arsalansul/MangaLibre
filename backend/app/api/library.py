@@ -10,9 +10,7 @@ from typing import List
 from app.database.session import async_session, get_db
 from app.core.auth import get_current_user
 from app.models.models import (
-    Chapter,
     LogicalChapter,
-    SourceRelease,
     Title,
     User,
     UserFavorite,
@@ -20,6 +18,7 @@ from app.models.models import (
     UserReadProgress,
 )
 from app.schemas.schemas import LibraryCreate, LibraryUpdate, LibraryResponse, ReadingHomeItem, TitleResponse
+from app.services.chapter_listing import stored_title_chapters
 from app.services.redis_lock import redis_lock_manager
 from app.services.sync_service import SyncService
 
@@ -52,23 +51,27 @@ def _unique_numeric_chapters(chapters):
 
 
 async def _numbered_chapters_in_language(db: AsyncSession, title_id: int, language: str):
-    """The title's chapters in one language, by number, from stored releases.
+    """The chapters a reader is actually offered in one language, by number.
 
-    Deliberately not the `chapters` table: that only ever mirrored MangaDex, so
-    a frontier measured against it stays empty for a title we serve from
-    anywhere else, and every later chapter then reads as unseen.
+    The very list the chapter page builds, and deliberately not the `chapters`
+    table: that only ever mirrored MangaDex, so a shelf measured against it is
+    blind to every title we serve from anywhere else -- its frontier stays empty
+    and each later chapter then reads as unseen.
     """
-    logical = (await db.execute(
-        select(LogicalChapter)
-        .join(SourceRelease, SourceRelease.logical_chapter_id == LogicalChapter.id)
-        .where(
-            LogicalChapter.title_id == title_id,
-            SourceRelease.language == language,
-            SourceRelease.is_available.is_(True),
-        )
-        .distinct()
-    )).scalars().all()
-    return _unique_numeric_chapters(logical)
+    return _unique_numeric_chapters(
+        await stored_title_chapters(db, title_id, language=language)
+    )
+
+
+def _widest_language(chapters):
+    """The language with the most chapters, and that language's numbered list."""
+    by_language: dict[str, list] = {}
+    for chapter in chapters:
+        by_language.setdefault(chapter.language, []).append(chapter)
+    if not by_language:
+        return None
+    language = max(by_language, key=lambda key: len(by_language[key]))
+    return language, _unique_numeric_chapters(by_language[language])
 
 
 async def _refresh_reading_titles(title_ids: list[int]) -> None:
@@ -97,28 +100,44 @@ async def get_reading_home(
     )).scalars().all()
 
     items = []
-    initialized = False
+    dirty = False
     for entry in entries:
         language = entry.reading_language or "ru"
-        chapters = (await db.execute(
-            select(Chapter).where(Chapter.title_id == entry.title_id, Chapter.language == language)
-        )).scalars().all()
-        numbered = _unique_numeric_chapters(chapters)
+        numbered = await _numbered_chapters_in_language(db, entry.title_id, language)
+        if not numbered:
+            # The reading language is a preference, not a promise: it defaults to
+            # Russian for every entry, and plenty of titles we serve exist only in
+            # English. Offering the widest translation we do have beats a card with
+            # nothing to open, and recording it keeps the frontier measured against
+            # the same list the reader will see.
+            widest = _widest_language(await stored_title_chapters(db, entry.title_id))
+            if widest is not None:
+                language, numbered = widest
+                entry.reading_language = language
+                dirty = True
+        by_logical = {
+            chapter.logical_chapter_id: chapter
+            for _, chapter in numbered
+            if chapter.logical_chapter_id is not None
+        }
 
-        # The shelf still describes progress with legacy `Chapter` rows because
-        # `ReadingHomeItem` is built from them; joining through the logical
-        # chapter keeps that working now that progress no longer names one.
+        # Progress names a logical chapter, so take the most recent one the shelf
+        # can still show in this language rather than the most recent overall: a
+        # chapter read in another language has no card to put on the shelf.
         progress_rows = (await db.execute(
-            select(UserReadProgress, Chapter)
-            .join(Chapter, Chapter.logical_chapter_id == UserReadProgress.logical_chapter_id)
+            select(UserReadProgress)
+            .join(LogicalChapter, LogicalChapter.id == UserReadProgress.logical_chapter_id)
             .where(
                 UserReadProgress.user_id == current_user.id,
-                Chapter.title_id == entry.title_id,
-                Chapter.language == language,
+                LogicalChapter.title_id == entry.title_id,
             )
             .order_by(UserReadProgress.read_at.desc(), UserReadProgress.id.desc())
-        )).all()
-        last_progress, last_read = progress_rows[0] if progress_rows else (None, None)
+        )).scalars().all()
+        last_progress = next(
+            (row for row in progress_rows if row.logical_chapter_id in by_logical),
+            None,
+        )
+        last_read = by_logical[last_progress.logical_chapter_id] if last_progress else None
         last_value = _chapter_value(last_read.chapter_number) if last_read else None
 
         # Lazy baseline protects existing users (and freshly-added entries) from
@@ -126,7 +145,7 @@ async def get_reading_home(
         if not entry.awareness_initialized:
             entry.awareness_frontier = str(numbered[-1][0]) if numbered else None
             entry.awareness_initialized = True
-            initialized = True
+            dirty = True
         frontier = _chapter_value(entry.awareness_frontier)
         new_count = sum(1 for value, _ in numbered if frontier is not None and value > frontier)
 
@@ -148,7 +167,7 @@ async def get_reading_home(
             new_chapters_count=new_count,
         ))
 
-    if initialized:
+    if dirty:
         await db.commit()
     items.sort(key=lambda item: (
         item.last_read_at is not None,

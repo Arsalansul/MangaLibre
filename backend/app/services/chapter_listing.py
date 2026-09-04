@@ -1,0 +1,160 @@
+"""Which chapters of a title we can actually serve, and from which source.
+
+The chapter list and the reading shelf ask the same question, and answering it
+in two places is how the shelf came to be blind to every title we do not also
+carry on MangaDex: it read the legacy `chapters` mirror while the chapter page
+had already moved on to stored releases.
+"""
+
+import re
+from typing import List, Optional, Union
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.models import Chapter, LogicalChapter, SourceRelease
+from app.schemas.schemas import ChapterResponse
+from app.services.chapter_providers import (
+    ChapterProvider,
+    ProviderCapabilities,
+    chapter_provider_registry,
+)
+
+
+def registered_provider(source_key: str) -> Optional[ChapterProvider]:
+    """The provider owning a release, or None once it is gone from the build."""
+    try:
+        return chapter_provider_registry.get(source_key)
+    except LookupError:
+        return None
+
+
+def registered_capabilities(source_key: str) -> Optional[ProviderCapabilities]:
+    """Capabilities of the provider owning a release, or None once it is gone.
+
+    Releases outlive the source that produced them: dropping a provider from the
+    build leaves its rows behind. Such a release cannot be served вЂ” nothing can
+    fetch its pages вЂ” and its stored source URL is not a fallback, because
+    handing it to the reader would keep redirecting readers to a site we
+    deliberately stopped using.
+    """
+    provider = registered_provider(source_key)
+    return provider.capabilities if provider is not None else None
+
+
+def redirect_url(release: SourceRelease, capabilities: ProviderCapabilities) -> Optional[str]:
+    """Return an external link only when the release is unreadable in our reader.
+
+    The frontend treats any `external_url` as "open the source in a new tab", so
+    it must stay empty whenever `/release/{id}/pages` can serve the chapter.
+    MangaDex records a publisher URL (MangaPlus) for chapters it hosts no pages
+    for, while a proxied source such as Nyora keeps the source URL purely as its
+    identifier вЂ” deciding per release keeps both correct without a re-sync.
+    """
+    if not release.external_url or not release.pages_count:
+        return release.external_url
+    if capabilities.provides_pages and (capabilities.allows_embedding or capabilities.allows_proxying):
+        return None
+    return release.external_url
+
+
+def chapter_sort_key(chapter: Union[ChapterResponse, Chapter]):
+    """Numeric order: 1, 2, 10, 100 вЂ” and anything unnumbered last."""
+    number = (chapter.chapter_number or "").strip()
+    match = re.match(r"^(\d+)", number)
+    if match:
+        return (0, int(match.group(1)), number)
+    return (1, 0, number)
+
+
+async def stored_title_chapters(
+    db: AsyncSession,
+    title_id: int,
+    *,
+    language: Optional[str] = None,
+    for_chapter: Optional[int] = None,
+    source: Optional[str] = None,
+) -> List[Union[ChapterResponse, Chapter]]:
+    """The title's chapters as the reader would see them, sorted by number.
+
+    Reads nothing from the network: callers that want fresh chapters sync first.
+    """
+    release_query = (
+        select(SourceRelease, LogicalChapter)
+        .join(LogicalChapter, SourceRelease.logical_chapter_id == LogicalChapter.id)
+        .where(
+            LogicalChapter.title_id == title_id,
+            SourceRelease.is_available.is_(True),
+        )
+    )
+    if language:
+        release_query = release_query.where(SourceRelease.language == language)
+    # Discard releases left behind by a retired source before anything else: a
+    # source with hundreds of stored chapters would otherwise still win the
+    # coverage vote below and hide the sources we do serve.
+    readable_rows = [
+        (release, logical, capabilities)
+        for release, logical in (await db.execute(release_query)).all()
+        if (capabilities := registered_capabilities(release.source_key)) is not None
+    ]
+
+    # A work can have several providers for the same language. Choose the one
+    # with the greatest unique logical-chapter coverage, so a manually synced
+    # source augments MangaDex instead of being hidden by legacy rows.
+    coverage: dict[tuple[str, str], set[int]] = {}
+    for release, logical, _ in readable_rows:
+        coverage.setdefault((release.language, release.source_key), set()).add(logical.id)
+    preferred_source: dict[str, str] = {}
+    for (release_language, source_key), logical_ids in coverage.items():
+        previous = preferred_source.get(release_language)
+        if previous is None or len(logical_ids) > len(coverage[(release_language, previous)]):
+            preferred_source[release_language] = source_key
+
+    # A reader arriving on a chapter has already chosen its source, whether by
+    # picking one or by following a saved link. Honour that choice over the vote,
+    # or the chapter they asked for would be missing from its own chapter list.
+    if for_chapter is not None:
+        for release, _, _ in readable_rows:
+            if (release.legacy_chapter_id or -release.id) == for_chapter:
+                preferred_source[release.language] = release.source_key
+                break
+
+    # An explicit pick from the title page wins over both. It only applies to the
+    # languages that source actually publishes in, so asking for an English-only
+    # source does not empty the Russian tab.
+    if source is not None:
+        for release_language in list(preferred_source):
+            if (release_language, source) in coverage:
+                preferred_source[release_language] = source
+
+    chapters = []
+    for release, logical, capabilities in readable_rows:
+        if preferred_source.get(release.language) != release.source_key:
+            continue
+        chapters.append(ChapterResponse(
+            # Negative values let the existing route keep a numeric ID for a
+            # source-only release while avoiding collisions with legacy rows.
+            id=release.legacy_chapter_id or -release.id,
+            mangadex_id=release.source_chapter_id,
+            title_id=title_id,
+            chapter_number=logical.chapter_number,
+            name=release.name,
+            volume_number=logical.volume_number or None,
+            translator=release.translator,
+            language=release.language,
+            pages_count=release.pages_count,
+            external_url=redirect_url(release, capabilities),
+            release_id=release.id,
+            source_key=release.source_key,
+            legacy_chapter_id=release.legacy_chapter_id,
+            logical_chapter_id=logical.id,
+        ))
+
+    # Compatibility for databases not yet backfilled into source_releases.
+    if not chapters:
+        chapter_query = select(Chapter).where(Chapter.title_id == title_id)
+        if language:
+            chapter_query = chapter_query.where(Chapter.language == language)
+        chapters = (await db.execute(chapter_query.order_by(Chapter.chapter_number))).scalars().all()
+
+    return sorted(chapters, key=chapter_sort_key)
