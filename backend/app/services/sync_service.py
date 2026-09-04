@@ -417,25 +417,27 @@ class SyncService:
         logical_rows = (await self.db.execute(
             select(LogicalChapter).where(LogicalChapter.title_id == title_id)
         )).scalars().all()
-        logical_by_key = {
-            (row.volume_number, row.chapter_number): row
-            for row in logical_rows
-        }
+        logical_by_key = {row.chapter_number: row for row in logical_rows}
 
         accepted = [
             chapter for chapter in chapters
             if chapter.pages_count or chapter.external_url
         ]
         for chapter in accepted:
-            key = (chapter.volume_number or "", chapter.chapter_number)
-            if key not in logical_by_key:
+            key = chapter.chapter_number
+            logical = logical_by_key.get(key)
+            if logical is None:
                 logical = LogicalChapter(
                     title_id=title_id,
-                    volume_number=key[0],
-                    chapter_number=key[1],
+                    volume_number=chapter.volume_number or "",
+                    chapter_number=key,
                 )
                 self.db.add(logical)
                 logical_by_key[key] = logical
+            elif not logical.volume_number and chapter.volume_number:
+                # Volume is an attribute now, so the first source that reports
+                # one wins; a source that omits it never blanks it back out.
+                logical.volume_number = chapter.volume_number
 
         await self.db.flush()
 
@@ -458,7 +460,7 @@ class SyncService:
 
         for chapter in accepted:
             seen_source_ids.add(chapter.source_id)
-            logical = logical_by_key[(chapter.volume_number or "", chapter.chapter_number)]
+            logical = logical_by_key[chapter.chapter_number]
             legacy = legacy_by_source_id.get(chapter.source_id)
             if legacy is not None:
                 legacy.logical_chapter_id = logical.id

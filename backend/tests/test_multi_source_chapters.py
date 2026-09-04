@@ -136,6 +136,43 @@ async def test_provider_records_share_logical_chapter_across_translations():
 
 
 @pytest.mark.asyncio
+async def test_sources_disagreeing_about_the_volume_still_share_a_logical_chapter():
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async with factory() as db:
+        title = Title(mangadex_id="legacy-title", title="Title")
+        # MangaDex leaves the volume empty for most of Naruto; MangaLib fills it
+        # in. While volume was part of the identity this pair produced two
+        # logical chapters and the translations never merged.
+        existing = LogicalChapter(title=title, chapter_number="4", volume_number="")
+        db.add_all([title, existing])
+        await db.commit()
+
+        service = SyncService(db, chapter_provider=_Provider())
+        await service._sync_provider_records(
+            "provider-title",
+            title.id,
+            [SourceChapter("release-ru", "4", "ru", pages_count=5, volume_number="1")],
+            ("ru", "en"),
+        )
+        await db.commit()
+
+        logical = (await db.execute(select(LogicalChapter))).scalars().all()
+        assert len(logical) == 1
+        # The source that knows the volume fills it in, rather than forking.
+        assert logical[0].volume_number == "1"
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_missing_provider_release_is_marked_unavailable():
     engine = create_async_engine(
         "sqlite+aiosqlite://",

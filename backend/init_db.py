@@ -83,11 +83,84 @@ async def create_tables():
             FROM titles
             ON CONFLICT (source_key, source_title_id) DO NOTHING
         """))
+        # Volume left the logical-chapter identity (see migration b58d0e2c4f13).
+        # Fold the rows the old key had split apart, then narrow the constraint;
+        # both steps are no-ops on a database that already has the new shape.
+        await conn.execute(text("DROP TABLE IF EXISTS _logical_chapter_merge"))
+        await conn.execute(text("""
+            CREATE TEMPORARY TABLE _logical_chapter_merge AS
+            SELECT id AS loser_id, keeper_id
+            FROM (
+                SELECT
+                    id,
+                    first_value(id) OVER (
+                        PARTITION BY title_id, chapter_number
+                        ORDER BY (volume_number <> '') DESC, id
+                    ) AS keeper_id
+                FROM logical_chapters
+            ) AS ranked
+            WHERE id <> keeper_id
+        """))
+        await conn.execute(text("""
+            UPDATE logical_chapters AS keeper
+            SET volume_number = donor.volume_number
+            FROM (
+                SELECT merge.keeper_id, min(loser.volume_number) AS volume_number
+                FROM _logical_chapter_merge AS merge
+                JOIN logical_chapters AS loser ON loser.id = merge.loser_id
+                WHERE loser.volume_number <> ''
+                GROUP BY merge.keeper_id
+            ) AS donor
+            WHERE keeper.id = donor.keeper_id AND keeper.volume_number = ''
+        """))
+        await conn.execute(text("""
+            UPDATE source_releases AS release
+            SET logical_chapter_id = merge.keeper_id
+            FROM _logical_chapter_merge AS merge
+            WHERE release.logical_chapter_id = merge.loser_id
+        """))
+        await conn.execute(text("""
+            UPDATE chapters AS chapter
+            SET logical_chapter_id = merge.keeper_id
+            FROM _logical_chapter_merge AS merge
+            WHERE chapter.logical_chapter_id = merge.loser_id
+        """))
+        await conn.execute(text("""
+            DELETE FROM logical_chapters
+            WHERE id IN (SELECT loser_id FROM _logical_chapter_merge)
+        """))
+        await conn.execute(text("DROP TABLE _logical_chapter_merge"))
+        await conn.execute(text("""
+            DO $$
+            BEGIN
+                IF EXISTS (
+                    SELECT 1 FROM pg_constraint
+                    WHERE conname = 'uq_logical_chapter_number'
+                      AND conrelid = 'logical_chapters'::regclass
+                      AND pg_get_constraintdef(oid) LIKE '%volume_number%'
+                ) THEN
+                    ALTER TABLE logical_chapters DROP CONSTRAINT uq_logical_chapter_number;
+                END IF;
+                IF NOT EXISTS (
+                    SELECT 1 FROM pg_constraint
+                    WHERE conname = 'uq_logical_chapter_number'
+                      AND conrelid = 'logical_chapters'::regclass
+                ) THEN
+                    ALTER TABLE logical_chapters
+                        ADD CONSTRAINT uq_logical_chapter_number
+                        UNIQUE (title_id, chapter_number);
+                END IF;
+            END $$;
+        """))
         await conn.execute(text("""
             INSERT INTO logical_chapters (title_id, volume_number, chapter_number)
-            SELECT DISTINCT title_id, COALESCE(volume_number, ''), chapter_number
+            SELECT DISTINCT ON (title_id, chapter_number)
+                   title_id, COALESCE(volume_number, ''), chapter_number
             FROM chapters
-            ON CONFLICT (title_id, volume_number, chapter_number) DO NOTHING
+            -- Volume is an attribute, so any one non-empty value will do; DESC
+            -- puts it ahead of the empty string.
+            ORDER BY title_id, chapter_number, COALESCE(volume_number, '') DESC
+            ON CONFLICT (title_id, chapter_number) DO NOTHING
         """))
         await conn.execute(text("""
             UPDATE chapters AS chapter
@@ -95,7 +168,6 @@ async def create_tables():
             FROM logical_chapters AS logical
             WHERE chapter.logical_chapter_id IS NULL
               AND logical.title_id = chapter.title_id
-              AND logical.volume_number = COALESCE(chapter.volume_number, '')
               AND logical.chapter_number = chapter.chapter_number
         """))
         await conn.execute(text("""

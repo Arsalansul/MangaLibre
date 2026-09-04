@@ -86,12 +86,18 @@ class SourceTitleMapping(Base):
 class LogicalChapter(Base):
     __tablename__ = "logical_chapters"
     __table_args__ = (
-        UniqueConstraint("title_id", "volume_number", "chapter_number", name="uq_logical_chapter_number"),
+        # Chapter number alone is the identity. Volume must stay out of it:
+        # sources disagree about volumes far more often than about chapter
+        # numbers -- MangaDex leaves the volume empty for most of Naruto while
+        # MangaLib fills it in -- and including it split every such chapter into
+        # two logical chapters that never merged.
+        UniqueConstraint("title_id", "chapter_number", name="uq_logical_chapter_number"),
     )
 
     id = Column(Integer, primary_key=True)
     title_id = Column(Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True)
     chapter_number = Column(String, nullable=False)
+    # An attribute, not part of the identity: filled by whichever source knows it.
     volume_number = Column(String, nullable=False, default="", server_default="")
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
