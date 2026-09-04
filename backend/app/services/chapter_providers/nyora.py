@@ -117,10 +117,10 @@ class NyoraChapterProvider:
             return str(int(value))
         return str(value) if value is not None else "0"
 
-    async def search_titles(self, query: str, *, page: int = 1) -> tuple[SourceTitleCandidate, ...]:
+    async def _candidates(self, path: str, **params: object) -> tuple[SourceTitleCandidate, ...]:
         response = await self.client.get(
-            f"{self.base_url}/search",
-            params={"source_id": self.source_id, "query": query, "page": page},
+            f"{self.base_url}{path}",
+            params={"source_id": self.source_id, **params},
         )
         response.raise_for_status()
         return tuple(
@@ -132,6 +132,20 @@ class NyoraChapterProvider:
             for item in response.json().get("entries", [])
             if item.get("url") and item.get("title")
         )
+
+    async def search_titles(self, query: str, *, page: int = 1) -> tuple[SourceTitleCandidate, ...]:
+        return await self._candidates("/search", query=query, page=page)
+
+    async def list_popular(self, *, page: int = 1) -> tuple[SourceTitleCandidate, ...]:
+        """Walk the source's own listing instead of asking it a question.
+
+        Mapping a source to the catalogue by searching it once per local title
+        would be tens of thousands of requests against someone else's site, and
+        plenty of these parsers return nothing for a text search anyway. The
+        listing is the cheap direction: a few pages name the titles the source
+        actually carries, and those are matched against the catalogue locally.
+        """
+        return await self._candidates("/popular", page=page)
 
     async def get_chapters(
         self,
