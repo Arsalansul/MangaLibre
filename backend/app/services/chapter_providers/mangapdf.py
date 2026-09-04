@@ -30,11 +30,26 @@ class MangaPdfChapterProvider:
         )
         self.client.headers.update({"X-Client": "api-consumer", "Accept": "application/json"})
 
+    @staticmethod
+    def _candidates(payload: dict) -> tuple[SourceTitleCandidate, ...]:
+        """Both listing endpoints answer with the same item shape."""
+        return tuple(
+            SourceTitleCandidate(
+                source_id=str(item["id"]),
+                title=str(item["title"]),
+                cover_url=item.get("thumbnail_url"),
+            )
+            for item in payload.get("items", [])
+            if item.get("id") and item.get("title")
+        )
+
     async def search_titles(self, query: str, *, page: int = 1) -> tuple[SourceTitleCandidate, ...]:
         response = await self.client.get(
             f"{self.base_url}/api/v1/mihon/search",
             params={"q": query, "page": page},
         )
+        response.raise_for_status()
+        return self._candidates(response.json())
 
     async def list_catalog(self) -> tuple[SourceTitleCandidate, ...]:
         """Return MangaPDF's public catalog without per-title search calls."""
@@ -47,28 +62,10 @@ class MangaPdfChapterProvider:
             )
             response.raise_for_status()
             payload = response.json()
-            catalog.extend(
-                SourceTitleCandidate(
-                    source_id=str(item["id"]),
-                    title=str(item["title"]),
-                    cover_url=item.get("thumbnail_url"),
-                )
-                for item in payload.get("items", [])
-                if item.get("id") and item.get("title")
-            )
+            catalog.extend(self._candidates(payload))
             if not payload.get("has_next"):
                 return tuple(catalog)
             page += 1
-        response.raise_for_status()
-        return tuple(
-            SourceTitleCandidate(
-                source_id=str(item["id"]),
-                title=str(item["title"]),
-                cover_url=item.get("thumbnail_url"),
-            )
-            for item in response.json().get("items", [])
-            if item.get("id") and item.get("title")
-        )
 
     async def get_chapters(
         self,
