@@ -56,7 +56,7 @@ services:
       #   ReadManga / SeiManga (Grouple)  pages need an account
       #   MangaPlus, MangaFire, XoxoComics  block the request outright
       # Enabling one only takes its id here; nothing else has to change.
-      NYORA_SOURCES: '[]'
+      NYORA_SOURCES: '["parser:WEEBCENTRAL@en","parser:MANGAFREAK@en","parser:MANGABALL_EN@en","parser:ASURASCANS@en"]'
       # Where the browser fetches Nyora page images from. Must be an origin the
       # visitor can reach: this API directly in development, nginx in
       # production ("https://example.org/api/nyora").
