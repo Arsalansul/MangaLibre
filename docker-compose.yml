@@ -45,12 +45,17 @@ services:
       # Nyora sources to expose as chapter providers, '<source id>@<language>'.
       # Browse candidates with `curl localhost:8010/sources`, but check a
       # candidate end to end against a real title first -- chapter list AND one
-      # page image -- before adding it here. Findings so far:
-      #   ReadManga / SeiManga (Grouple)  chapter list: 402 site-side
-      #   MangaLib                        chapter list fine, image CDN 403 (ddos-guard)
-      #   DemonicScans                    images fine, but numbers chapters by
-      #                                   position, so nothing ever merges
-      # Empty until a source passes both halves.
+      # page image AND its chapter numbering -- before adding it here.
+      #
+      # All 91 sfw ru/en manga sources in the catalog were swept this way. 18
+      # passed everything; the rest fail in one of these ways:
+      #   numbers chapters by position, so nothing ever merges with another
+      #     source (DemonicScans, ArenaScans, MangaGG, LHTranslation, ...)
+      #   chapter list fine, page images refused (MangaPill, MangaLib, Toonily,
+      #     ReadOnePiece, Mangachan, ...)
+      #   ReadManga / SeiManga (Grouple)  pages need an account
+      #   MangaPlus, MangaFire, XoxoComics  block the request outright
+      # Enabling one only takes its id here; nothing else has to change.
       NYORA_SOURCES: '[]'
       # Where the browser fetches Nyora page images from. Must be an origin the
       # visitor can reach: this API directly in development, nginx in

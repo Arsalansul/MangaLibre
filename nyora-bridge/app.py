@@ -191,6 +191,26 @@ async def search(
         raise HTTPException(status_code=502, detail=f"Nyora search failed: {exc}") from exc
 
 
+@app.get("/popular")
+async def popular(
+    source_id: str = Query(..., min_length=1, max_length=200),
+    page: int = Query(1, ge=1, le=100),
+):
+    """Browse a source without a query.
+
+    Plenty of parsers answer a text search with nothing at all -- the site has
+    no search, or the parser only filters a listing -- so a source cannot be
+    judged unusable on an empty search alone.
+    """
+    try:
+        result = await asyncio.to_thread(
+            app.state.client.manga.popular, source_id, page=page
+        )
+        return serialize(result)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Nyora listing failed: {exc}") from exc
+
+
 @app.get("/details")
 async def details(
     source_id: str = Query(..., min_length=1, max_length=200),
