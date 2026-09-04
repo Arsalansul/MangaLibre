@@ -5,7 +5,7 @@ import { useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "react-query";
 import { syncTitleChapters, fetchTitleChapters, fetchTitleSources } from "@/lib/api";
 import type { Chapter } from "@/types/types";
-import { ArrowDownAZ, ArrowUpAZ, LayoutGrid, Library, List } from "lucide-react";
+import { ArrowDownAZ, ArrowUpAZ, ChevronDown, LayoutGrid, Library, List } from "lucide-react";
 import { localize, useUiLocale } from "@/stores/ui-locale";
 import { chapterLanguageLabel, chapterLanguages } from "@/lib/chapter-language";
 
@@ -101,6 +101,7 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
   // Show the source the list actually came from, which stays the coverage vote's
   // pick until the reader overrides it.
   const activeSource = orderedChapters[0]?.source_key ?? null;
+  const activeSourceName = sourcesForLanguage.find((source) => source.source_key === activeSource)?.source_name;
 
   const changeSource = (sourceKey: string) => {
     setSelectedSource(sourceKey);
@@ -122,25 +123,39 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
             type="button"
             role="tab"
             aria-selected={activeLanguage === language}
-            className={`inline-flex h-8 items-center gap-1.5 border px-2.5 text-xs font-semibold tracking-wide transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d78a80] ${activeLanguage === language ? "border-[#a33734] bg-[#a33734] text-[#fff8eb]" : "border-[#d2c3a8]/25 bg-[#151715] text-[#cfc4b0] hover:border-[#a33734]/70 hover:text-[#eee6d8]"}`}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold tracking-wide transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d78a80] ${activeLanguage === language ? "border-[#a33734] bg-[#a33734] text-[#fff8eb]" : "border-[#d2c3a8]/25 bg-[#151715] text-[#cfc4b0] hover:border-[#a33734]/70 hover:text-[#eee6d8]"}`}
             onClick={() => setSelectedLanguage(language)}
           >{chapterLanguageLabel(language)} <span className="tabular-nums opacity-75">{count}</span></button>)}
         </div>
         {sourcesForLanguage.length > 1 && (
-          <label className="inline-flex h-8 items-center gap-1.5 border border-[#d2c3a8]/25 bg-[#151715] pl-2.5 text-xs text-[#cfc4b0]">
-            <Library className="h-3.5 w-3.5 shrink-0 text-[#a8a08f]" aria-hidden />
-            {l("Источник", "Source")}
-            <select
-              value={activeSource ?? ""}
-              onChange={(event) => changeSource(event.target.value)}
-              className="h-8 max-w-44 border-0 bg-[#151715] pr-2 text-xs font-semibold text-[#eee6d8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d78a80]"
-              aria-label={l("Источник глав", "Chapter source")}
-            >
-              {sourcesForLanguage.map((source) => (
-                <option key={source.source_key} value={source.source_key}>{source.source_name} · {source.chapters_count}</option>
-              ))}
-            </select>
-          </label>
+          <>
+            {/* The language tabs filter what is already on screen, the source picks
+                where the list comes from — two different kinds of choice, so they
+                get a rule between them instead of sitting flush like one more tab. */}
+            <span className="mx-1 h-5 w-px bg-[#d2c3a8]/20" aria-hidden />
+            <div className="relative inline-flex h-8 items-center gap-1.5 rounded-md border border-[#d2c3a8]/25 bg-[#151715] pl-2.5 pr-7 text-xs text-[#cfc4b0] transition-colors hover:border-[#a33734]/70 hover:text-[#eee6d8] focus-within:ring-2 focus-within:ring-[#d78a80]">
+              <Library className="h-3.5 w-3.5 shrink-0 text-[#a8a08f]" aria-hidden />
+              {/* The native select is kept for its keyboard handling and its native
+                  picker on touch, but laid over an invisible layer: that frees the
+                  closed state to show the name alone, while the chapter counts —
+                  the reason to switch at all — stay in the open list. Otherwise the
+                  count sits right next to the identical count on the language tab. */}
+              <span className="max-w-40 truncate font-semibold">{activeSourceName ?? l("Источник", "Source")}</span>
+              <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-[#a8a08f]" aria-hidden />
+              <select
+                value={activeSource ?? ""}
+                onChange={(event) => changeSource(event.target.value)}
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0 focus:outline-none"
+                aria-label={l("Источник глав", "Chapter source")}
+              >
+                {sourcesForLanguage.map((source) => (
+                  <option key={source.source_key} value={source.source_key}>
+                    {source.source_name} — {source.chapters_count} {l("гл.", "ch.")}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </>
         )}
         </div>
         <div className="flex items-center gap-2">
