@@ -52,6 +52,9 @@ class SourceTitleCandidate:
 @runtime_checkable
 class ChapterProvider(Protocol):
     key: str
+    # Shown to readers picking which source to read a chapter from, so it is the
+    # site's own name rather than the storage key.
+    name: str
     capabilities: ProviderCapabilities
 
     async def get_chapters(

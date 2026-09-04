@@ -11,6 +11,7 @@ from app.services.mangadex_service import MangaDexService, mangadex_service
 
 class MangaDexChapterProvider:
     key = "mangadex"
+    name = "MangaDex"
     capabilities = ProviderCapabilities(
         provides_pages=True,
         allows_embedding=True,

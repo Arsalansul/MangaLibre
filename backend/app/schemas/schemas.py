@@ -142,6 +142,23 @@ class ChapterResponse(BaseModel):
         from_attributes = True
 
 
+class ChapterSourceResponse(BaseModel):
+    """One source that also published the chapter a reader has open.
+
+    `chapter_id` is what the reader navigates to, so switching source never
+    needs a second lookup to find the matching release.
+    """
+
+    chapter_id: int
+    source_key: str
+    source_name: str
+    language: str
+    name: Optional[str] = None
+    translator: Optional[str] = None
+    pages_count: int = 0
+    external_url: Optional[str] = None
+
+
 # --- User Schemas ---
 
 class UserBase(BaseModel):

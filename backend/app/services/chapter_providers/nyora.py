@@ -42,6 +42,20 @@ class NyoraSourceSpec:
         name = self.source_id.split(":", 1)[-1].lower()
         return f"nyora-{_KEY_SEPARATORS.sub('-', name).strip('-')}"
 
+    @property
+    def name(self) -> str:
+        """The site's name as a reader would recognise it.
+
+        Only the shouted identifier survives configuration (``MANGABALL_EN``),
+        so restore a readable form from it rather than shipping a hand-kept
+        table of pretty names that silently goes stale as sources come and go.
+        """
+        name = self.source_id.split(":", 1)[-1]
+        suffix = f"_{self.language.upper()}"
+        if name.upper().endswith(suffix):
+            name = name[: -len(suffix)]
+        return " ".join(word.capitalize() for word in _KEY_SEPARATORS.sub(" ", name.lower()).split())
+
     @classmethod
     def parse(cls, spec: str) -> "NyoraSourceSpec":
         source_id, separator, language = spec.strip().rpartition("@")
@@ -77,6 +91,7 @@ class NyoraChapterProvider:
     ):
         self.spec = spec
         self.key = spec.key
+        self.name = spec.name
         self.source_id = spec.source_id
         self.capabilities = ProviderCapabilities(
             provides_pages=True,

@@ -11,9 +11,9 @@ from typing import Annotated, Optional, List
 
 from app.database.session import async_session, get_db
 from app.models.models import Title, Genre, Author, Chapter, LogicalChapter, SourceRelease, TitleRelation
-from app.schemas.schemas import RelatedTitleListResponse, TitleResponse, TitleListResponse, ChapterResponse, TitleUpdate
+from app.schemas.schemas import ChapterSourceResponse, RelatedTitleListResponse, TitleResponse, TitleListResponse, ChapterResponse, TitleUpdate
 from app.services.mangadex_service import mangadex_service
-from app.services.chapter_providers import ProviderCapabilities, chapter_provider_registry
+from app.services.chapter_providers import ChapterProvider, ProviderCapabilities, chapter_provider_registry
 from app.core.config import get_settings
 from app.services.redis_lock import redis_lock_manager
 from app.services.sync_service import SyncService
@@ -30,6 +30,14 @@ RELATED_PRIORITY = {name: index for index, name in enumerate((
 ))}
 
 
+def _registered_provider(source_key: str) -> Optional[ChapterProvider]:
+    """The provider owning a release, or None once it is gone from the build."""
+    try:
+        return chapter_provider_registry.get(source_key)
+    except LookupError:
+        return None
+
+
 def _registered_capabilities(source_key: str) -> Optional[ProviderCapabilities]:
     """Capabilities of the provider owning a release, or None once it is gone.
 
@@ -39,10 +47,8 @@ def _registered_capabilities(source_key: str) -> Optional[ProviderCapabilities]:
     handing it to the reader would keep redirecting readers to a site we
     deliberately stopped using.
     """
-    try:
-        return chapter_provider_registry.get(source_key).capabilities
-    except LookupError:
-        return None
+    provider = _registered_provider(source_key)
+    return provider.capabilities if provider is not None else None
 
 
 def _redirect_url(release: SourceRelease, capabilities: ProviderCapabilities) -> Optional[str]:
@@ -491,6 +497,12 @@ async def get_title_chapters(
             description="Язык перевода MangaDex; без параметра возвращаются все языки",
         ),
     ] = None,
+    for_chapter: Annotated[
+        Optional[int],
+        Query(
+            description="Отдать источник, которому принадлежит эта глава, а не выбранный по покрытию",
+        ),
+    ] = None,
 ):
     """Список глав, отсортированный по номеру (числовой порядок: 1,2,10,100).
 
@@ -545,6 +557,15 @@ async def get_title_chapters(
         if previous is None or len(logical_ids) > len(coverage[(release_language, previous)]):
             preferred_source[release_language] = source_key
 
+    # A reader arriving on a chapter has already chosen its source, whether by
+    # picking one or by following a saved link. Honour that choice over the vote,
+    # or the chapter they asked for would be missing from its own chapter list.
+    if for_chapter is not None:
+        for release, _, _ in readable_rows:
+            if (release.legacy_chapter_id or -release.id) == for_chapter:
+                preferred_source[release.language] = release.source_key
+                break
+
     chapters = []
     for release, logical, capabilities in readable_rows:
         if preferred_source.get(release.language) != release.source_key:
@@ -584,6 +605,60 @@ async def get_title_chapters(
 
     sorted_chapters = sorted(chapters, key=sort_key)
     return sorted_chapters
+
+
+@router.get(
+    "/{title_id}/chapters/{chapter_id}/sources",
+    response_model=List[ChapterSourceResponse],
+)
+async def get_chapter_sources(
+    title_id: int,
+    chapter_id: int,
+    db: AsyncSession = Depends(get_db),
+):
+    """Every source that published the same chapter, for the reader's picker.
+
+    Answers "who else has this chapter", not "which sources exist": a source
+    that never released it has nothing to switch to and is left out. Each row
+    already carries the chapter ID to navigate to, so choosing one costs no
+    further lookup.
+    """
+    current = await db.scalar(
+        select(SourceRelease)
+        .join(LogicalChapter, SourceRelease.logical_chapter_id == LogicalChapter.id)
+        .where(
+            LogicalChapter.title_id == title_id,
+            SourceRelease.legacy_chapter_id == chapter_id
+            if chapter_id > 0
+            else SourceRelease.id == -chapter_id,
+        )
+    )
+    if current is None:
+        raise HTTPException(status_code=404, detail="Глава не найдена")
+
+    siblings = (await db.execute(
+        select(SourceRelease).where(
+            SourceRelease.logical_chapter_id == current.logical_chapter_id,
+            SourceRelease.is_available.is_(True),
+        )
+    )).scalars().all()
+
+    sources = []
+    for release in siblings:
+        provider = _registered_provider(release.source_key)
+        if provider is None:
+            continue
+        sources.append(ChapterSourceResponse(
+            chapter_id=release.legacy_chapter_id or -release.id,
+            source_key=release.source_key,
+            source_name=provider.name,
+            language=release.language,
+            name=release.name,
+            translator=release.translator,
+            pages_count=release.pages_count,
+            external_url=_redirect_url(release, provider.capabilities),
+        ))
+    return sorted(sources, key=lambda source: (source.language, source.source_name.casefold()))
 
 
 @router.post("/{title_id}/chapters/sync")

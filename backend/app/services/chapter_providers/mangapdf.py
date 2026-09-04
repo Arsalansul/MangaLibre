@@ -15,6 +15,7 @@ class MangaPdfChapterProvider:
     """Adapter for MangaPDF's documented public read-only API."""
 
     key = "mangapdf"
+    name = "MangaPDF"
     capabilities = ProviderCapabilities(
         provides_pages=True,
         allows_embedding=True,
