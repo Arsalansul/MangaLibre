@@ -32,6 +32,7 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.database.session import async_session
 from app.models.models import LogicalChapter, SourceRelease, Title
+from app.services.chapter_providers.base import SourceTitleCandidate
 from app.services.chapter_providers.nyora import NyoraChapterProvider, NyoraSourceSpec
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -111,6 +112,24 @@ async def load_catalogue_index() -> dict[str, set[int]]:
     return index
 
 
+async def titles_with_mangadex(title_ids: set[int]) -> set[int]:
+    """Which of these titles MangaDex already covers.
+
+    Only such a title can settle the numbering question, so knowing this before
+    picking a probe is what keeps the check from being skipped by accident.
+    """
+    if not title_ids:
+        return set()
+    async with async_session() as db:
+        rows = (await db.execute(
+            select(LogicalChapter.title_id)
+            .join(SourceRelease, SourceRelease.logical_chapter_id == LogicalChapter.id)
+            .where(LogicalChapter.title_id.in_(title_ids), SourceRelease.source_key == "mangadex")
+            .distinct()
+        )).scalars().all()
+    return set(rows)
+
+
 async def mangadex_chapter_numbers(title_id: int) -> set[str]:
     async with async_session() as db:
         rows = (await db.execute(
@@ -165,15 +184,20 @@ async def vet_source(
         report.notes.append("listing returned nothing")
         return report
 
-    # Probe with a title the catalogue already knows, so the numbering can be
-    # checked; fall back to the first entry, which still proves pages work.
-    probe = listing[0]
-    probe_title_id: int | None = None
+    # Probe with a title MangaDex also covers, not merely one the catalogue
+    # recognises: taking the first unique match instead leaves the numbering
+    # unverified whenever that title happens to have no MangaDex releases, which
+    # quietly turns the one check worth running into an "unchecked" verdict.
+    matches: list[tuple[SourceTitleCandidate, int]] = []
     for candidate in listing:
         matched = index.get(normalize_title(candidate.title), set())
         if len(matched) == 1:
-            probe, probe_title_id = candidate, next(iter(matched))
-            break
+            matches.append((candidate, next(iter(matched))))
+    comparable = await titles_with_mangadex({title_id for _, title_id in matches})
+    probe, probe_title_id = next(
+        ((candidate, title_id) for candidate, title_id in matches if title_id in comparable),
+        matches[0] if matches else (listing[0], None),
+    )
     report.probe_title = probe.title
 
     try:
