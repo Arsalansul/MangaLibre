@@ -1,4 +1,4 @@
-from sqlalchemy import CheckConstraint, Column, Integer, String, Float, DateTime, JSON, Text, Boolean, ForeignKey, UniqueConstraint, func
+from sqlalchemy import CheckConstraint, Column, Integer, String, Float, DateTime, JSON, Text, Boolean, ForeignKey, UniqueConstraint, func, text as sql_text
 from sqlalchemy.orm import DeclarativeBase, relationship
 
 
@@ -9,23 +9,23 @@ class Base(DeclarativeBase):
 class Title(Base):
     __tablename__ = "titles"
 
-    id = Column(Integer, primary_key=True, index=True)
-    mangadex_id = Column(String, unique=True, index=True, nullable=False)
+    id = Column(Integer, primary_key=True)
+    mangadex_id = Column(String, unique=True, nullable=False)
     title = Column(String, nullable=False)
-    localized_titles = Column(JSON, default=dict, nullable=False)
+    localized_titles = Column(JSON, default=dict, nullable=False, server_default="{}")
     alt_titles = Column(JSON, default=list)
-    available_chapter_languages = Column(JSON, default=list, nullable=False)
+    available_chapter_languages = Column(JSON, default=list, nullable=False, server_default="[]")
     chapter_count_hint = Column(Integer, nullable=True)
-    chapter_counts_by_language = Column(JSON, default=dict, nullable=False)
+    chapter_counts_by_language = Column(JSON, default=dict, nullable=False, server_default="{}")
     description = Column(Text)
     cover_image = Column(String)
     status = Column(String)  # ongoing, completed, hiatus, cancelled
     type = Column(String)  # manga, manhua, manhwa, onemanga
-    rating = Column(Float, default=0.0)
-    rating_count = Column(Integer, default=0)
-    is_favorite = Column(Boolean, default=False)
+    rating = Column(Float, default=0.0, server_default=sql_text("0"))
+    rating_count = Column(Integer, default=0, server_default="0")
+    is_favorite = Column(Boolean, default=False, server_default=sql_text("false"))
     year = Column(Integer)
-    is_adult = Column(Boolean, default=False)
+    is_adult = Column(Boolean, default=False, server_default=sql_text("false"))
     relations_refreshed_at = Column(DateTime(timezone=True), nullable=True)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
@@ -45,15 +45,15 @@ class Title(Base):
 class Chapter(Base):
     __tablename__ = "chapters"
 
-    id = Column(Integer, primary_key=True, index=True)
-    mangadex_id = Column(String, unique=True, index=True, nullable=False)
+    id = Column(Integer, primary_key=True)
+    mangadex_id = Column(String, unique=True, nullable=False)
     title_id = Column(Integer, ForeignKey("titles.id"), nullable=False)
     chapter_number = Column(String, nullable=False)
     name = Column(String, nullable=True)
     volume_number = Column(String, nullable=True)
     translator = Column(String)
-    language = Column(String, nullable=False, default="ru")
-    pages_count = Column(Integer, default=0)
+    language = Column(String, nullable=False, default="ru", server_default="ru")
+    pages_count = Column(Integer, default=0, server_default="0")
     hash = Column(String)
     external_url = Column(String, nullable=True)
     logical_chapter_id = Column(Integer, ForeignKey("logical_chapters.id", ondelete="SET NULL"), nullable=True, index=True)
@@ -134,9 +134,9 @@ class SourceRelease(Base):
 class Genre(Base):
     __tablename__ = "genres"
 
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, nullable=False)
-    slug = Column(String, unique=True, nullable=False, index=True)
+    id = Column(Integer, primary_key=True)
+    name = Column(String, unique=True, nullable=False)
+    slug = Column(String, unique=True, nullable=False)
 
     titles = relationship("Title", secondary="title_genres", back_populates="genres")
 
@@ -150,7 +150,7 @@ class TitleGenre(Base):
 class Author(Base):
     __tablename__ = "authors"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     name = Column(String, nullable=False)
     role = Column(String)  # story, art, both
 
@@ -179,14 +179,14 @@ class TitleRelation(Base):
 class User(Base):
     __tablename__ = "users"
 
-    id = Column(Integer, primary_key=True, index=True)
-    username = Column(String, unique=True, index=True, nullable=False)
-    email = Column(String, unique=True, index=True, nullable=False)
+    id = Column(Integer, primary_key=True)
+    username = Column(String, unique=True, nullable=False)
+    email = Column(String, unique=True, nullable=False)
     hashed_password = Column(String, nullable=False)
     avatar = Column(String)
-    rating = Column(Integer, default=0)
-    is_active = Column(Boolean, default=True)
-    is_admin = Column(Boolean, default=False)
+    rating = Column(Integer, default=0, server_default="0")
+    is_active = Column(Boolean, default=True, server_default=sql_text("true"))
+    is_admin = Column(Boolean, default=False, server_default=sql_text("false"))
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -206,7 +206,7 @@ class RefreshSession(Base):
 
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    token_hash = Column(String(64), unique=True, nullable=False, index=True)
+    token_hash = Column(String(64), unique=True, nullable=False)
     expires_at = Column(DateTime(timezone=True), nullable=False)
     revoked_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
@@ -217,10 +217,10 @@ class RefreshSession(Base):
 class UserLibrary(Base):
     __tablename__ = "user_library"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     title_id = Column(Integer, ForeignKey("titles.id"), nullable=False)
-    status = Column(String, default="reading")  # reading, completed, on_hold, dropped, plan_to_read
+    status = Column(String, default="reading", server_default="reading")  # reading, completed, on_hold, dropped, plan_to_read
     score = Column(Integer, nullable=True)
     notes = Column(Text)
     reading_language = Column(String, nullable=False, default="ru", server_default="ru")
@@ -250,7 +250,7 @@ class UserFavorite(Base):
 class UserReadProgress(Base):
     __tablename__ = "user_read_progress"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     chapter_id = Column(Integer, ForeignKey("chapters.id"), nullable=False)
     read_at = Column(DateTime(timezone=True), server_default=func.now())
@@ -269,16 +269,16 @@ class Comment(Base):
         ),
     )
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     title_id = Column(Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=True)
     chapter_id = Column(Integer, ForeignKey("chapters.id", ondelete="CASCADE"), nullable=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     text = Column(Text, nullable=False)
     parent_id = Column(Integer, ForeignKey("comments.id"), nullable=True)
-    likes_count = Column(Integer, default=0)
-    dislikes_count = Column(Integer, default=0)
-    is_spoiler = Column(Boolean, default=False, nullable=False)
-    is_deleted = Column(Boolean, default=False, nullable=False)
+    likes_count = Column(Integer, default=0, server_default="0")
+    dislikes_count = Column(Integer, default=0, nullable=False, server_default="0")
+    is_spoiler = Column(Boolean, default=False, nullable=False, server_default=sql_text("false"))
+    is_deleted = Column(Boolean, default=False, nullable=False, server_default=sql_text("false"))
     edited_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -310,7 +310,7 @@ class UserRating(Base):
     __tablename__ = "user_ratings"
     __table_args__ = (UniqueConstraint("user_id", "title_id", name="uq_user_rating"),)
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     title_id = Column(Integer, ForeignKey("titles.id"), nullable=False)
     score = Column(Integer, nullable=False)
@@ -334,9 +334,9 @@ class Review(Base):
     rating = Column(Integer, nullable=False)
     heading = Column(String(200), nullable=True)
     body = Column(Text, nullable=False)
-    is_spoiler = Column(Boolean, default=False, nullable=False)
-    likes_count = Column(Integer, default=0, nullable=False)
-    is_deleted = Column(Boolean, default=False, nullable=False)
+    is_spoiler = Column(Boolean, default=False, nullable=False, server_default=sql_text("false"))
+    likes_count = Column(Integer, default=0, nullable=False, server_default="0")
+    is_deleted = Column(Boolean, default=False, nullable=False, server_default=sql_text("false"))
     edited_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
