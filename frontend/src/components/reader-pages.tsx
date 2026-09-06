@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "react-query";
 import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, ExternalLink, Languages, Library, List, MessageCircle, PanelLeftClose, PanelRightClose } from "lucide-react";
 import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
@@ -28,6 +28,7 @@ const readerMessages = {
     translatorMissing: "Команда перевода не указана", onlyAvailableLanguages: "Показаны только языки с доступными главами",
     readingInfo: "Информация о чтении", nextChapter: "Следующая глава", lastChapter: "Это последняя глава", collapsePanel: "Свернуть панель",
     expandInfo: "Развернуть информацию", previousChapter: "Предыдущая глава", pageAlt: "Страница {page} из {total}",
+    pageShort: "Стр.", goToPage: "Перейти к странице", pageNavigation: "Навигация по страницам",
     externalTitle: "Эта глава опубликована вне MangaDex", externalBody: "У главы нет страниц в читалке. Откройте официальный источник в новой вкладке — список глав останется здесь.",
     openExternal: "Открыть внешнюю главу", pagesUnavailableTitle: "Страницы сейчас недоступны", pagesUnavailable: "MangaDex не вернул страницы этой главы. Попробуйте обновить её позже.",
     chapterMissing: "Эта глава не найдена в сохранённом списке.", backToChapters: "Вернуться к главам", emptyTitle: "В этой главе нет страниц",
@@ -43,6 +44,7 @@ const readerMessages = {
     translatorMissing: "Translation group not specified", onlyAvailableLanguages: "Only languages with available chapters are shown",
     readingInfo: "Reading information", nextChapter: "Next chapter", lastChapter: "This is the latest chapter", collapsePanel: "Collapse panel",
     expandInfo: "Expand information", previousChapter: "Previous chapter", pageAlt: "Page {page} of {total}",
+    pageShort: "Page", goToPage: "Go to page", pageNavigation: "Page navigation",
     externalTitle: "This chapter is published outside MangaDex", externalBody: "This chapter has no pages in the reader. Open the official source in a new tab — the chapter list will remain here.",
     openExternal: "Open external chapter", pagesUnavailableTitle: "Pages are currently unavailable", pagesUnavailable: "MangaDex did not return pages for this chapter. Try refreshing it later.",
     chapterMissing: "This chapter was not found in the saved list.", backToChapters: "Back to chapters", emptyTitle: "This chapter has no pages",
@@ -79,6 +81,9 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     return message;
   };
   const [progress, setProgress] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageMenuOpen, setPageMenuOpen] = useState(false);
+  const pageRefs = useRef<(HTMLElement | null)[]>([]);
   const [signedIn, setSignedIn] = useState(false);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
@@ -196,6 +201,53 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     router.push(`/read/${titleId}/${chapterId}`);
   };
 
+  // Scrolling to a page rather than to an offset: the figure carries `scroll-mt`
+  // for the mobile header, so one rule decides where a page lands whether it was
+  // reached by the slider, by the keyboard or by a plain `#page-7` link.
+  const scrollToPage = useCallback((value: number) => {
+    const index = Math.min(Math.max(value, 1), pages.length) - 1;
+    const node = pageRefs.current[index];
+    if (!node) return;
+    setPage(index + 1);
+    node.scrollIntoView({ block: "start" });
+  }, [pages.length]);
+
+  // Which page the reader is on is decided by the middle band of the screen, not
+  // the top edge: a strip scrolls continuously, so the current page is the one
+  // crossing the centre, and a tall page stays current the whole way past.
+  useEffect(() => {
+    if (!pages.length || typeof IntersectionObserver === "undefined") return;
+    const visible = new Set<number>();
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const value = Number((entry.target as HTMLElement).dataset.page);
+        if (entry.isIntersecting) visible.add(value); else visible.delete(value);
+      }
+      // Two short pages can share the band; the upper one is the one being read.
+      if (visible.size) setPage(Math.min(...visible));
+    }, { rootMargin: "-45% 0px -45% 0px" });
+    for (const node of pageRefs.current.slice(0, pages.length)) if (node) observer.observe(node);
+    return () => observer.disconnect();
+  }, [currentChapter?.id, pages.length]);
+
+  // A chapter opens where the link says it does, so `#page-7` survives being
+  // shared or bookmarked. Anything else starts at the first page.
+  useEffect(() => {
+    setPageMenuOpen(false);
+    const requested = Number(/^#page-(\d+)$/.exec(window.location.hash)?.[1] ?? 1);
+    setPage(Math.min(Math.max(requested, 1), Math.max(pages.length, 1)));
+    if (requested > 1 && pages.length) window.requestAnimationFrame(() => scrollToPage(requested));
+  }, [currentChapter?.id, pages.length, scrollToPage]);
+
+  // `replaceState`, not a hash assignment: the address bar should name the page
+  // being read without turning every page of a chapter into a Back step.
+  useEffect(() => {
+    if (!pages.length) return;
+    const target = page > 1 ? `#page-${page}` : "";
+    if (window.location.hash === target) return;
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${target}`);
+  }, [page, pages.length]);
+
   useEffect(() => {
     const update = () => {
       const height = document.documentElement.scrollHeight - window.innerHeight;
@@ -207,14 +259,26 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
 
   useEffect(() => {
     const navigate = (event: KeyboardEvent) => {
+      // Escape is read before focus is: the page menu opens from a button, and the
+      // guard below would swallow the one key that is meant to close it.
+      if (event.key === "Escape" && pageMenuOpen) { setPageMenuOpen(false); return; }
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, select, textarea, button, a, [contenteditable='true']")) return;
       if (event.key === "ArrowLeft" && previousHref) router.push(previousHref);
       if (event.key === "ArrowRight" && nextHref) router.push(nextHref);
       if (event.key === "Escape") router.push(`/title/${titleId}`);
+      if (!pages.length) return;
+      // Sideways moves the chapter, up and down move the page: the axis matches the
+      // direction the thing being moved through actually runs.
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        scrollToPage(page + (event.key === "ArrowDown" ? 1 : -1));
+      }
+      if (event.key === "Home") { event.preventDefault(); scrollToPage(1); }
+      if (event.key === "End") { event.preventDefault(); scrollToPage(pages.length); }
     };
     window.addEventListener("keydown", navigate); return () => window.removeEventListener("keydown", navigate);
-  }, [nextHref, previousHref, router, titleId]);
+  }, [nextHref, page, pageMenuOpen, pages.length, previousHref, router, scrollToPage, titleId]);
 
   const chapterLink = (chapter: Chapter) => chapter.external_url || `/read/${titleId}/${chapter.id}`;
 
@@ -269,7 +333,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
         <div className="mx-auto w-full max-w-[900px] bg-[#d8c4a3] sm:px-5 sm:py-5 lg:px-8 lg:py-8">
           {currentChapter?.external_url ? <ReaderState icon={<ExternalLink className="h-9 w-9" />} title={t("externalTitle")} body={t("externalBody")}><a href={currentChapter.external_url} target="_blank" rel="noopener noreferrer" className="mt-8 inline-flex h-12 items-center gap-3 bg-[#b7352d] px-6 text-sm font-medium text-white hover:bg-[#c83c33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8e271f]">{t("openExternal")}<ExternalLink className="h-4 w-4" /></a></ReaderState>
           : pagesError ? <ReaderState icon={<BookOpen className="h-9 w-9" />} title={t("pagesUnavailableTitle")} body={t(pagesError)}><Link href={`/title/${titleId}`} className="mt-7 inline-flex h-11 items-center border border-[#6b5e4e] px-5 text-sm font-medium hover:bg-black/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8e271f]">{t("backToChapters")}</Link></ReaderState>
-          : pages.length ? <div className="flex flex-col gap-4 sm:gap-5">{pages.map((src, index) => <figure key={src} className="min-h-[35vh] overflow-hidden bg-[#eadfc8] sm:rounded-[10px] sm:border sm:border-[#b69c76] sm:p-3 sm:shadow-[0_10px_28px_rgba(63,43,23,.18)]"><img src={src} alt={t("pageAlt", { page: index + 1, total: pages.length })} className="block h-auto w-full" loading={index === 0 ? "eager" : "lazy"} decoding={index ? "async" : "sync"} /></figure>)}</div>
+          : pages.length ? <div className="flex flex-col gap-4 sm:gap-5">{pages.map((src, index) => <figure key={src} id={`page-${index + 1}`} data-page={index + 1} ref={(node) => { pageRefs.current[index] = node; }} className="min-h-[35vh] scroll-mt-14 overflow-hidden bg-[#eadfc8] xl:scroll-mt-0 sm:rounded-[10px] sm:border sm:border-[#b69c76] sm:p-3 sm:shadow-[0_10px_28px_rgba(63,43,23,.18)]"><img src={src} alt={t("pageAlt", { page: index + 1, total: pages.length })} className="block h-auto w-full" loading={index === 0 ? "eager" : "lazy"} decoding={index ? "async" : "sync"} /></figure>)}</div>
           : <ReaderState icon={<BookOpen className="h-9 w-9" />} title={t("emptyTitle")} body={t("emptyBody")}><Link href={`/title/${titleId}`} className="mt-7 inline-flex h-11 items-center border border-[#6b5e4e] px-5 text-sm font-medium hover:bg-black/5">{t("chaptersList")}</Link></ReaderState>}
         </div>
         {currentChapter && !currentChapter.external_url && <CommentsSection target={{ type: "chapter", id: currentChapter.id }} lazy tone="reader" />}
@@ -288,7 +352,29 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       </aside>
 
       <footer className={`fixed inset-x-0 bottom-0 z-50 h-[76px] border-t border-white/10 bg-[#090b0a]/95 px-4 transition-[left,right] xl:px-6 ${leftOpen ? "xl:left-[310px]" : "xl:left-16"} ${rightOpen ? "xl:right-[324px]" : "xl:right-16"}`}>
-        <div className="mx-auto flex h-full max-w-[900px] items-center gap-4"><NavButton href={previousHref} label={t("previousChapter")}><ArrowLeft className="h-4 w-4" /></NavButton><div className="min-w-0 flex-1"><div className="mb-2 flex items-center gap-2 text-xs text-[#9b978f]"><span className="truncate">{chapterLabel}<span className={sourcesInLanguage.length > 1 ? "hidden xl:inline" : undefined}> · {chapterLanguage}</span>{sourcesInLanguage.length > 1 && currentSource ? <span> · {sourceLabel(currentSource)}</span> : null}</span><span className="ml-auto shrink-0 tabular-nums">{progress}%</span></div><div className="h-1 bg-white/10"><div className="h-full bg-[#d33b31] transition-[width]" style={{ width: `${progress}%` }} /></div></div><NavButton href={nextHref} label={t("nextChapter")}><ArrowRight className="h-4 w-4" /></NavButton></div>
+        {pageMenuOpen && pages.length > 0 && <>
+          <button type="button" tabIndex={-1} aria-hidden onClick={() => setPageMenuOpen(false)} className="fixed inset-0 z-40 cursor-default" />
+          <nav className="absolute bottom-full right-0 z-50 max-h-[50vh] w-full overflow-y-auto border-t border-white/10 bg-[#0b0d0c] p-3 shadow-[0_-18px_36px_rgba(0,0,0,.5)] xl:w-[420px] xl:border xl:border-white/10" aria-label={t("pageNavigation")}>
+            <p className="px-1 pb-2 text-xs text-[#77746f]">{t("goToPage")}</p>
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(2.75rem,1fr))] gap-1.5">
+              {pages.map((_, index) => {
+                const value = index + 1;
+                const active = value === page;
+                return <button key={value} type="button" onClick={() => { scrollToPage(value); setPageMenuOpen(false); }} aria-current={active ? "true" : undefined} className={`h-11 text-sm tabular-nums focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31] ${active ? "bg-[#351512] text-[#f05a50]" : "bg-white/[0.04] text-[#b8b3aa] hover:bg-white/[0.09] hover:text-white"}`}>{value}</button>;
+              })}
+            </div>
+          </nav>
+        </>}
+        <div className="mx-auto flex h-full max-w-[900px] items-center gap-4"><NavButton href={previousHref} label={t("previousChapter")}><ArrowLeft className="h-4 w-4" /></NavButton><div className="min-w-0 flex-1"><div className="mb-2 flex items-center gap-2 text-xs text-[#9b978f]"><span className="truncate">{chapterLabel}<span className={sourcesInLanguage.length > 1 ? "hidden xl:inline" : undefined}> · {chapterLanguage}</span>{sourcesInLanguage.length > 1 && currentSource ? <span> · {sourceLabel(currentSource)}</span> : null}</span>{pages.length
+          ? <button type="button" onClick={() => setPageMenuOpen(!pageMenuOpen)} aria-expanded={pageMenuOpen} aria-haspopup="true" className="ml-auto flex shrink-0 items-center gap-1 tabular-nums text-[#d8d3ca] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]">{t("pageShort")} {page}<span className="text-[#77746f]">/ {pages.length}</span></button>
+          : <span className="ml-auto shrink-0 tabular-nums">{progress}%</span>}</div>
+          {/* Two readings of one bar, and they agree: the fill is how far the strip
+              has been scrolled, the handle is which page that lands on. The input is
+              transparent and sits over the bar, so the control the reader drags is
+              the progress bar they were already watching. */}
+          <div className="relative"><div className="h-1 bg-white/10"><div className="h-full bg-[#d33b31] transition-[width]" style={{ width: `${progress}%` }} /></div>
+            {pages.length > 1 && <input type="range" min={1} max={pages.length} step={1} value={page} onChange={(event) => scrollToPage(Number(event.target.value))} aria-label={t("goToPage")} aria-valuetext={t("pageAlt", { page, total: pages.length })} className="absolute inset-x-0 -top-3 h-7 w-full cursor-pointer appearance-none bg-transparent focus:outline-none [&::-webkit-slider-runnable-track]:h-7 [&::-webkit-slider-runnable-track]:bg-transparent [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-[#090b0a] [&::-webkit-slider-thumb]:bg-[#e8dfcf] [&::-moz-range-track]:h-7 [&::-moz-range-track]:bg-transparent [&::-moz-range-thumb]:h-3.5 [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:appearance-none [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-[#090b0a] [&::-moz-range-thumb]:bg-[#e8dfcf] focus-visible:[&::-webkit-slider-thumb]:ring-2 focus-visible:[&::-webkit-slider-thumb]:ring-[#d33b31] focus-visible:[&::-moz-range-thumb]:ring-2 focus-visible:[&::-moz-range-thumb]:ring-[#d33b31]" />}
+          </div></div><NavButton href={nextHref} label={t("nextChapter")}><ArrowRight className="h-4 w-4" /></NavButton></div>
       </footer>
     </div>
   );
