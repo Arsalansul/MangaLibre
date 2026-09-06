@@ -28,7 +28,7 @@ const readerMessages = {
     translatorMissing: "Команда перевода не указана", onlyAvailableLanguages: "Показаны только языки с доступными главами",
     readingInfo: "Информация о чтении", nextChapter: "Следующая глава", lastChapter: "Это последняя глава", collapsePanel: "Свернуть панель",
     expandInfo: "Развернуть информацию", previousChapter: "Предыдущая глава", pageAlt: "Страница {page} из {total}",
-    pageShort: "Стр.", goToPage: "Перейти к странице", pageNavigation: "Навигация по страницам",
+    pageShort: "Стр.", goToPage: "Перейти к странице",
     externalTitle: "Эта глава опубликована вне MangaDex", externalBody: "У главы нет страниц в читалке. Откройте официальный источник в новой вкладке — список глав останется здесь.",
     openExternal: "Открыть внешнюю главу", pagesUnavailableTitle: "Страницы сейчас недоступны", pagesUnavailable: "MangaDex не вернул страницы этой главы. Попробуйте обновить её позже.",
     chapterMissing: "Эта глава не найдена в сохранённом списке.", backToChapters: "Вернуться к главам", emptyTitle: "В этой главе нет страниц",
@@ -44,7 +44,7 @@ const readerMessages = {
     translatorMissing: "Translation group not specified", onlyAvailableLanguages: "Only languages with available chapters are shown",
     readingInfo: "Reading information", nextChapter: "Next chapter", lastChapter: "This is the latest chapter", collapsePanel: "Collapse panel",
     expandInfo: "Expand information", previousChapter: "Previous chapter", pageAlt: "Page {page} of {total}",
-    pageShort: "Page", goToPage: "Go to page", pageNavigation: "Page navigation",
+    pageShort: "Page", goToPage: "Go to page",
     externalTitle: "This chapter is published outside MangaDex", externalBody: "This chapter has no pages in the reader. Open the official source in a new tab — the chapter list will remain here.",
     openExternal: "Open external chapter", pagesUnavailableTitle: "Pages are currently unavailable", pagesUnavailable: "MangaDex did not return pages for this chapter. Try refreshing it later.",
     chapterMissing: "This chapter was not found in the saved list.", backToChapters: "Back to chapters", emptyTitle: "This chapter has no pages",
@@ -82,7 +82,6 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   };
   const [progress, setProgress] = useState(0);
   const [page, setPage] = useState(1);
-  const [pageMenuOpen, setPageMenuOpen] = useState(false);
   const pageRefs = useRef<(HTMLElement | null)[]>([]);
   const [signedIn, setSignedIn] = useState(false);
   const [leftOpen, setLeftOpen] = useState(true);
@@ -233,7 +232,6 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   // A chapter opens where the link says it does, so `#page-7` survives being
   // shared or bookmarked. Anything else starts at the first page.
   useEffect(() => {
-    setPageMenuOpen(false);
     const requested = Number(/^#page-(\d+)$/.exec(window.location.hash)?.[1] ?? 1);
     setPage(Math.min(Math.max(requested, 1), Math.max(pages.length, 1)));
     if (requested > 1 && pages.length) window.requestAnimationFrame(() => scrollToPage(requested));
@@ -248,20 +246,36 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${target}`);
   }, [page, pages.length]);
 
+  // Measured against the pages, not the document height: images load as the strip
+  // is scrolled, so the document grows underneath a reader who has not moved and a
+  // bar divided by its height walks backwards on every image that arrives. How many
+  // pages the chapter has is known before the first one of them is fetched.
   useEffect(() => {
     const update = () => {
-      const height = document.documentElement.scrollHeight - window.innerHeight;
-      setProgress(height > 0 ? Math.min(100, Math.round(window.scrollY / height * 100)) : 100);
+      const node = pages.length ? pageRefs.current[page - 1] : null;
+      if (!node) {
+        const height = document.documentElement.scrollHeight - window.innerHeight;
+        setProgress(height > 0 ? Math.min(100, Math.round(window.scrollY / height * 100)) : 100);
+        return;
+      }
+      const rect = node.getBoundingClientRect();
+      // The line a jumped-to page lands on, read off the element itself so the
+      // resting place and the measurement cannot drift apart.
+      const offset = Number.parseFloat(window.getComputedStyle(node).scrollMarginTop) || 0;
+      const within = rect.height > 0 ? Math.min(Math.max((offset - rect.top) / rect.height, 0), 1) : 0;
+      // The foot of the strip is the last page even when the band still sits on an
+      // earlier one: several short pages share the final screen, and a chapter that
+      // will not scroll any further has been read to its end.
+      const ended = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4;
+      if (ended) setPage(pages.length);
+      setProgress(ended ? 100 : Math.round((page - 1 + within) / pages.length * 100));
     };
     update(); window.addEventListener("scroll", update, { passive: true });
     return () => window.removeEventListener("scroll", update);
-  }, [pages.length]);
+  }, [page, pages.length]);
 
   useEffect(() => {
     const navigate = (event: KeyboardEvent) => {
-      // Escape is read before focus is: the page menu opens from a button, and the
-      // guard below would swallow the one key that is meant to close it.
-      if (event.key === "Escape" && pageMenuOpen) { setPageMenuOpen(false); return; }
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, select, textarea, button, a, [contenteditable='true']")) return;
       if (event.key === "ArrowLeft" && previousHref) router.push(previousHref);
@@ -278,7 +292,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       if (event.key === "End") { event.preventDefault(); scrollToPage(pages.length); }
     };
     window.addEventListener("keydown", navigate); return () => window.removeEventListener("keydown", navigate);
-  }, [nextHref, page, pageMenuOpen, pages.length, previousHref, router, scrollToPage, titleId]);
+  }, [nextHref, page, pages.length, previousHref, router, scrollToPage, titleId]);
 
   const chapterLink = (chapter: Chapter) => chapter.external_url || `/read/${titleId}/${chapter.id}`;
 
@@ -352,21 +366,8 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       </aside>
 
       <footer className={`fixed inset-x-0 bottom-0 z-50 h-[76px] border-t border-white/10 bg-[#090b0a]/95 px-4 transition-[left,right] xl:px-6 ${leftOpen ? "xl:left-[310px]" : "xl:left-16"} ${rightOpen ? "xl:right-[324px]" : "xl:right-16"}`}>
-        {pageMenuOpen && pages.length > 0 && <>
-          <button type="button" tabIndex={-1} aria-hidden onClick={() => setPageMenuOpen(false)} className="fixed inset-0 z-40 cursor-default" />
-          <nav className="absolute bottom-full right-0 z-50 max-h-[50vh] w-full overflow-y-auto border-t border-white/10 bg-[#0b0d0c] p-3 shadow-[0_-18px_36px_rgba(0,0,0,.5)] xl:w-[420px] xl:border xl:border-white/10" aria-label={t("pageNavigation")}>
-            <p className="px-1 pb-2 text-xs text-[#77746f]">{t("goToPage")}</p>
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(2.75rem,1fr))] gap-1.5">
-              {pages.map((_, index) => {
-                const value = index + 1;
-                const active = value === page;
-                return <button key={value} type="button" onClick={() => { scrollToPage(value); setPageMenuOpen(false); }} aria-current={active ? "true" : undefined} className={`h-11 text-sm tabular-nums focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31] ${active ? "bg-[#351512] text-[#f05a50]" : "bg-white/[0.04] text-[#b8b3aa] hover:bg-white/[0.09] hover:text-white"}`}>{value}</button>;
-              })}
-            </div>
-          </nav>
-        </>}
         <div className="mx-auto flex h-full max-w-[900px] items-center gap-4"><NavButton href={previousHref} label={t("previousChapter")}><ArrowLeft className="h-4 w-4" /></NavButton><div className="min-w-0 flex-1"><div className="mb-2 flex items-center gap-2 text-xs text-[#9b978f]"><span className="truncate">{chapterLabel}<span className={sourcesInLanguage.length > 1 ? "hidden xl:inline" : undefined}> · {chapterLanguage}</span>{sourcesInLanguage.length > 1 && currentSource ? <span> · {sourceLabel(currentSource)}</span> : null}</span>{pages.length
-          ? <button type="button" onClick={() => setPageMenuOpen(!pageMenuOpen)} aria-expanded={pageMenuOpen} aria-haspopup="true" className="ml-auto flex shrink-0 items-center gap-1 tabular-nums text-[#d8d3ca] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]">{t("pageShort")} {page}<span className="text-[#77746f]">/ {pages.length}</span></button>
+          ? <span className="ml-auto flex shrink-0 items-center gap-1 tabular-nums text-[#d8d3ca]">{t("pageShort")} {page}<span className="text-[#77746f]">/ {pages.length}</span></span>
           : <span className="ml-auto shrink-0 tabular-nums">{progress}%</span>}</div>
           {/* Two readings of one bar, and they agree: the fill is how far the strip
               has been scrolled, the handle is which page that lands on. The input is
