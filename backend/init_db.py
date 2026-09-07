@@ -228,6 +228,67 @@ async def create_tables():
             WHERE title.id = aggregates.title_id
               AND title.chapter_counts_by_language::jsonb = '{}'::jsonb
         """))
+        # Translation teams hosting their own chapters here. Spelled out rather
+        # than left to create_all so an existing Docker volume upgrades in place.
+        await conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS teams (
+                id SERIAL PRIMARY KEY,
+                slug VARCHAR NOT NULL UNIQUE,
+                name VARCHAR NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                avatar_url VARCHAR,
+                banner_url VARCHAR,
+                is_verified BOOLEAN NOT NULL DEFAULT false,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+        """))
+        await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_teams_slug ON teams (slug)"))
+        await conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS team_links (
+                id SERIAL PRIMARY KEY,
+                team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+                kind VARCHAR NOT NULL,
+                url VARCHAR NOT NULL,
+                label VARCHAR,
+                position INTEGER NOT NULL DEFAULT 0
+            )
+        """))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_team_links_team_id ON team_links (team_id)"))
+        await conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS team_members (
+                id SERIAL PRIMARY KEY,
+                team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                role VARCHAR NOT NULL DEFAULT 'editor',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                CONSTRAINT uq_team_member UNIQUE (team_id, user_id)
+            )
+        """))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_team_members_team_id ON team_members (team_id)"))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_team_members_user_id ON team_members (user_id)"))
+        await conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS chapter_pages (
+                id SERIAL PRIMARY KEY,
+                release_id INTEGER NOT NULL REFERENCES source_releases(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                storage_key VARCHAR NOT NULL,
+                content_hash VARCHAR(64) NOT NULL,
+                content_type VARCHAR NOT NULL,
+                byte_size INTEGER NOT NULL,
+                width INTEGER NOT NULL,
+                height INTEGER NOT NULL,
+                CONSTRAINT uq_chapter_page_position UNIQUE (release_id, position)
+            )
+        """))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_chapter_pages_release_id ON chapter_pages (release_id)"))
+        await conn.execute(text(
+            "ALTER TABLE source_releases ADD COLUMN IF NOT EXISTS "
+            "team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL"
+        ))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_source_releases_team_id ON source_releases (team_id)"
+        ))
     logger.info("Таблицы созданы")
 
 

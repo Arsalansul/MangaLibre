@@ -1,0 +1,643 @@
+"""Everything a translation team does on this site.
+
+Two audiences share the router: the public team page, which anyone may read, and
+the team's own upload area, which only its members may touch. The split is the
+`require_team_member` dependency and nothing else.
+
+Uploaded chapters are ordinary `source_key='local'` releases, so nothing here
+teaches the reader, the source picker or read progress that some chapters are
+ours -- the `local` provider does all of that, and this module only feeds it.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import re
+import uuid
+from pathlib import PurePosixPath
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from PIL import Image, UnidentifiedImageError
+from sqlalchemy import delete as sql_delete, func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.config import Settings, get_settings
+from app.core.team_auth import get_team_by_slug, require_team_member
+from app.database.session import get_db
+from app.models.models import (
+    ChapterPage,
+    LogicalChapter,
+    SourceRelease,
+    SourceTitleMapping,
+    Team,
+    TeamLink,
+    Title,
+)
+from app.schemas.schemas import (
+    ChapterPagePublic,
+    PageOrderRequest,
+    TeamLinkInput,
+    TeamLinkPublic,
+    TeamListResponse,
+    TeamPublic,
+    TeamReleaseListResponse,
+    TeamReleaseResponse,
+    TeamReleaseUpdate,
+    TeamUpdate,
+    TitleListResponse,
+)
+from app.services.chapter_providers.local import SOURCE_KEY
+from app.services.storage import LocalDiskStorage, StorageBackend, get_storage
+from app.services.upload_service import UploadRejected, ingest_chapter_archive
+
+# Imported rather than reimplemented: the loose-image route has to apply exactly
+# the same rules as the archive route, and two copies of image validation would
+# drift the moment one of them is fixed.
+from app.services.upload_service import _inspect, _storage_key  # noqa: PLC2701
+
+router = APIRouter()
+
+TITLE_LOAD_OPTIONS = (selectinload(Title.genres), selectinload(Title.authors))
+_AVATAR_KINDS = ("avatar", "banner")
+_MAX_TEAM_IMAGE_BYTES = 5 * 1024 * 1024
+_IMAGE_SUFFIXES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}
+# Mirrors the pattern the page-bytes router will accept back.
+TEAM_IMAGE_FILENAME = re.compile(r"^[0-9a-f]{16}\.(jpg|png|webp|gif)$")
+
+
+# ─── stats ───
+
+async def _team_stats(db: AsyncSession, team_ids: list[int]) -> dict[int, tuple[int, int]]:
+    """Titles and chapters a team has uploaded, counted over its releases."""
+    if not team_ids:
+        return {}
+    rows = (await db.execute(
+        select(
+            SourceRelease.team_id,
+            func.count(func.distinct(LogicalChapter.title_id)),
+            func.count(SourceRelease.id),
+        )
+        .join(LogicalChapter, LogicalChapter.id == SourceRelease.logical_chapter_id)
+        .where(SourceRelease.team_id.in_(team_ids))
+        .group_by(SourceRelease.team_id)
+    )).all()
+    return {team_id: (titles, chapters) for team_id, titles, chapters in rows}
+
+
+def _team_public(team: Team, stats: tuple[int, int]) -> TeamPublic:
+    titles_count, chapters_count = stats
+    return TeamPublic(
+        id=team.id,
+        slug=team.slug,
+        name=team.name,
+        description=team.description or "",
+        avatar_url=team.avatar_url,
+        banner_url=team.banner_url,
+        is_verified=team.is_verified,
+        links=[TeamLinkPublic.model_validate(link) for link in team.links],
+        titles_count=titles_count,
+        chapters_count=chapters_count,
+    )
+
+
+async def _team_response(db: AsyncSession, team: Team) -> TeamPublic:
+    # Re-read rather than trust the instance in hand: a write may have replaced
+    # the link rows the caller loaded before it.
+    fresh = await db.scalar(
+        select(Team).where(Team.id == team.id).options(selectinload(Team.links))
+    )
+    stats = await _team_stats(db, [team.id])
+    return _team_public(fresh or team, stats.get(team.id, (0, 0)))
+
+
+# ─── public ───
+
+@router.get("", response_model=TeamListResponse)
+@router.get("/", response_model=TeamListResponse, include_in_schema=False)
+async def list_teams(
+    page: int = Query(1, ge=1),
+    per_page: int = Query(24, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+):
+    total = await db.scalar(select(func.count(Team.id))) or 0
+    teams = (await db.scalars(
+        select(Team)
+        .options(selectinload(Team.links))
+        # Verified teams first: the list is a directory, and the ones the site
+        # vouches for are the ones a reader is looking for.
+        .order_by(Team.is_verified.desc(), Team.name)
+        .offset((page - 1) * per_page)
+        .limit(per_page)
+    )).all()
+    stats = await _team_stats(db, [team.id for team in teams])
+    return TeamListResponse(
+        total=total,
+        items=[_team_public(team, stats.get(team.id, (0, 0))) for team in teams],
+    )
+
+
+@router.get("/{slug}", response_model=TeamPublic)
+async def get_team(
+    team: Team = Depends(get_team_by_slug),
+    db: AsyncSession = Depends(get_db),
+):
+    return await _team_response(db, team)
+
+
+@router.get("/{slug}/titles", response_model=TitleListResponse)
+async def list_team_titles(
+    page: int = Query(1, ge=1),
+    per_page: int = Query(24, ge=1, le=100),
+    team: Team = Depends(get_team_by_slug),
+    db: AsyncSession = Depends(get_db),
+):
+    """The titles this team has uploaded to, newest contribution first."""
+    contributed = (
+        select(
+            LogicalChapter.title_id.label("title_id"),
+            func.max(SourceRelease.id).label("latest_release_id"),
+        )
+        .join(SourceRelease, SourceRelease.logical_chapter_id == LogicalChapter.id)
+        .where(SourceRelease.team_id == team.id)
+        .group_by(LogicalChapter.title_id)
+        .subquery()
+    )
+    total = await db.scalar(select(func.count()).select_from(contributed)) or 0
+    titles = (await db.scalars(
+        select(Title)
+        .join(contributed, contributed.c.title_id == Title.id)
+        .options(*TITLE_LOAD_OPTIONS)
+        .order_by(contributed.c.latest_release_id.desc())
+        .offset((page - 1) * per_page)
+        .limit(per_page)
+    )).all()
+    return TitleListResponse(total=total, items=list(titles))
+
+
+# ─── team profile ───
+
+@router.patch("/{slug}", response_model=TeamPublic)
+async def update_team(
+    payload: TeamUpdate,
+    team: Team = Depends(require_team_member),
+    db: AsyncSession = Depends(get_db),
+):
+    if payload.name is not None:
+        team.name = payload.name.strip()
+    if payload.description is not None:
+        team.description = payload.description.strip()
+    await db.commit()
+    return await _team_response(db, team)
+
+
+@router.put("/{slug}/links", response_model=list[TeamLinkPublic])
+async def replace_team_links(
+    payload: list[TeamLinkInput],
+    team: Team = Depends(require_team_member),
+    db: AsyncSession = Depends(get_db),
+):
+    """The editor hands back the final list, so the whole set is replaced."""
+    if len(payload) > 20:
+        raise HTTPException(status_code=400, detail="Слишком много ссылок")
+    await db.execute(sql_delete(TeamLink).where(TeamLink.team_id == team.id))
+    links = [
+        TeamLink(team_id=team.id, kind=item.kind, url=item.url, label=item.label, position=position)
+        for position, item in enumerate(payload)
+    ]
+    db.add_all(links)
+    await db.commit()
+    return [TeamLinkPublic.model_validate(link) for link in links]
+
+
+def _team_image_url(
+    storage: StorageBackend,
+    team_id: int,
+    kind: str,
+    key: str,
+    filename: str,
+) -> str:
+    """Local disk serves these back through the API; S3 serves them itself.
+
+    The storage protocol's `public_url` only knows how to address a page row, so
+    a team image cannot go through it on the local backend.
+    """
+    if isinstance(storage, LocalDiskStorage):
+        return f"{storage.public_origin}/api/uploads/teams/{team_id}/{kind}/{filename}"
+    return storage.public_url(key, content_hash=filename.split(".")[0], page_id=0)
+
+
+def team_image_key(team_id: int, kind: str, filename: str) -> str:
+    return f"teams/{team_id}/{kind}-{filename}"
+
+
+async def _store_team_image(
+    db: AsyncSession,
+    storage: StorageBackend,
+    team: Team,
+    kind: str,
+    file: UploadFile,
+) -> str:
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Файл пуст")
+    if len(data) > _MAX_TEAM_IMAGE_BYTES:
+        raise HTTPException(status_code=400, detail="Изображение больше 5 МБ")
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            image_format = (image.format or "").upper()
+            image.verify()
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError) as exc:
+        raise HTTPException(status_code=400, detail="Не удалось прочитать изображение") from exc
+    content_type = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp", "GIF": "image/gif"}.get(image_format)
+    if content_type is None:
+        raise HTTPException(status_code=400, detail="Неподдерживаемый формат изображения")
+
+    filename = f"{hashlib.sha256(data).hexdigest()[:16]}{_IMAGE_SUFFIXES[content_type]}"
+    key = team_image_key(team.id, kind, filename)
+    await storage.put(key, data, content_type)
+
+    previous = _previous_image_key(team, kind)
+    setattr(team, f"{kind}_url", _team_image_url(storage, team.id, kind, key, filename))
+    await db.commit()
+    if previous and previous != key:
+        # After the commit: a replaced image nobody points at any more is worth
+        # reclaiming, but not at the risk of deleting the one still in the row.
+        await storage.delete([previous])
+    return getattr(team, f"{kind}_url")
+
+
+def _previous_image_key(team: Team, kind: str) -> str | None:
+    current = getattr(team, f"{kind}_url") or ""
+    filename = current.rsplit("/", 1)[-1]
+    if not TEAM_IMAGE_FILENAME.match(filename):
+        return None
+    return team_image_key(team.id, kind, filename)
+
+
+@router.post("/{slug}/avatar")
+async def upload_team_avatar(
+    file: UploadFile = File(...),
+    team: Team = Depends(require_team_member),
+    db: AsyncSession = Depends(get_db),
+    storage: StorageBackend = Depends(get_storage),
+):
+    return {"avatar_url": await _store_team_image(db, storage, team, "avatar", file)}
+
+
+@router.post("/{slug}/banner")
+async def upload_team_banner(
+    file: UploadFile = File(...),
+    team: Team = Depends(require_team_member),
+    db: AsyncSession = Depends(get_db),
+    storage: StorageBackend = Depends(get_storage),
+):
+    return {"banner_url": await _store_team_image(db, storage, team, "banner", file)}
+
+
+# ─── uploads ───
+
+def _release_response(release: SourceRelease, logical: LogicalChapter, title: Title) -> TeamReleaseResponse:
+    return TeamReleaseResponse(
+        release_id=release.id,
+        title_id=title.id,
+        title_name=title.title,
+        title_cover=title.cover_image,
+        chapter_number=logical.chapter_number,
+        volume_number=logical.volume_number or None,
+        name=release.name,
+        language=release.language,
+        pages_count=release.pages_count,
+        is_available=release.is_available,
+        created_at=release.created_at,
+        updated_at=release.updated_at,
+    )
+
+
+async def _load_release(db: AsyncSession, team: Team, release_id: int) -> tuple[SourceRelease, LogicalChapter, Title]:
+    """A release another team owns is 404 -- confirming it exists is not ours to do."""
+    row = (await db.execute(
+        select(SourceRelease, LogicalChapter, Title)
+        .join(LogicalChapter, LogicalChapter.id == SourceRelease.logical_chapter_id)
+        .join(Title, Title.id == LogicalChapter.title_id)
+        .where(SourceRelease.id == release_id, SourceRelease.team_id == team.id)
+    )).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Глава не найдена")
+    return row
+
+
+async def _logical_chapter_for(db: AsyncSession, title_id: int, chapter_number: str) -> LogicalChapter:
+    logical = await db.scalar(
+        select(LogicalChapter).where(
+            LogicalChapter.title_id == title_id,
+            LogicalChapter.chapter_number == chapter_number,
+        )
+    )
+    if logical is None:
+        logical = LogicalChapter(title_id=title_id, chapter_number=chapter_number, volume_number="")
+        db.add(logical)
+        await db.flush()
+    return logical
+
+
+@router.get("/{slug}/uploads", response_model=TeamReleaseListResponse)
+async def list_team_uploads(
+    title_id: int | None = Query(None),
+    page: int = Query(1, ge=1),
+    per_page: int = Query(30, ge=1, le=100),
+    team: Team = Depends(require_team_member),
+    db: AsyncSession = Depends(get_db),
+):
+    query = (
+        select(SourceRelease, LogicalChapter, Title)
+        .join(LogicalChapter, LogicalChapter.id == SourceRelease.logical_chapter_id)
+        .join(Title, Title.id == LogicalChapter.title_id)
+        .where(SourceRelease.team_id == team.id)
+    )
+    count_query = (
+        select(func.count(SourceRelease.id))
+        .join(LogicalChapter, LogicalChapter.id == SourceRelease.logical_chapter_id)
+        .where(SourceRelease.team_id == team.id)
+    )
+    if title_id is not None:
+        query = query.where(LogicalChapter.title_id == title_id)
+        count_query = count_query.where(LogicalChapter.title_id == title_id)
+
+    total = await db.scalar(count_query) or 0
+    rows = (await db.execute(
+        query.order_by(SourceRelease.id.desc()).offset((page - 1) * per_page).limit(per_page)
+    )).all()
+    return TeamReleaseListResponse(
+        total=total,
+        items=[_release_response(release, logical, title) for release, logical, title in rows],
+    )
+
+
+@router.post("/{slug}/uploads", status_code=status.HTTP_201_CREATED)
+async def upload_chapter(
+    file: UploadFile = File(...),
+    title_id: int = Form(...),
+    chapter_number: str = Form(..., min_length=1, max_length=32),
+    language: str = Form(..., pattern="^(ru|en|ja|ko|zh)$"),
+    volume_number: str | None = Form(None, max_length=32),
+    name: str | None = Form(None, max_length=200),
+    team: Team = Depends(require_team_member),
+    db: AsyncSession = Depends(get_db),
+    storage: StorageBackend = Depends(get_storage),
+    settings: Settings = Depends(get_settings),
+):
+    title = await db.get(Title, title_id)
+    if title is None:
+        raise HTTPException(status_code=404, detail="Тайтл не найден")
+
+    logical = await _logical_chapter_for(db, title_id, chapter_number.strip())
+    if volume_number and not logical.volume_number:
+        logical.volume_number = volume_number.strip()
+
+    release = SourceRelease(
+        logical_chapter_id=logical.id,
+        source_key=SOURCE_KEY,
+        source_chapter_id=uuid.uuid4().hex,
+        language=language,
+        # The credit the reader sees under the chapter. The local provider passes
+        # this field through untouched, so it has to be right at upload time.
+        translator=team.name,
+        name=(name or "").strip() or None,
+        team_id=team.id,
+        is_available=True,
+    )
+    db.add(release)
+    await db.flush()
+
+    await _ensure_local_mapping(db, title_id)
+
+    try:
+        pages = await ingest_chapter_archive(
+            db, release, await file.read(), storage=storage, settings=settings
+        )
+    except UploadRejected as exc:
+        await db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    await db.commit()
+    return {"release_id": release.id, "pages_count": len(pages)}
+
+
+async def _ensure_local_mapping(db: AsyncSession, title_id: int) -> None:
+    """The provider finds a title through this row, so the first upload creates it."""
+    existing = await db.scalar(
+        select(SourceTitleMapping.id).where(
+            SourceTitleMapping.title_id == title_id,
+            SourceTitleMapping.source_key == SOURCE_KEY,
+        )
+    )
+    if existing is None:
+        db.add(SourceTitleMapping(
+            title_id=title_id,
+            source_key=SOURCE_KEY,
+            source_title_id=str(title_id),
+            confirmed=True,
+        ))
+        await db.flush()
+
+
+@router.patch("/{slug}/uploads/{release_id}", response_model=TeamReleaseResponse)
+async def update_release(
+    release_id: int,
+    payload: TeamReleaseUpdate,
+    team: Team = Depends(require_team_member),
+    db: AsyncSession = Depends(get_db),
+):
+    release, logical, title = await _load_release(db, team, release_id)
+
+    if payload.chapter_number is not None and payload.chapter_number.strip() != logical.chapter_number:
+        # The logical chapter is the identity every source shares, so a renumber
+        # moves the release to another one. The old one stays: other sources may
+        # still hang off it, and read progress is recorded against it.
+        logical = await _logical_chapter_for(db, title.id, payload.chapter_number.strip())
+        release.logical_chapter_id = logical.id
+    if payload.volume_number is not None:
+        logical.volume_number = payload.volume_number.strip()
+    if payload.name is not None:
+        release.name = payload.name.strip() or None
+    if payload.language is not None:
+        release.language = payload.language
+    if payload.is_available is not None:
+        release.is_available = payload.is_available
+
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Такая глава уже загружена") from exc
+    await db.refresh(release)
+    await db.refresh(logical)
+    return _release_response(release, logical, title)
+
+
+@router.delete("/{slug}/uploads/{release_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_release(
+    release_id: int,
+    team: Team = Depends(require_team_member),
+    db: AsyncSession = Depends(get_db),
+    storage: StorageBackend = Depends(get_storage),
+):
+    release, _, _ = await _load_release(db, team, release_id)
+    keys = list(await db.scalars(
+        select(ChapterPage.storage_key).where(ChapterPage.release_id == release.id)
+    ))
+    await db.delete(release)
+    await db.commit()
+    # Objects go after the rows: the other order can leave rows serving pages
+    # that no longer exist, which is worse than bytes nobody points at.
+    if keys:
+        await storage.delete(keys)
+    return None
+
+
+# ─── pages ───
+
+def _pages_response(pages: list[ChapterPage], storage: StorageBackend) -> list[ChapterPagePublic]:
+    return [
+        ChapterPagePublic(
+            id=page.id,
+            position=page.position,
+            url=storage.public_url(page.storage_key, content_hash=page.content_hash, page_id=page.id),
+            width=page.width,
+            height=page.height,
+        )
+        for page in sorted(pages, key=lambda page: page.position)
+    ]
+
+
+async def _release_pages(db: AsyncSession, release_id: int) -> list[ChapterPage]:
+    return list(await db.scalars(
+        select(ChapterPage).where(ChapterPage.release_id == release_id).order_by(ChapterPage.position)
+    ))
+
+
+async def _repack(db: AsyncSession, release: SourceRelease, ordered: list[ChapterPage]) -> None:
+    """Renumber 0..n-1 without tripping the (release_id, position) constraint.
+
+    Positions are parked out of the way first: assigning them in place would
+    collide with a row that still holds the number being handed out.
+    """
+    for offset, page in enumerate(ordered):
+        page.position = -1 - offset
+    await db.flush()
+    for position, page in enumerate(ordered):
+        page.position = position
+    # The reader's progress bar counts against pages_count, so it moves with them.
+    release.pages_count = len(ordered)
+    await db.flush()
+
+
+@router.get("/{slug}/uploads/{release_id}/pages", response_model=list[ChapterPagePublic])
+async def list_release_pages(
+    release_id: int,
+    team: Team = Depends(require_team_member),
+    db: AsyncSession = Depends(get_db),
+    storage: StorageBackend = Depends(get_storage),
+):
+    release, _, _ = await _load_release(db, team, release_id)
+    return _pages_response(await _release_pages(db, release.id), storage)
+
+
+@router.post("/{slug}/uploads/{release_id}/pages", response_model=list[ChapterPagePublic])
+async def add_release_pages(
+    release_id: int,
+    files: list[UploadFile] = File(...),
+    team: Team = Depends(require_team_member),
+    db: AsyncSession = Depends(get_db),
+    storage: StorageBackend = Depends(get_storage),
+    settings: Settings = Depends(get_settings),
+):
+    """Loose images, appended after the last page -- the fix for a missing page."""
+    release, _, _ = await _load_release(db, team, release_id)
+    existing = await _release_pages(db, release.id)
+    if len(existing) + len(files) > settings.MAX_UPLOAD_PAGES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"В главе не может быть больше {settings.MAX_UPLOAD_PAGES} страниц",
+        )
+
+    added: list[ChapterPage] = []
+    position = len(existing)
+    for upload in files:
+        data = await upload.read()
+        if len(data) > settings.MAX_UPLOAD_PAGE_BYTES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Страница больше {settings.MAX_UPLOAD_PAGE_BYTES // (1024 * 1024)} МБ",
+            )
+        filename = upload.filename or f"page-{position}"
+        if PurePosixPath(filename).suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
+            raise HTTPException(status_code=400, detail=f"«{filename}» — не изображение поддерживаемого формата")
+        try:
+            content_type, width, height = _inspect(filename, data)
+        except UploadRejected as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        content_hash = hashlib.sha256(data).hexdigest()
+        key = _storage_key(release.id, position, content_hash, filename)
+        await storage.put(key, data, content_type)
+        added.append(ChapterPage(
+            release_id=release.id,
+            position=position,
+            storage_key=key,
+            content_hash=content_hash,
+            content_type=content_type,
+            byte_size=len(data),
+            width=width,
+            height=height,
+        ))
+        position += 1
+
+    db.add_all(added)
+    release.pages_count = len(existing) + len(added)
+    await db.commit()
+    return _pages_response(existing + added, storage)
+
+
+@router.patch("/{slug}/uploads/{release_id}/pages/order", response_model=list[ChapterPagePublic])
+async def reorder_release_pages(
+    release_id: int,
+    payload: PageOrderRequest,
+    team: Team = Depends(require_team_member),
+    db: AsyncSession = Depends(get_db),
+    storage: StorageBackend = Depends(get_storage),
+):
+    release, _, _ = await _load_release(db, team, release_id)
+    pages = {page.id: page for page in await _release_pages(db, release.id)}
+    if sorted(payload.page_ids) != sorted(pages):
+        # A partial order would silently drop or duplicate pages; the client
+        # already holds the whole list, so it sends the whole list.
+        raise HTTPException(status_code=400, detail="Нужно передать все страницы главы ровно один раз")
+
+    ordered = [pages[page_id] for page_id in payload.page_ids]
+    await _repack(db, release, ordered)
+    await db.commit()
+    return _pages_response(ordered, storage)
+
+
+@router.delete("/{slug}/uploads/{release_id}/pages/{page_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_release_page(
+    release_id: int,
+    page_id: int,
+    team: Team = Depends(require_team_member),
+    db: AsyncSession = Depends(get_db),
+    storage: StorageBackend = Depends(get_storage),
+):
+    release, _, _ = await _load_release(db, team, release_id)
+    pages = await _release_pages(db, release.id)
+    removed = next((page for page in pages if page.id == page_id), None)
+    if removed is None:
+        raise HTTPException(status_code=404, detail="Страница не найдена")
+
+    key = removed.storage_key
+    await db.delete(removed)
+    await _repack(db, release, [page for page in pages if page.id != page_id])
+    await db.commit()
+    await storage.delete([key])
+    return None

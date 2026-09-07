@@ -124,11 +124,23 @@ class SourceRelease(Base):
     external_url = Column(String, nullable=True)
     is_available = Column(Boolean, nullable=False, default=True, server_default="true")
     legacy_chapter_id = Column(Integer, ForeignKey("chapters.id", ondelete="SET NULL"), nullable=True, unique=True)
+    # Set only on source_key == 'local' rows: it marks a release this site hosts
+    # itself and is what the public team page counts. SET NULL rather than
+    # CASCADE -- deleting a team must not silently delete chapters readers are
+    # part way through.
+    team_id = Column(Integer, ForeignKey("teams.id", ondelete="SET NULL"), nullable=True, index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
     logical_chapter = relationship("LogicalChapter", back_populates="releases")
     legacy_chapter = relationship("Chapter")
+    team = relationship("Team", back_populates="releases")
+    pages = relationship(
+        "ChapterPage",
+        back_populates="release",
+        cascade="all, delete-orphan",
+        order_by="ChapterPage.position",
+    )
 
 
 class Genre(Base):
@@ -372,3 +384,97 @@ class ReviewLike(Base):
 
     user = relationship("User", back_populates="review_likes")
     review = relationship("Review", back_populates="likes")
+
+
+class Team(Base):
+    """A translation team hosting its releases here rather than elsewhere."""
+
+    __tablename__ = "teams"
+
+    id = Column(Integer, primary_key=True)
+    # The public page lives at /team/{slug}, so the slug is the team's address
+    # and cannot collide.
+    slug = Column(String, unique=True, nullable=False, index=True)
+    name = Column(String, nullable=False)
+    description = Column(Text, nullable=False, default="", server_default="")
+    avatar_url = Column(String, nullable=True)
+    banner_url = Column(String, nullable=True)
+    is_verified = Column(Boolean, nullable=False, default=False, server_default=sql_text("false"))
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+    links = relationship(
+        "TeamLink",
+        back_populates="team",
+        cascade="all, delete-orphan",
+        order_by="TeamLink.position",
+    )
+    members = relationship("TeamMember", back_populates="team", cascade="all, delete-orphan")
+    releases = relationship("SourceRelease", back_populates="team")
+
+
+class TeamLink(Base):
+    """Where a team collects money and readers -- boosty, telegram, its own site.
+
+    Kept as rows rather than a JSON column on Team because the team edits them as
+    a list, and an ordered list of typed rows is what both the editor and the
+    public page render.
+    """
+
+    __tablename__ = "team_links"
+
+    id = Column(Integer, primary_key=True)
+    team_id = Column(Integer, ForeignKey("teams.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind = Column(String, nullable=False)  # boosty|patreon|telegram|discord|vk|site|other
+    url = Column(String, nullable=False)
+    label = Column(String, nullable=True)
+    position = Column(Integer, nullable=False, default=0, server_default="0")
+
+    team = relationship("Team", back_populates="links")
+
+
+class TeamMember(Base):
+    """Membership is the whole of the "translator" user type.
+
+    A boolean on User would be a second source of truth that can disagree with
+    this table, so there is none: a user is a team user exactly while a row here
+    exists.
+    """
+
+    __tablename__ = "team_members"
+    __table_args__ = (UniqueConstraint("team_id", "user_id", name="uq_team_member"),)
+
+    id = Column(Integer, primary_key=True)
+    team_id = Column(Integer, ForeignKey("teams.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    role = Column(String, nullable=False, default="editor", server_default="editor")  # owner|editor
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    team = relationship("Team", back_populates="members")
+    user = relationship("User")
+
+
+class ChapterPage(Base):
+    """One stored page image -- the first table here that describes real bytes.
+
+    `content_hash` is not an integrity check but part of the public URL: the page
+    address changes whenever the bytes do, which is what makes those URLs safe to
+    cache forever, unlike every borrowed page image on this site.
+    """
+
+    __tablename__ = "chapter_pages"
+    __table_args__ = (UniqueConstraint("release_id", "position", name="uq_chapter_page_position"),)
+
+    id = Column(Integer, primary_key=True)
+    release_id = Column(Integer, ForeignKey("source_releases.id", ondelete="CASCADE"), nullable=False, index=True)
+    position = Column(Integer, nullable=False)  # 0-based and contiguous
+    # Opaque to everything but the storage backend: local disk and S3 lay their
+    # objects out differently and a reader never sees this value.
+    storage_key = Column(String, nullable=False)
+    content_hash = Column(String(64), nullable=False)
+    content_type = Column(String, nullable=False)
+    byte_size = Column(Integer, nullable=False)
+    width = Column(Integer, nullable=False)
+    height = Column(Integer, nullable=False)
+
+    release = relationship("SourceRelease", back_populates="pages")

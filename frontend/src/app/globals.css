@@ -21,6 +21,15 @@
     --paper: #e7e1d2;
     --paper-ink: #171713;
     --focus: #d56447;
+    /* Destructive actions need a colour that is not --primary: --primary is the
+       colour of the site's confirm button, so "Delete" would look like "Save". */
+    --danger: #e2523f;
+    --danger-strong: #8e271f;
+    --danger-foreground: #fff8ec;
+    --success: #65b785;
+    /* --primary as text on --background is 2.8:1 and fails; accent *text* uses
+       this instead of yet another loose literal. */
+    --link: #d56447;
   }
 
   * {
@@ -93,6 +102,10 @@
 
   .btn-secondary {
     @apply border border-border bg-secondary text-secondary-foreground hover:border-[#726658];
+  }
+
+  .btn-danger {
+    @apply bg-[var(--danger-strong)] text-[var(--danger-foreground)] hover:bg-[#a12d24];
   }
 
   .input {

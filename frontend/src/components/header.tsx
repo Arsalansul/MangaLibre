@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
-import { Menu, User, BookOpen, LogOut, Database } from "lucide-react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { Menu, User, BookOpen, LogOut, Database, Users } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { SearchAutocomplete } from "@/components/search-autocomplete";
 import { UI_LOCALE_LABELS, useTranslations, useUiLocale, type UiLocale } from "@/stores/ui-locale";
@@ -16,6 +17,10 @@ export function Header() {
   const { setLocale, load: loadUiLocale } = useUiLocale();
   const [query, setQuery] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
+  // Membership, not a flag on the user, is what makes someone a team user, so
+  // the entry point simply follows the list `/api/users/me` returns.
+  const teams = user?.teams ?? [];
+  const teamsLabel = t(teams.length > 1 ? "teams" : "team");
 
   useEffect(() => {
     loadFromStorage();
@@ -100,6 +105,43 @@ export function Header() {
                   <span className="hidden 2xl:inline">Источники</span>
                 </Link>
               )}
+              {teams.length === 1 && (
+                <Link
+                  href={`/team/${teams[0].slug}/uploads`}
+                  className="header-action hidden sm:flex"
+                  aria-label={teamsLabel}
+                >
+                  <Users className="w-4 h-4" />
+                  <span className="hidden 2xl:inline">{teamsLabel}</span>
+                </Link>
+              )}
+              {teams.length > 1 && (
+                <DropdownMenu.Root>
+                  <DropdownMenu.Trigger className="header-action hidden sm:flex" aria-label={t("teamsMenu")}>
+                    <Users className="w-4 h-4" />
+                    <span className="hidden 2xl:inline">{teamsLabel}</span>
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Portal>
+                    <DropdownMenu.Content
+                      align="end"
+                      sideOffset={6}
+                      className="z-50 min-w-[13rem] border border-border bg-card py-1"
+                      style={{ borderRadius: 2 }}
+                    >
+                      {teams.map((team) => (
+                        <DropdownMenu.Item key={team.slug} asChild>
+                          <Link
+                            href={`/team/${team.slug}/uploads`}
+                            className="flex min-h-11 cursor-pointer items-center px-[14px] text-sm text-foreground outline-none data-[highlighted]:bg-muted"
+                          >
+                            {team.name}
+                          </Link>
+                        </DropdownMenu.Item>
+                      ))}
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Portal>
+                </DropdownMenu.Root>
+              )}
               <Link href="/profile" className="header-action">
                 <User className="w-4 h-4" />
                 <span className="hidden sm:inline">{user?.username ?? t("profile")}</span>
@@ -131,6 +173,21 @@ export function Header() {
           <nav aria-label={t("mobileNavigation")}>
             <Link href="/catalog" onClick={() => setMobileOpen(false)}>{t("catalog")}</Link>
             <Link href="/library" onClick={() => setMobileOpen(false)}><BookOpen className="h-4 w-4" />{t("library")}</Link>
+            {/* Below sm the action cluster is already four icons wide, so the
+                team entry lives here instead — flat rows, since a nested menu
+                inside the burger cannot be hit with a thumb. */}
+            {teams.length > 0 && (
+              <div className="grid gap-1 sm:hidden">
+                {teams.length > 1 && (
+                  <p className="px-2 pt-2 text-xs uppercase tracking-[0.08em] text-muted-foreground">{t("teams")}</p>
+                )}
+                {teams.map((team) => (
+                  <Link key={team.slug} href={`/team/${team.slug}/uploads`} onClick={() => setMobileOpen(false)}>
+                    <Users className="h-4 w-4" />{team.name}
+                  </Link>
+                ))}
+              </div>
+            )}
           </nav>
           <label className="language-select flex xl:hidden">
             <span>{t("language")}</span>

@@ -5,7 +5,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import get_db
 from app.core.auth import get_current_admin, get_current_user
-from app.models.models import SourceTitleMapping, Title, User
+from app.models.models import SourceTitleMapping, Team, TeamMember, Title, User
+from app.core.team_auth import load_team
+from app.schemas.schemas import TeamCreateRequest, TeamMemberRequest, TeamPublic
 from app.services.sync_service import SyncService
 from app.services.chapter_providers import TitleSearchProvider, chapter_provider_registry
 from app.core.config import get_settings
@@ -184,3 +186,84 @@ async def sync_chapters(
     except LookupError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"synced_chapters": count}
+
+
+# --- Translation teams ---
+# Teams are let in by hand rather than signing themselves up: the real workflow
+# is a team writing to the site owner, and an open form would fill the directory
+# with squatted slugs.
+
+
+@router.post("/teams", response_model=TeamPublic, status_code=201)
+async def create_team(
+    payload: TeamCreateRequest,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    if await db.scalar(select(Team.id).where(Team.slug == payload.slug)):
+        raise HTTPException(status_code=409, detail="Такой slug уже занят")
+    owner = await db.get(User, payload.owner_user_id)
+    if owner is None:
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
+
+    team = Team(slug=payload.slug, name=payload.name.strip(), description="")
+    db.add(team)
+    await db.flush()
+    # A team nobody owns could only ever be edited by an admin, so the first
+    # member is created in the same transaction as the team.
+    db.add(TeamMember(team_id=team.id, user_id=owner.id, role="owner"))
+    await db.commit()
+    await db.refresh(team)
+    return TeamPublic(
+        id=team.id,
+        slug=team.slug,
+        name=team.name,
+        description=team.description or "",
+        avatar_url=team.avatar_url,
+        banner_url=team.banner_url,
+        is_verified=team.is_verified,
+        links=[],
+        titles_count=0,
+        chapters_count=0,
+    )
+
+
+@router.post("/teams/{slug}/members", status_code=201)
+async def add_team_member(
+    slug: str,
+    payload: TeamMemberRequest,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    team = await load_team(db, slug)
+    if await db.get(User, payload.user_id) is None:
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
+    member = await db.scalar(select(TeamMember).where(
+        TeamMember.team_id == team.id,
+        TeamMember.user_id == payload.user_id,
+    ))
+    if member is None:
+        member = TeamMember(team_id=team.id, user_id=payload.user_id)
+        db.add(member)
+    member.role = payload.role
+    await db.commit()
+    return {"team_id": team.id, "user_id": payload.user_id, "role": member.role}
+
+
+@router.delete("/teams/{slug}/members/{user_id}", status_code=204)
+async def remove_team_member(
+    slug: str,
+    user_id: int,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    team = await load_team(db, slug)
+    member = await db.scalar(select(TeamMember).where(
+        TeamMember.team_id == team.id,
+        TeamMember.user_id == user_id,
+    ))
+    if member is None:
+        raise HTTPException(status_code=404, detail="Участник не найден")
+    await db.delete(member)
+    await db.commit()
+    return None

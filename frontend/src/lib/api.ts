@@ -21,6 +21,10 @@ import type {
   Review,
   ChapterProviderInfo,
   SourceTitleCandidate,
+  Team,
+  TeamLink,
+  TeamRelease,
+  TeamReleasePage,
 } from "@/types/types";
 
 // Browser → localhost:8000, SSR (inside container) → backend:8000
@@ -410,4 +414,154 @@ export async function deleteReview(reviewId: number): Promise<void> {
 export async function toggleReviewLike(reviewId: number): Promise<{ review_id: number; liked: boolean; likes_count: number }> {
   const { data } = await api.put(`/api/social/reviews/${reviewId}/like`);
   return data;
+}
+
+
+// ─── Translation teams ───
+
+/**
+ * The instance sends application/json, which would leave a FormData body with
+ * no multipart boundary and an unparseable request on the server. Clearing the
+ * header lets axios derive the right one from the body.
+ */
+function multipart(onProgress?: (percent: number) => void) {
+  return {
+    headers: { "Content-Type": undefined },
+    onUploadProgress: onProgress
+      ? (event: { loaded: number; total?: number }) =>
+          onProgress(event.total ? Math.round((event.loaded / event.total) * 100) : 0)
+      : undefined,
+  };
+}
+
+export async function fetchTeams(page = 1): Promise<PaginatedResponse<Team>> {
+  const { data } = await api.get<PaginatedResponse<Team>>("/api/teams", { params: { page } });
+  return data;
+}
+
+export async function fetchTeam(slug: string): Promise<Team> {
+  const { data } = await api.get<Team>(`/api/teams/${slug}`);
+  return data;
+}
+
+export async function fetchTeamTitles(slug: string, page = 1, perPage = 24): Promise<PaginatedResponse<Title>> {
+  const { data } = await api.get<PaginatedResponse<Title>>(`/api/teams/${slug}/titles`, {
+    params: { page, per_page: perPage },
+  });
+  return data;
+}
+
+export async function updateTeam(slug: string, payload: { name?: string; description?: string }): Promise<Team> {
+  const { data } = await api.patch<Team>(`/api/teams/${slug}`, payload);
+  return data;
+}
+
+/** Replaces the whole set: the editor hands back the final list, not a diff. */
+export async function replaceTeamLinks(
+  slug: string,
+  links: Array<{ kind: TeamLink["kind"]; url: string; label?: string | null }>,
+): Promise<TeamLink[]> {
+  const { data } = await api.put<TeamLink[]>(`/api/teams/${slug}/links`, links);
+  return data;
+}
+
+export async function uploadTeamImage(
+  slug: string,
+  kind: "avatar" | "banner",
+  file: File,
+): Promise<{ avatar_url?: string; banner_url?: string }> {
+  const form = new FormData();
+  form.append("file", file);
+  const { data } = await api.post(`/api/teams/${slug}/${kind}`, form, multipart());
+  return data;
+}
+
+export async function fetchTeamReleases(
+  slug: string,
+  params: { title_id?: number; page?: number } = {},
+): Promise<PaginatedResponse<TeamRelease>> {
+  const { data } = await api.get<PaginatedResponse<TeamRelease>>(`/api/teams/${slug}/uploads`, { params });
+  return data;
+}
+
+export type ChapterUploadPayload = {
+  file: File;
+  title_id: number;
+  chapter_number: string;
+  volume_number?: string;
+  name?: string;
+  language: string;
+};
+
+export async function uploadTeamChapter(
+  slug: string,
+  payload: ChapterUploadPayload,
+  onProgress?: (percent: number) => void,
+): Promise<{ release_id: number; pages_count: number }> {
+  const form = new FormData();
+  form.append("file", payload.file);
+  form.append("title_id", String(payload.title_id));
+  form.append("chapter_number", payload.chapter_number);
+  form.append("language", payload.language);
+  if (payload.volume_number) form.append("volume_number", payload.volume_number);
+  if (payload.name) form.append("name", payload.name);
+  const { data } = await api.post(`/api/teams/${slug}/uploads`, form, multipart(onProgress));
+  return data;
+}
+
+export async function updateTeamRelease(
+  slug: string,
+  releaseId: number,
+  payload: {
+    name?: string | null;
+    chapter_number?: string;
+    volume_number?: string | null;
+    language?: string;
+    is_available?: boolean;
+  },
+): Promise<TeamRelease> {
+  const { data } = await api.patch<TeamRelease>(`/api/teams/${slug}/uploads/${releaseId}`, payload);
+  return data;
+}
+
+export async function deleteTeamRelease(slug: string, releaseId: number): Promise<void> {
+  await api.delete(`/api/teams/${slug}/uploads/${releaseId}`);
+}
+
+export async function fetchTeamReleasePages(slug: string, releaseId: number): Promise<TeamReleasePage[]> {
+  const { data } = await api.get<TeamReleasePage[]>(`/api/teams/${slug}/uploads/${releaseId}/pages`);
+  return data;
+}
+
+export async function addTeamReleasePages(
+  slug: string,
+  releaseId: number,
+  files: File[],
+  onProgress?: (percent: number) => void,
+): Promise<TeamReleasePage[]> {
+  const form = new FormData();
+  files.forEach((file) => form.append("files", file));
+  const { data } = await api.post<TeamReleasePage[]>(
+    `/api/teams/${slug}/uploads/${releaseId}/pages`,
+    form,
+    multipart(onProgress),
+  );
+  return data;
+}
+
+/** Send every page id in the order the reader should see them. */
+export async function reorderTeamReleasePages(
+  slug: string,
+  releaseId: number,
+  pageIds: number[],
+): Promise<TeamReleasePage[]> {
+  const { data } = await api.patch<TeamReleasePage[]>(
+    `/api/teams/${slug}/uploads/${releaseId}/pages/order`,
+    { page_ids: pageIds },
+  );
+  return data;
+}
+
+export async function deleteTeamReleasePage(slug: string, releaseId: number, pageId: number): Promise<void> {
+  await api.delete(`/api/teams/${slug}/uploads/${releaseId}/pages/${pageId}`);
 }

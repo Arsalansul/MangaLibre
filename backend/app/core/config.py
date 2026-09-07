@@ -1,6 +1,7 @@
 from pydantic import model_validator
 from pydantic_settings import BaseSettings
 from functools import lru_cache
+from urllib.parse import urlsplit
 
 
 # Values that are only safe while the whole stack runs on one developer's
@@ -60,12 +61,56 @@ class Settings(BaseSettings):
     NYORA_SOURCES: list[str] = []
     EXTRA_PROVIDER_SYNC_INTERVAL_HOURS: int = 24
 
+    # Own storage. Chapters uploaded by translation teams are the only bytes this
+    # site holds itself; everything else is a URL borrowed from a source.
+    # "local" keeps the site working with no credentials at all, and moving to
+    # R2/B2/MinIO is filling the S3_* lines in and nothing else.
+    UPLOAD_STORAGE: str = "local"
+    UPLOAD_LOCAL_PATH: str = "/data/uploads"
+    # Origin the browser fetches stored pages from. Empty means "reuse the origin
+    # already proven to be reachable by a visitor" -- the one NYORA_IMAGE_PUBLIC_URL
+    # carries -- so a deploy has one fewer line to get right.
+    UPLOAD_PUBLIC_URL: str = ""
+    S3_ENDPOINT_URL: str = ""
+    # "auto" is what R2 wants; a real region only matters on AWS itself.
+    S3_REGION: str = "auto"
+    S3_BUCKET: str = ""
+    S3_ACCESS_KEY_ID: str = ""
+    S3_SECRET_ACCESS_KEY: str = ""
+    # Public origin of the bucket (a CDN or an r2.dev domain). Without it pages
+    # are served through presigned URLs, which expire and defeat caching.
+    S3_PUBLIC_BASE_URL: str = ""
+    # nginx caps the upload path separately (nginx/includes/app.conf); raising
+    # this without raising that one only moves where the upload is refused.
+    MAX_UPLOAD_ARCHIVE_BYTES: int = 200 * 1024 * 1024
+    MAX_UPLOAD_PAGE_BYTES: int = 20 * 1024 * 1024
+    MAX_UPLOAD_PAGES: int = 500
+
     # CORS
     CORS_ORIGINS: list[str] = ["http://localhost:3000"]
 
     @property
     def is_production(self) -> bool:
         return self.ENVIRONMENT.strip().lower() == "production"
+
+    @property
+    def uses_s3_storage(self) -> bool:
+        return self.UPLOAD_STORAGE.strip().lower() == "s3"
+
+    @property
+    def upload_public_origin(self) -> str:
+        """Origin serving stored page images, without a trailing slash.
+
+        Falls back to the origin of NYORA_IMAGE_PUBLIC_URL rather than to that
+        value itself: that setting carries the Nyora proxy's path, and stored
+        pages live under a different one.
+        """
+        if self.UPLOAD_PUBLIC_URL.strip():
+            return self.UPLOAD_PUBLIC_URL.strip().rstrip("/")
+        parts = urlsplit(self.NYORA_IMAGE_PUBLIC_URL.strip())
+        if parts.scheme and parts.netloc:
+            return f"{parts.scheme}://{parts.netloc}"
+        return ""
 
     @model_validator(mode="after")
     def _reject_development_defaults(self) -> "Settings":
@@ -91,6 +136,15 @@ class Settings(BaseSettings):
         local_origins = [origin for origin in self.CORS_ORIGINS if _is_local(origin)]
         if local_origins:
             problems.append("CORS_ORIGINS still lists " + ", ".join(local_origins))
+        if self.uses_s3_storage:
+            # Half-configured object storage does not fail until the first team
+            # uploads a chapter, and by then the failure belongs to them.
+            if not self.S3_BUCKET.strip():
+                problems.append("UPLOAD_STORAGE=s3 but S3_BUCKET is empty")
+            if not (self.S3_ACCESS_KEY_ID.strip() and self.S3_SECRET_ACCESS_KEY.strip()):
+                problems.append(
+                    "UPLOAD_STORAGE=s3 but S3_ACCESS_KEY_ID/S3_SECRET_ACCESS_KEY are empty"
+                )
 
         if problems:
             raise ValueError(

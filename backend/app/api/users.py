@@ -17,8 +17,15 @@ from app.core.security import (
     token_identifier_hash,
 )
 from app.core.auth import get_current_user
-from app.models.models import RefreshSession, User
-from app.schemas.schemas import RefreshTokenRequest, UserCreate, UserResponse, UserUpdate, Token
+from app.models.models import RefreshSession, Team, TeamMember, User
+from app.schemas.schemas import (
+    RefreshTokenRequest,
+    TeamMembershipResponse,
+    Token,
+    UserCreate,
+    UserResponse,
+    UserUpdate,
+)
 
 router = APIRouter()
 _DUMMY_PASSWORD_HASH = hash_password("not-a-real-password")
@@ -87,9 +94,32 @@ async def login(
     return tokens
 
 
+async def _user_response(db: AsyncSession, user: User) -> UserResponse:
+    """Membership rows are the only marker of a translator account.
+
+    They are read here rather than kept as a flag on User so the two can never
+    disagree, which is also why the header asks this endpoint about them.
+    """
+    rows = (await db.execute(
+        select(Team.id, Team.slug, Team.name, TeamMember.role)
+        .join(TeamMember, TeamMember.team_id == Team.id)
+        .where(TeamMember.user_id == user.id)
+        .order_by(Team.name)
+    )).all()
+    response = UserResponse.model_validate(user)
+    response.teams = [
+        TeamMembershipResponse(id=team_id, slug=slug, name=name, role=role)
+        for team_id, slug, name, role in rows
+    ]
+    return response
+
+
 @router.get("/me", response_model=UserResponse)
-async def get_me(current_user: User = Depends(get_current_user)):
-    return current_user
+async def get_me(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await _user_response(db, current_user)
 
 
 @router.put("/me", response_model=UserResponse)
@@ -121,7 +151,7 @@ async def update_me(
         await db.rollback()
         raise HTTPException(status_code=400, detail="Имя пользователя или email уже зарегистрированы")
     await db.refresh(current_user)
-    return current_user
+    return await _user_response(db, current_user)
 
 
 @router.post("/refresh", response_model=Token)

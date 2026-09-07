@@ -76,6 +76,65 @@ export interface User {
   rating: number;
   is_active: boolean;
   is_admin: boolean;
+  // Membership is the whole "translator" role: a user who belongs to a team can
+  // manage that team's uploads, and nobody else can. There is deliberately no
+  // separate flag that could disagree with this list.
+  teams: TeamMembership[];
+}
+
+// ─── Translation teams ───
+
+export type TeamLinkKind = "boosty" | "patreon" | "telegram" | "discord" | "vk" | "site" | "other";
+
+/** A team's own audience and income; the reason a team agrees to publish here. */
+export interface TeamLink {
+  kind: TeamLinkKind;
+  url: string;
+  label: string | null;
+}
+
+export interface TeamMembership {
+  id: number;
+  slug: string;
+  name: string;
+  role: "owner" | "editor";
+}
+
+export interface Team {
+  id: number;
+  slug: string;
+  name: string;
+  description: string;
+  avatar_url: string | null;
+  banner_url: string | null;
+  is_verified: boolean;
+  links: TeamLink[];
+  titles_count: number;
+  chapters_count: number;
+}
+
+/** One uploaded chapter, as the owning team sees it in their own list. */
+export interface TeamRelease {
+  release_id: number;
+  title_id: number;
+  title_name: string;
+  title_cover: string | null;
+  chapter_number: string;
+  volume_number: string | null;
+  name: string | null;
+  language: string;
+  pages_count: number;
+  is_available: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TeamReleasePage {
+  id: number;
+  position: number;
+  url: string;
+  width: number;
+  height: number;
 }
 
 export interface ChapterProviderInfo {

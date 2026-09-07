@@ -233,6 +233,9 @@ class UserResponse(UserBase):
     rating: int
     is_active: bool
     is_admin: bool
+    # Membership is the only marker of a translator account, so the header
+    # decides whether to show the uploads entry point from this list.
+    teams: List["TeamMembershipResponse"] = Field(default_factory=list)
 
     class Config:
         from_attributes = True
@@ -373,3 +376,116 @@ class ReviewResponse(BaseModel):
     is_deleted: bool
     edited_at: Optional[datetime]
     created_at: datetime
+
+
+# --- Translation team schemas ---
+
+# The set the public page knows how to draw an icon for; "other" is the escape
+# hatch so a team is never blocked by a service nobody listed.
+TEAM_LINK_KINDS = ("boosty", "patreon", "telegram", "discord", "vk", "site", "other")
+
+
+class TeamLinkPublic(BaseModel):
+    kind: str
+    url: str
+    label: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+class TeamLinkInput(BaseModel):
+    # No position field: the array the editor sends is the order, so a separate
+    # number would be a second way to say the same thing.
+    kind: str = Field(pattern="^(boosty|patreon|telegram|discord|vk|site|other)$")
+    url: str = Field(min_length=1, max_length=2000, pattern=r"^https?://")
+    label: Optional[str] = Field(default=None, max_length=64)
+
+
+class TeamPublic(BaseModel):
+    id: int
+    slug: str
+    name: str
+    description: str = ""
+    avatar_url: Optional[str] = None
+    banner_url: Optional[str] = None
+    is_verified: bool = False
+    links: List[TeamLinkPublic] = Field(default_factory=list)
+    titles_count: int = 0
+    chapters_count: int = 0
+
+    class Config:
+        from_attributes = True
+
+
+class TeamListResponse(BaseModel):
+    total: int
+    items: List[TeamPublic]
+
+
+class TeamMembershipResponse(BaseModel):
+    id: int
+    slug: str
+    name: str
+    role: str
+
+
+class TeamUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    description: Optional[str] = Field(default=None, max_length=4000)
+
+
+class TeamReleaseResponse(BaseModel):
+    release_id: int
+    title_id: int
+    title_name: str
+    title_cover: Optional[str] = None
+    chapter_number: str
+    volume_number: Optional[str] = None
+    name: Optional[str] = None
+    language: str
+    pages_count: int
+    is_available: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class TeamReleaseListResponse(BaseModel):
+    total: int
+    items: List[TeamReleaseResponse]
+
+
+class TeamReleaseUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, max_length=200)
+    chapter_number: Optional[str] = Field(default=None, min_length=1, max_length=32)
+    volume_number: Optional[str] = Field(default=None, max_length=32)
+    language: Optional[str] = Field(default=None, pattern="^(ru|en|ja|ko|zh)$")
+    is_available: Optional[bool] = None
+
+
+class ChapterPagePublic(BaseModel):
+    id: int
+    position: int
+    url: str
+    width: int
+    height: int
+
+
+class PageOrderRequest(BaseModel):
+    page_ids: List[int] = Field(min_length=1)
+
+
+class TeamCreateRequest(BaseModel):
+    slug: str = Field(min_length=2, max_length=64, pattern="^[a-z0-9][a-z0-9-]*$")
+    name: str = Field(min_length=1, max_length=120)
+    owner_user_id: int
+
+
+class TeamMemberRequest(BaseModel):
+    user_id: int
+    role: str = Field(default="editor", pattern="^(owner|editor)$")
+
+
+# UserResponse names TeamMembershipResponse before it exists, so the reference is
+# resolved once the whole module is defined.
+UserResponse.model_rebuild()

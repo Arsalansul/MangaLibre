@@ -30,7 +30,11 @@ services:
       sh -c "python init_db.py &&
              uvicorn app.main:app --host 0.0.0.0 --port 8000
              --proxy-headers --forwarded-allow-ips='*'"
-    volumes: !reset []
+    # `!override` rather than `!reset`: the development source mount has to go,
+    # but the uploads volume holds every chapter a team has published here and
+    # merging would keep both.
+    volumes: !override
+      - uploads_data:/data/uploads
     restart: always
 
   frontend:
