@@ -23,6 +23,7 @@
 .picker li button:hover { background: var(--muted); }
 .picker li button em { color: var(--muted-foreground); font-size: .78rem; font-style: normal; }
 .empty { padding: 12px 13px; color: var(--muted-foreground); font-size: .85rem; }
+.hint { margin: 0; color: var(--muted-foreground); font-size: .85rem; }
 .picked { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 12px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .picked span { grid-column: 1; color: var(--muted-foreground); font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; }
 .picked strong { grid-column: 1; font-weight: 650; }

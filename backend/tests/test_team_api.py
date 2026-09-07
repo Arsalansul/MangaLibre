@@ -501,7 +501,9 @@ async def test_the_user_search_matches_part_of_a_username():
             found = await search_users("scan", 20, admin, db)
 
             assert [user.username for user in found] == ["alpha-scans"]
-            # An empty query lists everyone: the form opens before anything is typed.
+            # An empty query still lists everyone, bounded by the limit. The form
+            # no longer leans on it -- it waits for two characters -- but a
+            # bounded listing is the sane answer to an empty search, not an error.
             assert len(await search_users("", 20, admin, db)) == 3
     finally:
         await engine.dispose()

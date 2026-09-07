@@ -41,6 +41,11 @@ function slugify(name: string): string {
 
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 
+// Nothing is listed until two characters are typed. The list used to open
+// with everybody on it, which reads fine against a handful of accounts and
+// turns into a scrolling wall of arbitrary names on a site with a thousand.
+const SEARCH_FROM = 2;
+
 /** Search by username, then pick one. Used for the owner and for new members. */
 function UserPicker({
   id,
@@ -56,15 +61,21 @@ function UserPicker({
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<AdminUser[]>([]);
 
+  const term = query.trim();
+  const searching = term.length >= SEARCH_FROM;
+
   useEffect(() => {
-    if (picked) return;
+    if (picked || !searching) {
+      setResults([]);
+      return;
+    }
     // Every keystroke would be a request otherwise, and the list is short
     // enough that a pause reads as instant.
     const timer = setTimeout(() => {
-      void searchUsers(query).then(setResults).catch(() => setResults([]));
+      void searchUsers(term).then(setResults).catch(() => setResults([]));
     }, 250);
     return () => clearTimeout(timer);
-  }, [picked, query]);
+  }, [picked, searching, term]);
 
   if (picked) {
     return (
@@ -86,17 +97,21 @@ function UserPicker({
         placeholder="Имя пользователя"
         autoComplete="off"
       />
-      <ul>
-        {results.map((user) => (
-          <li key={user.id}>
-            <button type="button" onClick={() => onPick(user)}>
-              {user.username}
-              {user.is_admin && <em>админ</em>}
-            </button>
-          </li>
-        ))}
-        {!results.length && <li className={styles.empty}>Никого не нашлось</li>}
-      </ul>
+      {searching ? (
+        <ul>
+          {results.map((user) => (
+            <li key={user.id}>
+              <button type="button" onClick={() => onPick(user)}>
+                {user.username}
+                {user.is_admin && <em>админ</em>}
+              </button>
+            </li>
+          ))}
+          {!results.length && <li className={styles.empty}>Никого не нашлось</li>}
+        </ul>
+      ) : (
+        <p className={styles.hint}>Начните вводить имя — не меньше двух букв.</p>
+      )}
     </div>
   );
 }
