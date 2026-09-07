@@ -1,5 +1,20 @@
+from pydantic import model_validator
 from pydantic_settings import BaseSettings
 from functools import lru_cache
+
+
+# Values that are only safe while the whole stack runs on one developer's
+# machine. Reaching a public server they fail quietly rather than loudly -- a
+# known signing key forges any session, and a localhost image host sends the
+# reader's browser to the reader's own machine -- so ENVIRONMENT=production
+# refuses to start on any of them. See `_reject_development_defaults`.
+DEV_SECRET_KEY = "your-secret-key-change-in-production"
+DEV_DB_PASSWORD = "webmanga_secret"
+_LOCAL_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0", "::1")
+
+
+def _is_local(url: str) -> bool:
+    return any(host in url for host in _LOCAL_HOSTS)
 
 
 class Settings(BaseSettings):
@@ -7,6 +22,10 @@ class Settings(BaseSettings):
     APP_NAME: str = "MangaLibre"
     APP_VERSION: str = "0.1.0"
     DEBUG: bool = True
+    # "development" or "production". Not derived from DEBUG: DEBUG only turns on
+    # SQL echo and is switched off in the dev Compose file, so it cannot also
+    # mean "this is a public server".
+    ENVIRONMENT: str = "development"
 
     # Database
     # Docker-only runtime: all app instances must connect to the Compose database.
@@ -16,7 +35,7 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://redis:6379"
 
     # JWT
-    SECRET_KEY: str = "your-secret-key-change-in-production"
+    SECRET_KEY: str = DEV_SECRET_KEY
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
@@ -43,6 +62,43 @@ class Settings(BaseSettings):
 
     # CORS
     CORS_ORIGINS: list[str] = ["http://localhost:3000"]
+
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT.strip().lower() == "production"
+
+    @model_validator(mode="after")
+    def _reject_development_defaults(self) -> "Settings":
+        """Fail the boot instead of the visitor.
+
+        Every setting checked here breaks something a deploy smoke test would
+        not notice: the site renders, and only signing in or opening a chapter
+        goes wrong, hours later and for someone else.
+        """
+        if not self.is_production:
+            return self
+
+        problems: list[str] = []
+        if self.SECRET_KEY == DEV_SECRET_KEY:
+            problems.append("SECRET_KEY is still the development default")
+        if DEV_DB_PASSWORD in self.DATABASE_URL:
+            problems.append("DATABASE_URL still carries the development password")
+        if _is_local(self.NYORA_IMAGE_PUBLIC_URL):
+            problems.append(
+                "NYORA_IMAGE_PUBLIC_URL points at localhost, so no page image "
+                "would load for a visitor"
+            )
+        local_origins = [origin for origin in self.CORS_ORIGINS if _is_local(origin)]
+        if local_origins:
+            problems.append("CORS_ORIGINS still lists " + ", ".join(local_origins))
+
+        if problems:
+            raise ValueError(
+                "ENVIRONMENT=production with development settings:\n  - "
+                + "\n  - ".join(problems)
+                + "\nFill these in .env before starting."
+            )
+        return self
 
     class Config:
         env_file = ".env"

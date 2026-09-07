@@ -1,0 +1,5 @@
+# These files are read inside Linux containers, where nginx treats a trailing
+# CR as part of the token and refuses to start ("invalid parameter \"80\r\"").
+# Checking them out with CRLF on a Windows clone would break the stack.
+*.conf text eol=lf
+*.conf.template text eol=lf

@@ -75,3 +75,6 @@ htmlcov/
 .agents
 .claude
 .impeccable
+
+# TLS material written by certbot on the production host: private keys.
+certbot/

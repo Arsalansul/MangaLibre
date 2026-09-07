@@ -1,0 +1,60 @@
+# Production listener. Mounted in place of nginx/templates by
+# docker-compose.prod.yml, so only one of the two is ever active.
+#
+# The certificate has to exist before nginx first starts -- it refuses to load a
+# server block whose ssl_certificate is missing. Issue it once with certbot in
+# standalone mode while nothing holds port 80 (see README).
+
+upstream backend {
+    server backend:8000;
+}
+
+upstream frontend {
+    server frontend:3000;
+}
+
+server {
+    listen 80;
+    server_name ${DOMAIN} www.${DOMAIN};
+
+    # Renewal keeps working without stopping nginx: certbot writes its challenge
+    # here and this is the one path not redirected.
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    location / {
+        return 301 https://${DOMAIN}$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${DOMAIN};
+
+    ssl_certificate     /etc/letsencrypt/live/${DOMAIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${DOMAIN}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+
+    # Six months, and only after the site has run on https without incident:
+    # a browser that has seen this header refuses plain http for the whole
+    # period, and there is no way to take it back early.
+    # add_header Strict-Transport-Security "max-age=15768000" always;
+
+    include /etc/nginx/includes/app.conf;
+}
+
+# www redirects to the bare domain rather than serving a second copy: two
+# origins would split sessions, since tokens live in per-origin localStorage.
+server {
+    listen 443 ssl;
+    server_name www.${DOMAIN};
+
+    ssl_certificate     /etc/letsencrypt/live/${DOMAIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${DOMAIN}/privkey.pem;
+
+    return 301 https://${DOMAIN}$request_uri;
+}

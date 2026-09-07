@@ -1,4 +1,13 @@
-version: '3.9'
+# Development stack. Every value that differs on a public server is read from
+# the environment with the development value as its default, so `docker compose
+# up -d` still works with no .env file at all, and a deploy only fills .env in.
+#
+# Production adds docker-compose.prod.yml on top:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Host port publishing is bound to 127.0.0.1 throughout. Local tools reach the
+# services exactly as before; on a box with a public address the same lines
+# would otherwise put Postgres and Redis on the internet.
 
 services:
   db:
@@ -6,11 +15,12 @@ services:
     environment:
       POSTGRES_DB: webmanga
       POSTGRES_USER: webmanga
-      POSTGRES_PASSWORD: webmanga_secret
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-webmanga_secret}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U webmanga"]
       interval: 10s
@@ -20,9 +30,10 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -34,14 +45,18 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
-      DATABASE_URL: postgresql+asyncpg://webmanga:webmanga_secret@db:5432/webmanga
+      # "production" makes the app refuse to start on any leftover development
+      # value (signing key, database password, localhost image host, localhost
+      # CORS) and closes /api/docs. See backend/app/core/config.py.
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DATABASE_URL: postgresql+asyncpg://webmanga:${POSTGRES_PASSWORD:-webmanga_secret}@db:5432/webmanga
       REDIS_URL: redis://redis:6379
       SECRET_KEY: ${SECRET_KEY:-your-secret-key-change-in-production}
       MANGADEX_BASE_URL: https://api.mangadex.org
       DEBUG: "False"
-      CORS_ORIGINS: '["http://localhost:3000","http://localhost","http://localhost:8000"]'
+      CORS_ORIGINS: '${CORS_ORIGINS:-["http://localhost:3000","http://localhost","http://localhost:8000"]}'
       # Nyora sources to expose as chapter providers, '<source id>@<language>'.
       # Browse candidates with `curl localhost:8010/sources`, but check a
       # candidate end to end against a real title first -- chapter list AND one
@@ -56,14 +71,23 @@ services:
       #   ReadManga / SeiManga (Grouple)  pages need an account
       #   MangaPlus, MangaFire, XoxoComics  block the request outright
       # Enabling one only takes its id here; nothing else has to change.
-      NYORA_SOURCES: '["parser:WEEBCENTRAL@en","parser:MANGAFREAK@en","parser:MANGABALL_EN@en","parser:ASURASCANS@en"]'
+      NYORA_SOURCES: '${NYORA_SOURCES:-["parser:WEEBCENTRAL@en","parser:MANGAFREAK@en","parser:MANGABALL_EN@en","parser:ASURASCANS@en"]}'
       # Where the browser fetches Nyora page images from. Must be an origin the
       # visitor can reach: this API directly in development, nginx in
       # production ("https://example.org/api/nyora").
-      NYORA_IMAGE_PUBLIC_URL: http://localhost:8000/api/nyora
+      NYORA_IMAGE_PUBLIC_URL: ${NYORA_IMAGE_PUBLIC_URL:-http://localhost:8000/api/nyora}
     volumes:
       - ./backend:/app
       - /app/__pycache__
+    restart: unless-stopped
+    healthcheck:
+      # No curl in python:3.12-slim, and adding one just for this would grow the
+      # image; urllib is already there.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
     depends_on:
       db:
         condition: service_healthy
@@ -87,11 +111,23 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        # Baked into the browser bundle by `next build`; a runtime variable
+        # cannot reach it. Changing the public origin means rebuilding this
+        # image, not restarting the container.
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost:8000
+      # Used by server-side rendering only, which runs inside the network.
       API_URL_INTERNAL: http://backend:8000
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:3000"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     depends_on:
       - backend
 
@@ -110,13 +146,24 @@ services:
       # break the chapter someone has open.
       - nyora_cache:/root/.cache/nyora
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
 
   nginx:
     image: nginx:alpine
     ports:
       - "80:80"
+    environment:
+      # Substituted into nginx/templates/*.template by the image's own entrypoint.
+      DOMAIN: ${DOMAIN:-localhost}
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/templates:/etc/nginx/templates:ro
+      - ./nginx/includes:/etc/nginx/includes:ro
+    restart: unless-stopped
     depends_on:
       - frontend
       - backend

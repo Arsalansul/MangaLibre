@@ -157,28 +157,6 @@ async def sync_recent(
     return {"synced": count}
 
 
-@router.post("/sync/popular/no-auth")
-async def sync_popular_no_auth(
-    limit: int = 20,
-    db: AsyncSession = Depends(get_db),
-):
-    """Синхронизировать популярные тайтлы из MangaDex (без аутентификации)"""
-    sync = SyncService(db)
-    count = await sync.sync_popular(limit=limit)
-    return {"synced": count}
-
-
-@router.post("/sync/recent/no-auth")
-async def sync_recent_no_auth(
-    limit: int = 20,
-    db: AsyncSession = Depends(get_db),
-):
-    """Синхронизировать новые тайтлы из MangaDex (без аутентификации)"""
-    sync = SyncService(db)
-    count = await sync.sync_recent(limit=limit)
-    return {"synced": count}
-
-
 @router.post("/sync/full-catalog")
 async def sync_full_catalog(
     limit_per_page: int = 100,
@@ -187,18 +165,6 @@ async def sync_full_catalog(
     db: AsyncSession = Depends(get_db),
 ):
     """Принудительно синхронизировать весь доступный каталог MangaDex (админ)."""
-    sync = SyncService(db)
-    count = await sync.sync_full_catalog(limit_per_page=limit_per_page, max_pages=max_pages)
-    return {"synced": count}
-
-
-@router.post("/sync/full-catalog/no-auth")
-async def sync_full_catalog_no_auth(
-    limit_per_page: int = 100,
-    max_pages: int | None = None,
-    db: AsyncSession = Depends(get_db),
-):
-    """Принудительно синхронизировать весь доступный каталог MangaDex (без аутентификации)."""
     sync = SyncService(db)
     count = await sync.sync_full_catalog(limit_per_page=limit_per_page, max_pages=max_pages)
     return {"synced": count}

@@ -1,0 +1,22 @@
+# Development listener: plain http on the host, no certificate involved.
+#
+# The nginx image runs envsubst over this file at startup, so ${DOMAIN} comes
+# from the environment; nginx's own $variables are lowercase and are left alone.
+# The name matters: rendering to conf.d/default.conf replaces the stock config
+# that ships in the image, which otherwise claims server_name localhost too and
+# leaves nginx warning about a conflicting name on every start.
+
+upstream backend {
+    server backend:8000;
+}
+
+upstream frontend {
+    server frontend:3000;
+}
+
+server {
+    listen 80;
+    server_name ${DOMAIN};
+
+    include /etc/nginx/includes/app.conf;
+}

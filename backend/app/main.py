@@ -133,11 +133,14 @@ async def lifespan(app: FastAPI):
         await redis_lock_manager.close()
 
 
+# The schema is closed on a public server: it is a browsable index of every
+# admin route, and it invites the sync endpoints to be tried by hand.
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
-    docs_url="/api/docs",
-    redoc_url="/api/redoc",
+    docs_url=None if settings.is_production else "/api/docs",
+    redoc_url=None if settings.is_production else "/api/redoc",
+    openapi_url=None if settings.is_production else "/openapi.json",
     lifespan=lifespan,
 )
 

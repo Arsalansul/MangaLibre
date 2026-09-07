@@ -1,0 +1,74 @@
+# Production overlay. Applied on top of docker-compose.yml:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# It changes only what a public server requires: nothing but nginx is published
+# on a host port, nginx terminates TLS, and the backend is told it is in
+# production so it refuses to start on any leftover development value.
+#
+# Everything here reads from .env. Copy .env.example, fill it in, and this file
+# needs no edits.
+
+services:
+  db:
+    # Compose merges port lists rather than replacing them, so the development
+    # loopback binding is dropped with `!reset` instead of being overridden.
+    ports: !reset []
+    restart: always
+
+  redis:
+    ports: !reset []
+    restart: always
+
+  backend:
+    ports: !reset []
+    environment:
+      ENVIRONMENT: production
+    # `--proxy-headers` makes uvicorn trust the X-Forwarded-* nginx sets; without
+    # it the app sees every request as plain http from the nginx container.
+    command: >
+      sh -c "python init_db.py &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000
+             --proxy-headers --forwarded-allow-ips='*'"
+    volumes: !reset []
+    restart: always
+
+  frontend:
+    ports: !reset []
+    restart: always
+
+  nyora-bridge:
+    restart: always
+
+  nginx:
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      # Replaces the development template: the two are never mounted together,
+      # since each defines the same upstreams.
+      - ./nginx/templates-prod:/etc/nginx/templates:ro
+      - ./nginx/includes:/etc/nginx/includes:ro
+      - ./certbot/conf:/etc/letsencrypt:ro
+      - ./certbot/www:/var/www/certbot:ro
+    restart: always
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+
+  certbot:
+    image: certbot/certbot
+    volumes:
+      - ./certbot/conf:/etc/letsencrypt
+      - ./certbot/www:/var/www/certbot
+    # Wakes twice a day; certbot itself does nothing until the certificate is
+    # inside its renewal window. nginx has to be reloaded separately afterwards
+    # -- the simplest form of that is a nightly `docker compose restart nginx`
+    # from cron on the host.
+    entrypoint: >
+      sh -c "trap exit TERM;
+             while :; do certbot renew --webroot -w /var/www/certbot --quiet;
+             sleep 12h & wait $${!}; done"
+    restart: always

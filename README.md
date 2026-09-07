@@ -175,7 +175,7 @@ APScheduler создаёт следующие задачи:
 Внутренний экран сопоставления доступен по `/admin/sources` и показывается в
 шапке только пользователю с `is_admin=true`.
 
-В проекте также присутствуют `/api/admin/sync/popular/no-auth`, `/recent/no-auth` и `/full-catalog/no-auth`. Они изменяют базу без аутентификации и предназначены только для доверенной среды разработки; не публикуйте их в production без дополнительной защиты или удаления.
+Варианты этих ручек без аутентификации (`/sync/popular/no-auth` и другие) удалены: они меняли базу и обращались к MangaDex без всякой проверки. Синхронизацию запускает админ через JWT либо планировщик внутри backend.
 
 ## Redis
 
@@ -260,8 +260,12 @@ MangaLibre/
 │   ├── alembic/        # миграции
 │   └── tests/          # backend unit-тесты
 ├── frontend/src/       # App Router, компоненты, API-клиент, типы
-├── nginx/nginx.conf
+├── nginx/templates/       # dev-конфиг nginx (envsubst-шаблон)
+├── nginx/templates-prod/  # prod-конфиг: TLS, редиректы, ACME
+├── nginx/includes/        # общие location-блоки для обоих
 ├── docker-compose.yml
+├── docker-compose.prod.yml
+├── docs/deploy.html       # чек-лист выката
 └── .env.example
 ```
 
@@ -271,4 +275,30 @@ MangaLibre/
 - Клиент повторяет сетевые ошибки, HTTP 408/425/429 и 5xx до трёх раз, учитывая `Retry-After`.
 - Импорт MangaDex не заполняет локальный рейтинг внешней статистикой.
 - Для чтения доступны главы с реальными страницами MangaDex; внешние главы без страниц пропускаются.
-- CORS, JWT secret, служебные sync-endpoints и публикацию портов PostgreSQL/Redis следует ужесточить перед production.
+- Публикация портов ограничена `127.0.0.1`; prod-overlay убирает её полностью, снаружи остаётся только nginx.
+- При `ENVIRONMENT=production` backend отказывается стартовать, если остались dev-значения `SECRET_KEY`, пароля БД, `NYORA_IMAGE_PUBLIC_URL` или `CORS_ORIGINS`, и закрывает `/api/docs`.
+
+## Выкат на production
+
+Подробный чек-лист с обоснованиями — в [`docs/deploy.html`](docs/deploy.html). Кратко:
+
+```bash
+cp .env.example .env          # заполнить блоки 1 и 2
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+
+Сертификат нужно выпустить один раз до первого запуска: nginx не поднимется,
+если файла в `certbot/conf/live/<домен>/` ещё нет.
+
+```bash
+docker run --rm -p 80:80 \
+  -v "$PWD/certbot/conf:/etc/letsencrypt" \
+  certbot/certbot certonly --standalone -d example.org -d www.example.org
+```
+
+Дальше продление идёт само: контейнер `certbot` в overlay просыпается дважды в
+сутки, а nginx достаточно перезапускать по расписанию, чтобы он подхватил новый
+сертификат.
+
+`NEXT_PUBLIC_API_URL` вшивается в браузерный бандл на этапе `next build`, поэтому
+смена домена требует пересборки frontend, а не рестарта контейнера.
