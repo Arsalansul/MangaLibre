@@ -142,7 +142,6 @@ async def test_upload_creates_pages_a_logical_chapter_and_the_local_mapping(tmp_
                 title_id=title.id,
                 chapter_number="12",
                 language="ru",
-                volume_number="3",
                 name="Начало",
                 team=team,
                 db=db,
@@ -158,7 +157,9 @@ async def test_upload_creates_pages_a_logical_chapter_and_the_local_mapping(tmp_
             # The credit the reader sees: the provider passes it through untouched.
             assert release.translator == team.name
             assert logical.chapter_number == "12"
-            assert logical.volume_number == "3"
+            # An upload never writes the volume: the field is shared with every
+            # other source's release of this chapter.
+            assert logical.volume_number == ""
 
             mapping = await db.scalar(select(SourceTitleMapping).where(
                 SourceTitleMapping.source_key == "local"
@@ -189,7 +190,6 @@ async def test_a_release_another_team_owns_is_not_found(tmp_path):
                 title_id=title.id,
                 chapter_number="1",
                 language="ru",
-                volume_number=None,
                 name=None,
                 team=mine,
                 db=db,
@@ -221,7 +221,6 @@ async def test_deleting_a_release_removes_the_stored_objects(tmp_path):
                 title_id=title.id,
                 chapter_number="4",
                 language="ru",
-                volume_number=None,
                 name=None,
                 team=team,
                 db=db,
@@ -255,7 +254,6 @@ async def test_reordering_and_deleting_pages_keep_positions_contiguous(tmp_path)
                 title_id=title.id,
                 chapter_number="5",
                 language="ru",
-                volume_number=None,
                 name=None,
                 team=team,
                 db=db,
@@ -310,7 +308,6 @@ async def test_renumbering_repoints_the_release_at_another_logical_chapter(tmp_p
                 title_id=title.id,
                 chapter_number="7",
                 language="ru",
-                volume_number=None,
                 name=None,
                 team=team,
                 db=db,
@@ -344,7 +341,6 @@ async def test_page_bytes_need_the_matching_hash(tmp_path):
                 title_id=title.id,
                 chapter_number="1",
                 language="ru",
-                volume_number=None,
                 name=None,
                 team=team,
                 db=db,
@@ -507,5 +503,45 @@ async def test_the_user_search_matches_part_of_a_username():
             assert [user.username for user in found] == ["alpha-scans"]
             # An empty query lists everyone: the form opens before anything is typed.
             assert len(await search_users("", 20, admin, db)) == 3
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_an_upload_leaves_the_volume_another_source_recorded(tmp_path):
+    """The volume hangs off the logical chapter, which every source shares."""
+    engine, factory = await _factory()
+    storage = LocalDiskStorage(tmp_path, public_origin="https://example.org")
+    try:
+        async with factory() as db:
+            team, _, title = await _fixture(db)
+            db.add(LogicalChapter(title_id=title.id, chapter_number="4", volume_number="2"))
+            await db.commit()
+
+            created = await upload_chapter(
+                file=_upload(_archive(["1.png"]), "c.cbz"),
+                title_id=title.id,
+                chapter_number="4",
+                language="ru",
+                name=None,
+                team=team,
+                db=db,
+                storage=storage,
+                settings=_settings(),
+            )
+            release = await db.get(SourceRelease, created["release_id"])
+            logical = await db.get(LogicalChapter, release.logical_chapter_id)
+            assert logical.volume_number == "2"
+
+            # Editing the release cannot reach it either: the field is gone from
+            # the payload, so a stray value is dropped rather than applied.
+            await update_release(
+                created["release_id"],
+                TeamReleaseUpdate.model_validate({"name": "Глава", "volume_number": "9"}),
+                team,
+                db,
+            )
+            await db.refresh(logical)
+            assert logical.volume_number == "2"
     finally:
         await engine.dispose()

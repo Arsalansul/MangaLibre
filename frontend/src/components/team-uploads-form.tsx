@@ -33,7 +33,6 @@ export function TeamUploadsForm({ slug, onUploaded }: { slug: string; onUploaded
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
   const [chapterNumber, setChapterNumber] = useState("");
-  const [volumeNumber, setVolumeNumber] = useState("");
   const [language, setLanguage] = useState("ru");
   const [name, setName] = useState("");
 
@@ -66,7 +65,6 @@ export function TeamUploadsForm({ slug, onUploaded }: { slug: string; onUploaded
     setQuery("");
     setFile(null);
     setChapterNumber("");
-    setVolumeNumber("");
     setName("");
     setError("");
     setResult(null);
@@ -79,7 +77,6 @@ export function TeamUploadsForm({ slug, onUploaded }: { slug: string; onUploaded
     const asInteger = Number(previous);
     setResult(null);
     setFile(null);
-    setVolumeNumber("");
     setName("");
     setChapterNumber(Number.isInteger(asInteger) && previous.trim() !== "" ? String(asInteger + 1) : "");
     if (fileInputRef.current) fileInputRef.current.value = "";
@@ -99,7 +96,6 @@ export function TeamUploadsForm({ slug, onUploaded }: { slug: string; onUploaded
           file,
           title_id: title.id,
           chapter_number: chapterNumber.trim(),
-          volume_number: volumeNumber.trim() || undefined,
           name: name.trim() || undefined,
           language,
         },
@@ -232,16 +228,6 @@ export function TeamUploadsForm({ slug, onUploaded }: { slug: string; onUploaded
             value={chapterNumber}
             onChange={(event) => setChapterNumber(event.target.value)}
             required
-          />
-        </label>
-
-        <label className={styles.field}>
-          Том
-          <input
-            className={`input ${styles.narrow}`}
-            inputMode="numeric"
-            value={volumeNumber}
-            onChange={(event) => setVolumeNumber(event.target.value)}
           />
         </label>
 

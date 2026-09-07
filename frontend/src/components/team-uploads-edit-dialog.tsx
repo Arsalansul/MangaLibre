@@ -19,7 +19,6 @@ interface EditDialogProps {
 export function TeamUploadsEditDialog({ slug, release, onOpenChange, onSaved }: EditDialogProps) {
   const [name, setName] = useState("");
   const [chapterNumber, setChapterNumber] = useState("");
-  const [volumeNumber, setVolumeNumber] = useState("");
   const [language, setLanguage] = useState("ru");
   const [available, setAvailable] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -29,7 +28,6 @@ export function TeamUploadsEditDialog({ slug, release, onOpenChange, onSaved }: 
     if (!release) return;
     setName(release.name ?? "");
     setChapterNumber(release.chapter_number);
-    setVolumeNumber(release.volume_number ?? "");
     setLanguage(release.language);
     setAvailable(release.is_available);
     setError("");
@@ -45,7 +43,6 @@ export function TeamUploadsEditDialog({ slug, release, onOpenChange, onSaved }: 
       const saved = await updateTeamRelease(slug, release.release_id, {
         name: name.trim() || null,
         chapter_number: chapterNumber.trim(),
-        volume_number: volumeNumber.trim() || null,
         language,
         is_available: available,
       });
@@ -84,10 +81,6 @@ export function TeamUploadsEditDialog({ slug, release, onOpenChange, onSaved }: 
                   Глава переедет к другому номеру тайтла. Прогресс чтения читателей считается по номеру.
                 </span>
               )}
-            </label>
-            <label className={styles.field}>
-              Том
-              <input className="input" inputMode="numeric" value={volumeNumber} onChange={(event) => setVolumeNumber(event.target.value)} />
             </label>
             <label className={styles.field}>
               Язык

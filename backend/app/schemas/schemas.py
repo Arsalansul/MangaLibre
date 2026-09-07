@@ -441,6 +441,8 @@ class TeamReleaseResponse(BaseModel):
     title_name: str
     title_cover: Optional[str] = None
     chapter_number: str
+    # Read-only here: whichever catalogue source knows the volume fills it in,
+    # and the team screens show it without being able to change it.
     volume_number: Optional[str] = None
     name: Optional[str] = None
     language: str
@@ -458,7 +460,6 @@ class TeamReleaseListResponse(BaseModel):
 class TeamReleaseUpdate(BaseModel):
     name: Optional[str] = Field(default=None, max_length=200)
     chapter_number: Optional[str] = Field(default=None, min_length=1, max_length=32)
-    volume_number: Optional[str] = Field(default=None, max_length=32)
     language: Optional[str] = Field(default=None, pattern="^(ru|en|ja|ko|zh)$")
     is_available: Optional[bool] = None
 

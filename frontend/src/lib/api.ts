@@ -530,7 +530,6 @@ export type ChapterUploadPayload = {
   file: File;
   title_id: number;
   chapter_number: string;
-  volume_number?: string;
   name?: string;
   language: string;
 };
@@ -545,7 +544,6 @@ export async function uploadTeamChapter(
   form.append("title_id", String(payload.title_id));
   form.append("chapter_number", payload.chapter_number);
   form.append("language", payload.language);
-  if (payload.volume_number) form.append("volume_number", payload.volume_number);
   if (payload.name) form.append("name", payload.name);
   const { data } = await api.post(`/api/teams/${slug}/uploads`, form, multipart(onProgress));
   return data;
@@ -557,7 +555,6 @@ export async function updateTeamRelease(
   payload: {
     name?: string | null;
     chapter_number?: string;
-    volume_number?: string | null;
     language?: string;
     is_available?: boolean;
   },

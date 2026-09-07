@@ -349,6 +349,15 @@ async def _load_release(db: AsyncSession, team: Team, release_id: int) -> tuple[
 
 
 async def _logical_chapter_for(db: AsyncSession, title_id: int, chapter_number: str) -> LogicalChapter:
+    """The chapter a release hangs off, created on first use.
+
+    Never carries a volume from an upload. The volume lives on the logical
+    chapter, which every source shares, so a team setting it would relabel the
+    same chapter for readers of MangaDex too -- and there is no volume-specific
+    logical chapter to move a release to, because the identity is the chapter
+    number alone. Whichever catalogue source knows the volume fills it in; the
+    team screens only ever read it back.
+    """
     logical = await db.scalar(
         select(LogicalChapter).where(
             LogicalChapter.title_id == title_id,
@@ -401,7 +410,6 @@ async def upload_chapter(
     title_id: int = Form(...),
     chapter_number: str = Form(..., min_length=1, max_length=32),
     language: str = Form(..., pattern="^(ru|en|ja|ko|zh)$"),
-    volume_number: str | None = Form(None, max_length=32),
     name: str | None = Form(None, max_length=200),
     team: Team = Depends(require_team_member),
     db: AsyncSession = Depends(get_db),
@@ -413,8 +421,6 @@ async def upload_chapter(
         raise HTTPException(status_code=404, detail="Тайтл не найден")
 
     logical = await _logical_chapter_for(db, title_id, chapter_number.strip())
-    if volume_number and not logical.volume_number:
-        logical.volume_number = volume_number.strip()
 
     release = SourceRelease(
         logical_chapter_id=logical.id,
@@ -478,8 +484,6 @@ async def update_release(
         # still hang off it, and read progress is recorded against it.
         logical = await _logical_chapter_for(db, title.id, payload.chapter_number.strip())
         release.logical_chapter_id = logical.id
-    if payload.volume_number is not None:
-        logical.volume_number = payload.volume_number.strip()
     if payload.name is not None:
         release.name = payload.name.strip() or None
     if payload.language is not None:
