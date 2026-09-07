@@ -244,6 +244,17 @@ async def create_tables():
             )
         """))
         await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_teams_slug ON teams (slug)"))
+        # Avatars and banners were first written with the origin in front of the
+        # path, which turned changing the domain into a database rewrite. The
+        # origin is applied at read time now, so drop it from the rows that have
+        # one -- the path that follows it is already the right value.
+        for image_column in ("avatar_url", "banner_url"):
+            await conn.execute(text(
+                f"UPDATE teams SET {image_column} = "
+                f"substring({image_column} from position('/api/uploads/teams/' in {image_column})) "
+                f"WHERE {image_column} LIKE '%/api/uploads/teams/%' "
+                f"AND {image_column} NOT LIKE '/api/uploads/teams/%'"
+            ))
         await conn.execute(text("""
             CREATE TABLE IF NOT EXISTS team_links (
                 id SERIAL PRIMARY KEY,

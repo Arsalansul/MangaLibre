@@ -100,10 +100,34 @@ export function Header() {
           {isAuthenticated ? (
             <>
               {user?.is_admin && (
-                <Link href="/admin/sources" className="header-action" aria-label="Источники">
-                  <Database className="w-4 h-4" />
-                  <span className="hidden 2xl:inline">Источники</span>
-                </Link>
+                <DropdownMenu.Root>
+                  <DropdownMenu.Trigger className="header-action" aria-label="Администрирование">
+                    <Database className="w-4 h-4" />
+                    <span className="hidden 2xl:inline">Админка</span>
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Portal>
+                    <DropdownMenu.Content
+                      align="end"
+                      sideOffset={6}
+                      className="z-50 min-w-[13rem] border border-border bg-card py-1"
+                      style={{ borderRadius: 2 }}
+                    >
+                      {[
+                        { href: "/admin/sources", label: "Источники глав" },
+                        { href: "/admin/teams", label: "Команды переводчиков" },
+                      ].map((item) => (
+                        <DropdownMenu.Item key={item.href} asChild>
+                          <Link
+                            href={item.href}
+                            className="flex min-h-11 cursor-pointer items-center px-[14px] text-sm text-foreground outline-none data-[highlighted]:bg-muted"
+                          >
+                            {item.label}
+                          </Link>
+                        </DropdownMenu.Item>
+                      ))}
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Portal>
+                </DropdownMenu.Root>
               )}
               {teams.length === 1 && (
                 <Link

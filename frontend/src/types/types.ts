@@ -100,6 +100,20 @@ export interface TeamMembership {
   role: "owner" | "editor";
 }
 
+/** A user as the administration screens see them: no e-mail, nothing private. */
+export interface AdminUser {
+  id: number;
+  username: string;
+  is_admin: boolean;
+}
+
+/** Who may upload as a team. Membership is the whole translator role. */
+export interface AdminTeamMember {
+  user_id: number;
+  username: string;
+  role: "owner" | "editor";
+}
+
 export interface Team {
   id: number;
   slug: string;

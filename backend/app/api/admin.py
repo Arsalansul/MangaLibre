@@ -267,3 +267,78 @@ async def remove_team_member(
     await db.delete(member)
     await db.commit()
     return None
+
+
+class AdminUserSummary(BaseModel):
+    id: int
+    username: str
+    is_admin: bool
+
+
+class AdminTeamMember(BaseModel):
+    user_id: int
+    username: str
+    role: str
+
+
+class TeamVerificationRequest(BaseModel):
+    is_verified: bool
+
+
+@router.get("/users", response_model=list[AdminUserSummary])
+async def search_users(
+    q: str = Query("", max_length=120),
+    limit: int = Query(20, ge=1, le=50),
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Who to hand a team to. Matched on the username only.
+
+    A team writes in under the name its members registered with, so that is what
+    the administrator has to search by; e-mail addresses have no reason to be
+    listed here and are left out of the response.
+    """
+    query = select(User).order_by(User.username).limit(limit)
+    term = q.strip()
+    if term:
+        query = query.where(User.username.ilike(f"%{term}%"))
+    users = (await db.scalars(query)).all()
+    return [
+        AdminUserSummary(id=user.id, username=user.username, is_admin=user.is_admin)
+        for user in users
+    ]
+
+
+@router.get("/teams/{slug}/members", response_model=list[AdminTeamMember])
+async def list_team_members(
+    slug: str,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Membership is the whole translator role, so this is also the list of who
+    can upload as the team."""
+    team = await load_team(db, slug)
+    rows = (await db.execute(
+        select(User.id, User.username, TeamMember.role)
+        .join(TeamMember, TeamMember.user_id == User.id)
+        .where(TeamMember.team_id == team.id)
+        # Owners first, then editors: "owner" sorts before "editor" by accident,
+        # so say it rather than lean on it.
+        .order_by((TeamMember.role != "owner"), User.username)
+    )).all()
+    return [AdminTeamMember(user_id=user_id, username=username, role=role) for user_id, username, role in rows]
+
+
+@router.patch("/teams/{slug}/verification")
+async def set_team_verification(
+    slug: str,
+    payload: TeamVerificationRequest,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """The directory puts verified teams first, and nothing else in the app can
+    set the flag: vouching for a team is the site owner's call."""
+    team = await load_team(db, slug)
+    team.is_verified = payload.is_verified
+    await db.commit()
+    return {"slug": team.slug, "is_verified": team.is_verified}

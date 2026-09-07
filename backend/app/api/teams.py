@@ -86,15 +86,15 @@ async def _team_stats(db: AsyncSession, team_ids: list[int]) -> dict[int, tuple[
     return {team_id: (titles, chapters) for team_id, titles, chapters in rows}
 
 
-def _team_public(team: Team, stats: tuple[int, int]) -> TeamPublic:
+def _team_public(team: Team, stats: tuple[int, int], storage: StorageBackend) -> TeamPublic:
     titles_count, chapters_count = stats
     return TeamPublic(
         id=team.id,
         slug=team.slug,
         name=team.name,
         description=team.description or "",
-        avatar_url=team.avatar_url,
-        banner_url=team.banner_url,
+        avatar_url=_absolute_image_url(storage, team.avatar_url),
+        banner_url=_absolute_image_url(storage, team.banner_url),
         is_verified=team.is_verified,
         links=[TeamLinkPublic.model_validate(link) for link in team.links],
         titles_count=titles_count,
@@ -102,14 +102,14 @@ def _team_public(team: Team, stats: tuple[int, int]) -> TeamPublic:
     )
 
 
-async def _team_response(db: AsyncSession, team: Team) -> TeamPublic:
+async def _team_response(db: AsyncSession, team: Team, storage: StorageBackend) -> TeamPublic:
     # Re-read rather than trust the instance in hand: a write may have replaced
     # the link rows the caller loaded before it.
     fresh = await db.scalar(
         select(Team).where(Team.id == team.id).options(selectinload(Team.links))
     )
     stats = await _team_stats(db, [team.id])
-    return _team_public(fresh or team, stats.get(team.id, (0, 0)))
+    return _team_public(fresh or team, stats.get(team.id, (0, 0)), storage)
 
 
 # ─── public ───
@@ -120,6 +120,7 @@ async def list_teams(
     page: int = Query(1, ge=1),
     per_page: int = Query(24, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
+    storage: StorageBackend = Depends(get_storage),
 ):
     total = await db.scalar(select(func.count(Team.id))) or 0
     teams = (await db.scalars(
@@ -134,7 +135,7 @@ async def list_teams(
     stats = await _team_stats(db, [team.id for team in teams])
     return TeamListResponse(
         total=total,
-        items=[_team_public(team, stats.get(team.id, (0, 0))) for team in teams],
+        items=[_team_public(team, stats.get(team.id, (0, 0)), storage) for team in teams],
     )
 
 
@@ -142,8 +143,9 @@ async def list_teams(
 async def get_team(
     team: Team = Depends(get_team_by_slug),
     db: AsyncSession = Depends(get_db),
+    storage: StorageBackend = Depends(get_storage),
 ):
-    return await _team_response(db, team)
+    return await _team_response(db, team, storage)
 
 
 @router.get("/{slug}/titles", response_model=TitleListResponse)
@@ -183,13 +185,14 @@ async def update_team(
     payload: TeamUpdate,
     team: Team = Depends(require_team_member),
     db: AsyncSession = Depends(get_db),
+    storage: StorageBackend = Depends(get_storage),
 ):
     if payload.name is not None:
         team.name = payload.name.strip()
     if payload.description is not None:
         team.description = payload.description.strip()
     await db.commit()
-    return await _team_response(db, team)
+    return await _team_response(db, team, storage)
 
 
 @router.put("/{slug}/links", response_model=list[TeamLinkPublic])
@@ -218,14 +221,31 @@ def _team_image_url(
     key: str,
     filename: str,
 ) -> str:
-    """Local disk serves these back through the API; S3 serves them itself.
+    """What gets written to the row. Local disk serves these back through the API.
+
+    The path is stored without an origin on purpose: the domain is configuration,
+    and moving the site to one must not mean rewriting every row. S3 hands out an
+    absolute URL of its own, and that is stored as it comes.
 
     The storage protocol's `public_url` only knows how to address a page row, so
     a team image cannot go through it on the local backend.
     """
     if isinstance(storage, LocalDiskStorage):
-        return f"{storage.public_origin}/api/uploads/teams/{team_id}/{kind}/{filename}"
+        return f"/api/uploads/teams/{team_id}/{kind}/{filename}"
     return storage.public_url(key, content_hash=filename.split(".")[0], page_id=0)
+
+
+def _absolute_image_url(storage: StorageBackend, stored: str | None) -> str | None:
+    """Turn the stored path into an address a browser can fetch.
+
+    The same split chapter pages already use: the row keeps the path, the origin
+    comes from settings at read time. An absolute URL in the row is S3's own and
+    passes through untouched.
+    """
+    if not stored or not stored.startswith("/"):
+        return stored
+    origin = storage.public_origin if isinstance(storage, LocalDiskStorage) else ""
+    return f"{origin}{stored}"
 
 
 def team_image_key(team_id: int, kind: str, filename: str) -> str:
@@ -265,7 +285,7 @@ async def _store_team_image(
         # After the commit: a replaced image nobody points at any more is worth
         # reclaiming, but not at the risk of deleting the one still in the row.
         await storage.delete([previous])
-    return getattr(team, f"{kind}_url")
+    return _absolute_image_url(storage, getattr(team, f"{kind}_url")) or ""
 
 
 def _previous_image_key(team: Team, kind: str) -> str | None:

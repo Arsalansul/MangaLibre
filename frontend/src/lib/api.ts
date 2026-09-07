@@ -19,6 +19,8 @@ import type {
   ReadProgress,
   RelatedTitlesResponse,
   Review,
+  AdminTeamMember,
+  AdminUser,
   ChapterProviderInfo,
   SourceTitleCandidate,
   Team,
@@ -432,6 +434,46 @@ function multipart(onProgress?: (percent: number) => void) {
           onProgress(event.total ? Math.round((event.loaded / event.total) * 100) : 0)
       : undefined,
   };
+}
+
+/**
+ * Teams are created by hand, so every call here is administrator-only. They sit
+ * with the rest of the team API rather than under the sync endpoints: what they
+ * act on is a team, not a source.
+ */
+export async function searchUsers(query: string): Promise<AdminUser[]> {
+  const { data } = await api.get<AdminUser[]>("/api/admin/users", { params: { q: query } });
+  return data;
+}
+
+export async function createTeam(payload: {
+  slug: string;
+  name: string;
+  owner_user_id: number;
+}): Promise<Team> {
+  const { data } = await api.post<Team>("/api/admin/teams", payload);
+  return data;
+}
+
+export async function fetchTeamMembers(slug: string): Promise<AdminTeamMember[]> {
+  const { data } = await api.get<AdminTeamMember[]>(`/api/admin/teams/${slug}/members`);
+  return data;
+}
+
+export async function addTeamMember(
+  slug: string,
+  userId: number,
+  role: AdminTeamMember["role"],
+): Promise<void> {
+  await api.post(`/api/admin/teams/${slug}/members`, { user_id: userId, role });
+}
+
+export async function removeTeamMember(slug: string, userId: number): Promise<void> {
+  await api.delete(`/api/admin/teams/${slug}/members/${userId}`);
+}
+
+export async function setTeamVerified(slug: string, isVerified: boolean): Promise<void> {
+  await api.patch(`/api/admin/teams/${slug}/verification`, { is_verified: isVerified });
 }
 
 export async function fetchTeams(page = 1): Promise<PaginatedResponse<Team>> {

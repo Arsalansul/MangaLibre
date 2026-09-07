@@ -14,8 +14,18 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
+from app.api.admin import (
+    TeamVerificationRequest,
+    add_team_member,
+    create_team,
+    list_team_members,
+    remove_team_member,
+    search_users,
+    set_team_verification,
+)
 from app.api.teams import (
     add_release_pages,
+    list_teams,
     upload_team_avatar,
     delete_release,
     delete_release_page,
@@ -28,7 +38,12 @@ from app.api.uploads import get_page_bytes, get_team_image_bytes
 from app.api.users import get_me
 from app.core.config import Settings
 from app.core.team_auth import require_team_member
-from app.schemas.schemas import PageOrderRequest, TeamReleaseUpdate
+from app.schemas.schemas import (
+    PageOrderRequest,
+    TeamCreateRequest,
+    TeamMemberRequest,
+    TeamReleaseUpdate,
+)
 from app.models.models import (
     Base,
     ChapterPage,
@@ -398,5 +413,99 @@ async def test_a_team_avatar_is_stored_and_served_back(tmp_path):
             with pytest.raises(HTTPException) as wrong_kind:
                 await get_team_image_bytes(team.id, "logo", filename, storage)
             assert wrong_kind.value.status_code == 404
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_team_image_row_carries_no_origin(tmp_path):
+    """Moving the site to another domain must not mean rewriting the rows."""
+    engine, factory = await _factory()
+    try:
+        async with factory() as db:
+            team, _, _ = await _fixture(db)
+            old = LocalDiskStorage(tmp_path, public_origin="https://old.example")
+
+            await upload_team_avatar(_upload(_image(), "avatar.png"), team, db, old)
+
+            stored = await db.scalar(select(Team.avatar_url).where(Team.id == team.id))
+            assert stored.startswith(f"/api/uploads/teams/{team.id}/avatar/")
+            moved = LocalDiskStorage(tmp_path, public_origin="https://new.example")
+            listing = await list_teams(1, 24, db, moved)
+            assert listing.items[0].avatar_url == f"https://new.example{stored}"
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_an_admin_creates_a_team_with_its_first_owner():
+    engine, factory = await _factory()
+    try:
+        async with factory() as db:
+            admin = User(username="root", email="root@example.com", hashed_password="x", is_admin=True)
+            owner = User(username="lead", email="lead@example.com", hashed_password="x")
+            db.add_all([admin, owner])
+            await db.commit()
+
+            created = await create_team(
+                TeamCreateRequest(slug="new-scans", name="New Scans", owner_user_id=owner.id), admin, db
+            )
+
+            assert (created.slug, created.chapters_count) == ("new-scans", 0)
+            members = await list_team_members("new-scans", admin, db)
+            assert [(m.username, m.role) for m in members] == [("lead", "owner")]
+
+            with pytest.raises(HTTPException) as taken:
+                await create_team(
+                    TeamCreateRequest(slug="new-scans", name="Other", owner_user_id=owner.id), admin, db
+                )
+            assert taken.value.status_code == 409
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_admin_membership_and_verification_are_editable():
+    engine, factory = await _factory()
+    try:
+        async with factory() as db:
+            team, owner, _ = await _fixture(db)
+            admin = User(username="root", email="root@example.com", hashed_password="x", is_admin=True)
+            helper = User(username="helper", email="helper@example.com", hashed_password="x")
+            db.add_all([admin, helper])
+            await db.commit()
+
+            await add_team_member(team.slug, TeamMemberRequest(user_id=helper.id, role="editor"), admin, db)
+            members = await list_team_members(team.slug, admin, db)
+            # Owners first, whatever the usernames happen to sort like.
+            assert [(m.username, m.role) for m in members] == [("member", "owner"), ("helper", "editor")]
+
+            verified = await set_team_verification(team.slug, TeamVerificationRequest(is_verified=True), admin, db)
+            assert verified["is_verified"] is True
+
+            await remove_team_member(team.slug, helper.id, admin, db)
+            assert [m.username for m in await list_team_members(team.slug, admin, db)] == ["member"]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_the_user_search_matches_part_of_a_username():
+    engine, factory = await _factory()
+    try:
+        async with factory() as db:
+            admin = User(username="root", email="root@example.com", hashed_password="x", is_admin=True)
+            db.add_all([
+                admin,
+                User(username="alpha-scans", email="a@example.com", hashed_password="x"),
+                User(username="beta", email="b@example.com", hashed_password="x"),
+            ])
+            await db.commit()
+
+            found = await search_users("scan", 20, admin, db)
+
+            assert [user.username for user in found] == ["alpha-scans"]
+            # An empty query lists everyone: the form opens before anything is typed.
+            assert len(await search_users("", 20, admin, db)) == 3
     finally:
         await engine.dispose()
