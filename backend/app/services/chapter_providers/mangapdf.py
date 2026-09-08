@@ -21,6 +21,8 @@ class MangaPdfChapterProvider:
         allows_embedding=True,
         allows_proxying=False,
         supported_languages=frozenset({"en"}),
+        # One manga endpoint carries every chapter; there is nothing to page.
+        chapter_page_size=None,
     )
 
     def __init__(self, base_url: str, timeout: float = 20.0, client: httpx.AsyncClient | None = None):

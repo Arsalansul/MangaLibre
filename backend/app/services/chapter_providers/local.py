@@ -41,6 +41,8 @@ class LocalChapterProvider:
         # Every language the catalogue speaks -- a team uploads in whichever one
         # it translates into, and none of them is refused here.
         supported_languages=frozenset({"ru", "en", "ja", "ko", "zh"}),
+        # One query already reads every release; paging would only repeat it.
+        chapter_page_size=None,
     )
 
     def __init__(

@@ -16,6 +16,13 @@ from app.services.redis_lock import redis_lock_manager
 from app.models.models import LogicalChapter, SourceRelease, SourceTitleMapping
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
+
+# A source that has failed this many times in a row is down rather than
+# unlucky, and the pass still has hundreds of mappings from other sources to
+# get through. Counted per source and reset by that source's next success, so a
+# single awkward title costs nothing.
+FAILURES_BEFORE_DROPPING_SOURCE = 5
 
 
 async def sync_catalog_on_startup() -> None:
@@ -59,8 +66,13 @@ async def sync_extra_chapter_providers_job() -> None:
     decoupled from title-page visits. A source with no previous releases is
     included to recover incomplete or first-time imports.
     """
-    async with redis_lock_manager.lock("extra-chapter-provider-sync", ttl=3600) as acquired:
+    # The lock renews itself every third of its TTL for as long as this pass
+    # runs, so the TTL is how long a crashed process keeps the lock rather than
+    # how long the pass may take. An hour of it meant that every restart -- and
+    # a restart is how the code gets here at all -- silently skipped the pass.
+    async with redis_lock_manager.lock("extra-chapter-provider-sync", ttl=300) as acquired:
         if not acquired:
+            logger.info("Extra provider sync already running elsewhere; skipping this pass")
             return
         stale_before = datetime.now(timezone.utc) - timedelta(
             hours=settings.EXTRA_PROVIDER_SYNC_INTERVAL_HOURS
@@ -84,23 +96,48 @@ async def sync_extra_chapter_providers_job() -> None:
                 .group_by(SourceTitleMapping.title_id, SourceTitleMapping.source_key)
             )).all()
             sync = SyncService(db)
+            failures: dict[str, int] = {}
+            synced = failed = skipped = 0
             for title_id, source_key, last_synced_at in mappings:
                 if last_synced_at is not None:
                     if last_synced_at.tzinfo is None:
                         last_synced_at = last_synced_at.replace(tzinfo=timezone.utc)
                     if last_synced_at > stale_before:
                         continue
+                if failures.get(source_key, 0) >= FAILURES_BEFORE_DROPPING_SOURCE:
+                    skipped += 1
+                    continue
                 try:
                     await sync.sync_title_chapters(title_id, source_key)
                 except Exception:
                     await db.rollback()
+                    failed += 1
+                    failures[source_key] = failures.get(source_key, 0) + 1
                     # A broken source/title must not abort all other sources.
-                    logging.getLogger(__name__).warning(
+                    logger.warning(
                         "Extra provider sync failed for title_id=%s source=%s",
                         title_id,
                         source_key,
                         exc_info=True,
                     )
+                    if failures[source_key] == FAILURES_BEFORE_DROPPING_SOURCE:
+                        logger.warning(
+                            "Leaving %s alone until the next pass: %s failures in a row",
+                            source_key,
+                            FAILURES_BEFORE_DROPPING_SOURCE,
+                        )
+                else:
+                    synced += 1
+                    failures[source_key] = 0
+            # The only place the shape of a pass is visible: without it a source
+            # that quietly stopped answering looks exactly like one with nothing
+            # new to report.
+            logger.info(
+                "Extra provider sync finished: %s synced, %s failed, %s skipped",
+                synced,
+                failed,
+                skipped,
+            )
 
 
 @asynccontextmanager

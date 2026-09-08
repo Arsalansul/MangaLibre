@@ -35,6 +35,10 @@ from app.services.mangadex_service import mangadex_service
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
+# No title has ten thousand chapters, and a source that claims otherwise is
+# describing a bug rather than a manga.
+WHOLE_FEED = 10_000
+
 RELATED_TYPE_ALIASES = {"adapted_from": "based_on"}
 RELATED_TYPES = {"prequel", "sequel", "spin_off", "side_story", "adaptation", "based_on", "doujinshi", "main_story"}
 INVERSE_RELATION = {
@@ -364,14 +368,30 @@ class SyncService:
         return count
 
     async def _fetch_all_chapters(self, source_title_id: str, language: str) -> List[SourceChapter]:
-        """Fetch a provider's complete chapter feed within its page limit."""
+        """Fetch a provider's complete chapter feed, in as few calls as it takes.
+
+        Only MangaDex really paginates. The scrapers behind the Nyora bridge
+        answer one request with a title's whole chapter list and then slice it,
+        so walking them page by page re-fetched -- and had the bridge re-parse
+        -- that entire list once per page: thirty-eight identical scrapes for a
+        thirty-eight-hundred-chapter title, until one of them ran past the
+        thirty-second timeout and the title was dropped having stored nothing.
+        `chapter_page_size` is how a provider says which of the two it is.
+        """
+        languages = frozenset({language})
+        page_limit = self.chapter_provider.capabilities.chapter_page_size
+        if page_limit is None:
+            batch = await self.chapter_provider.get_chapters(
+                source_title_id, languages=languages, limit=WHOLE_FEED, offset=0
+            )
+            return list(batch.items)
+
         result: List[SourceChapter] = []
         offset = 0
-        page_limit = 100
-        while offset < 10_000:
+        while offset < WHOLE_FEED:
             batch = await self.chapter_provider.get_chapters(
                 source_title_id,
-                languages=frozenset({language}),
+                languages=languages,
                 limit=page_limit,
                 offset=offset,
             )

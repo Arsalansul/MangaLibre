@@ -98,6 +98,8 @@ class NyoraChapterProvider:
             allows_embedding=False,
             allows_proxying=True,
             supported_languages=frozenset({spec.language}),
+            # `/details` returns the whole chapter list or nothing.
+            chapter_page_size=None,
         )
         self.base_url = base_url.rstrip("/")
         self.public_url = public_url.rstrip("/")

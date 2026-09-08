@@ -5,6 +5,7 @@ import pytest
 
 from app.services.sync_service import SyncService
 from app.services.chapter_providers import SourceChapter
+from app.services.chapter_providers.base import ChapterBatch, ProviderCapabilities
 from app.api.catalog import get_title_chapters
 
 
@@ -54,6 +55,36 @@ async def test_chapter_fetch_paginates_all_feed_pages():
 
     assert len(chapters) == 101
     assert get_chapters.await_args_list[1].kwargs["offset"] == 100
+
+
+@pytest.mark.asyncio
+async def test_a_whole_feed_source_is_asked_once_rather_than_page_by_page():
+    """Paging a source that does not page means fetching the same list again.
+
+    The scrapers hand back a title's entire chapter list and slice it locally,
+    so the second page costs exactly as much as the first. A long title turned
+    into dozens of identical scrapes and then timed out with nothing stored.
+    """
+    provider = MagicMock()
+    provider.capabilities = ProviderCapabilities(
+        provides_pages=True,
+        allows_embedding=False,
+        allows_proxying=True,
+        supported_languages=frozenset({"en"}),
+        chapter_page_size=None,
+    )
+    items = tuple(
+        SourceChapter(source_id=str(i), chapter_number=str(i), language="en", pages_count=1)
+        for i in range(250)
+    )
+    provider.get_chapters = AsyncMock(return_value=ChapterBatch(items=items, total=250))
+    sync = SyncService(_mock_db(), chapter_provider=provider)
+
+    chapters = await sync._fetch_all_chapters("some-title", "en")
+
+    assert len(chapters) == 250
+    provider.get_chapters.assert_awaited_once()
+    assert provider.get_chapters.await_args.kwargs["offset"] == 0
 
 
 @pytest.mark.asyncio

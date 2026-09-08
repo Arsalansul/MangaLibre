@@ -13,6 +13,11 @@ class ProviderCapabilities:
     allows_proxying: bool
     metadata_only: bool = False
     supported_languages: frozenset[str] = field(default_factory=frozenset)
+    # How many chapters one `get_chapters` call may be asked for, or None when
+    # the source has no pages to walk. Only MangaDex really paginates; every
+    # other provider answers with a title's entire chapter list and then slices
+    # it, so asking one of those for page two silently fetches page one again.
+    chapter_page_size: int | None = 100
 
 
 @dataclass(frozen=True, slots=True)
