@@ -119,9 +119,13 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
           <div className={styles.rule} />
           <p className={styles.meta}>{continuation ? chapterLabel ?? t("inLibrary") : [lead.type, lead.year, lead.status].filter(Boolean).join(" · ")}</p>
           {continuation && continuation.chapterCount > 0 && <p className={styles.readingProgress}>{t("chaptersRead", { read: continuation.readCount, total: continuation.chapterCount })}</p>}
+          {/* Under the title rather than beside it. The paper is one narrow
+              column; a second text column inside it left the display title
+              less width than a single Russian word needs, so the title ran
+              over the blurb. */}
+          <p className={styles.description}>{leadDescription || t("mangadexSelection")}</p>
           <Link href={continuationHref} className={styles.primaryAction}>{continuation?.chapter ? t("continueReading") : t("openTitle")} <span aria-hidden="true">→</span></Link>
         </div>
-        <p className={styles.description}>{leadDescription || t("mangadexSelection")}</p>
       </div>
       <Link href={continuationHref} className={styles.heroArt} aria-label={`${continuation?.chapter ? t("continue") : t("open")} «${leadTitle}»`}><img src={lead.cover_image!} alt="" /><span className={styles.heroShade} /></Link>
       <div className={styles.spine} aria-hidden="true"><span>{leadTitle}</span><i /></div>

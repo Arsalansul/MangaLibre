@@ -4,41 +4,46 @@
 @media(prefers-reduced-motion:reduce){.heroArt img,.coverFrame img{transition:none}}
 .readingProgress{font-family:"PT Sans","Segoe UI",sans-serif;color:#8b321d;font-size:12px;letter-spacing:.04em;margin:0 0 8px}
 
-/* The lead has a bounded height; keep long metadata and the CTA inside it. */
-.paper { min-height: 0; overflow: hidden; }
-.primaryAction { flex-shrink: 0; }
+/* --- The editorial lead --------------------------------------------------
 
-/* Keep the lead story prominent without pushing discovery below the fold. */
-@media (min-width: 901px) {
-  .hero { height: clamp(420px, 46vh, 520px); min-height: 0; }
-  .heroArt { min-height: 0; }
-  .heroArt img { position: absolute; inset: 0; }
+   The paper column is ~40% of the hero, which is room for one column of text,
+   not two. Setting the description beside the title left the title 169px to
+   stand in -- narrower than one Russian word at display size -- so it spilled
+   across the description. A title page sets its blurb under the title, and
+   this is a title page.
+
+   Height is a floor from here on, never a ceiling: a long title, or the
+   "read N of M" line a signed-in reader gets, makes the lead a little taller
+   instead of pushing the rust button out through a clipped bottom edge. */
+.paper { min-height: 0; }
+.leadContent {
+  align-self: stretch;
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
 }
+/* Display type on a narrow measure: no word may outgrow its column. */
+.paper h1 { overflow-wrap: break-word; hyphens: auto; }
+.leadContent .primaryAction { flex-shrink: 0; }
 
-@media (min-width: 641px) and (max-width: 900px) {
-  .hero { height: clamp(380px, 50vh, 460px); min-height: 0; }
+@media (min-width: 641px) {
+  .hero { min-height: clamp(400px, 44vh, 480px); }
+  /* Taken out of flow so the art follows the paper's height rather than
+     setting a height of its own; the base rule still covers it. */
   .heroArt { min-height: 0; }
   .heroArt img { position: absolute; inset: 0; }
+  /* Two lines of real display type in a 444px measure at 1400px. The 12ch cap
+     goes with the second column: it was a narrower measure inside an already
+     narrow one, and break-word above is the honest guard against a long word. */
+  .paper h1 { font-size: clamp(32px, 3.4vw, 52px); max-width: 100%; }
+  .leadContent .leadLabel { margin-bottom: 16px; }
+  .leadContent .rule { margin: 18px 0 14px; }
+  .leadContent .description { margin-bottom: 18px; }
 }
 
 @media (max-width: 640px) {
   .heroArt { height: 48vw; min-height: 210px; max-height: 280px; }
   .paper { padding: 24px 24px 26px; }
-}
-
-/* Give the editorial lead enough room for its description beside the title. */
-@media (min-width: 901px) {
-  .paper { display: grid; grid-template-columns: minmax(0, .84fr) minmax(230px, 1.16fr); gap: clamp(30px, 3vw, 52px); }
-  .leadContent { min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; align-items: flex-start; }
-  .paper > .description { align-self: center; display:block; margin: 0; max-width: none; padding: 4px 0 4px clamp(18px, 1.5vw, 26px); border-left: 1px solid rgba(37,37,31,.28); }
-  .leadContent .leadLabel { margin-bottom: 16px; }
-  .leadContent .rule { margin: 20px 0 14px; }
-  .leadContent .primaryAction { margin-top: auto; min-height: 44px; padding: 12px clamp(14px, 1.4vw, 22px); font-size: clamp(12px, 1vw, 16px); line-height: 1.15; white-space: nowrap; }
-}
-@media (max-width: 900px) {
-  .paper > .description { margin-top: 18px; }
-}
-@media (max-width: 640px) {
-  .paper { display: flex; gap: 0; }
-  .paper > .description { display: block; overflow: visible; border-left: 0; border-top: 1px solid rgba(37,37,31,.28); padding: 18px 0 0; margin: 24px 0 0; max-width: 46ch; }
 }
