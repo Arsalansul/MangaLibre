@@ -93,6 +93,34 @@ async def _refresh_and_import_relations(title_id: int, mangadex_id: str) -> None
         logger.warning("Relation refresh failed for title_id=%s", title_id, exc_info=True)
 
 
+# How long a chapter list may be served without asking the provider for more.
+# A scheduled job syncs everything anyway; this is only about a title someone is
+# looking at right now being a little fresher than the job left it.
+CHAPTER_REFRESH_INTERVAL = 600
+
+
+async def _refresh_chapters(title_id: int, db: AsyncSession) -> None:
+    """Ask the active provider for new chapters, at most once per interval."""
+    if not await redis_lock_manager.claim(f"chapter-refresh:{title_id}", ttl=CHAPTER_REFRESH_INTERVAL):
+        return
+    try:
+        await SyncService(db).sync_title_chapters(title_id)
+    except LookupError:
+        # Not mapped to the active provider -- a team's own title, or one that
+        # another provider's sync job owns. Nothing to refresh, and not an error.
+        await db.rollback()
+    except Exception:
+        # A failed flush or request can leave the session unusable until rollback.
+        await db.rollback()
+        logger.warning("Chapter refresh failed for title_id=%s", title_id, exc_info=True)
+
+
+async def _refresh_chapters_in_background(title_id: int) -> None:
+    """The same refresh, after the response, on a session of its own."""
+    async with async_session() as db:
+        await _refresh_chapters(title_id, db)
+
+
 @router.get("/", response_model=TitleListResponse)
 async def get_catalog(
     page: int = Query(1, ge=1),
@@ -470,6 +498,7 @@ async def get_title(title_id: int, db: AsyncSession = Depends(get_db)):
 @router.get("/{title_id}/chapters", response_model=List[ChapterResponse])
 async def get_title_chapters(
     title_id: int,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     language: Annotated[
         Optional[str],
@@ -491,26 +520,32 @@ async def get_title_chapters(
 ):
     """Список глав, отсортированный по номеру (числовой порядок: 1,2,10,100).
 
-    При каждом запросе обновляем главы из MangaDex. Если источник временно
-    недоступен, возвращаем последний сохранённый локальный список.
+    The saved list is the answer; the provider is asked for more afterwards.
+    Refreshing first made every open of a title page wait on a site we do not
+    control -- and when it is unreachable, wait through the retries too, which
+    is seconds. The reader gains nothing from that wait: chapters that arrive
+    during it were not what they came to read.
     """
     title_result = await db.execute(select(Title).where(Title.id == title_id))
     title = title_result.scalar_one_or_none()
     if not title:
         raise HTTPException(status_code=404, detail="Тайтл не найден")
 
-    try:
-        sync = SyncService(db)
-        await sync.sync_title_chapters(title.id)
-    except Exception:
-        # A failed flush/request may leave the session unusable until rollback.
-        await db.rollback()
-        logger.warning(
-            "MangaDex chapter refresh failed for title_id=%s; serving saved chapters",
-            title_id,
-            exc_info=True,
-        )
+    chapters = await stored_title_chapters(
+        db,
+        title_id,
+        language=language,
+        for_chapter=for_chapter,
+        source=source,
+    )
+    if chapters:
+        background_tasks.add_task(_refresh_chapters_in_background, title_id)
+        return chapters
 
+    # An empty list is not an answer, so here the wait buys the reader something:
+    # this is a title nobody has synced yet, and it is the one case where the
+    # provider round trip is the difference between a page and a blank page.
+    await _refresh_chapters(title_id, db)
     return await stored_title_chapters(
         db,
         title_id,

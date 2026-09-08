@@ -2,18 +2,19 @@
 
 import Link from "next/link";
 import { useState, useEffect } from "react";
-import { useQuery, useQueryClient } from "react-query";
-import { syncTitleChapters, fetchReadProgress, fetchTitleChapters, fetchTitleSources } from "@/lib/api";
+import { useQuery } from "react-query";
+import { fetchReadProgress, fetchTitleChapters, fetchTitleSources } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { Chapter, TitleSource } from "@/types/types";
 import { ArrowDownAZ, ArrowRight, ArrowUpAZ, Check, ChevronDown, LayoutGrid, Library, List } from "lucide-react";
 import { TeamVerifiedBadge } from "@/components/team-verified-badge";
 import { localize, useUiLocale } from "@/stores/ui-locale";
-import { chapterLanguageLabel, chapterLanguages } from "@/lib/chapter-language";
+import { chapterLanguageLabel, languageCoverage } from "@/lib/chapter-language";
 
 interface ChapterListProps {
   titleId: number;
   initialChapters: Chapter[];
+  initialSources: TitleSource[];
 }
 
 // Shared with the reader, which stores the translation of the chapter being
@@ -37,15 +38,13 @@ const compareChapters = (left: Chapter, right: Chapter) => {
   return byNumber || left.language.localeCompare(right.language);
 };
 
-export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
+export function ChapterList({ titleId, initialChapters, initialSources }: ChapterListProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
   const [selectedLanguage, setSelectedLanguage] = useState<string | null>(null);
   const [selectedTranslation, setSelectedTranslation] = useState<string | null>(null);
   const locale = useUiLocale((state) => state.locale);
   const l = (ru: string, en: string) => localize(locale, ru, en);
-  const [syncState, setSyncState] = useState<"idle" | "syncing" | "done">("idle");
-  const queryClient = useQueryClient();
   const { isAuthenticated } = useAuth();
 
   // Carry over the translation the reader last chose here or in the reader
@@ -59,12 +58,16 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
     }
   }, [titleId]);
 
-  const { data: chapters = initialChapters } = useQuery(
+  const { data: chapters = initialChapters, isFetching: chaptersLoading } = useQuery(
     ["chapters", titleId, selectedTranslation],
     () => fetchTitleChapters(titleId, { source: selectedTranslation ?? undefined }),
     { initialData: selectedTranslation ? undefined : initialChapters, keepPreviousData: true },
   );
-  const { data: sources = [] } = useQuery(["title-sources", titleId], () => fetchTitleSources(titleId));
+  const { data: sources = initialSources } = useQuery(
+    ["title-sources", titleId],
+    () => fetchTitleSources(titleId),
+    { initialData: initialSources },
+  );
   // Always refetched on mount: the reader marks chapters read under the same key,
   // and coming back to a list that still calls the last chapter unread is worse
   // than the one request it costs.
@@ -80,30 +83,15 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
   const isRead = (chapter: Chapter) =>
     Boolean(chapter.logical_chapter_id && readIds.has(chapter.logical_chapter_id));
 
-  // Автоматическая синхронизация глав при заходе на страницу
-  useEffect(() => {
-    let cancelled = false;
-    setSyncState("syncing");
-    syncTitleChapters(titleId)
-      .then(() => {
-        if (!cancelled) {
-          setSyncState("done");
-          queryClient.invalidateQueries(["chapters", titleId]);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setSyncState("done");
-      });
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [titleId]);
-
-  const showEmpty =
-    syncState === "done" && chapters.length === 0 ? "empty" :
-    chapters.length === 0 ? "loading" : "ready";
-  const languages = chapterLanguages(chapters);
+  // No sync on mount any more. Every visit used to block the list on a full
+  // provider fetch -- one the reader never asked for, on a site we do not
+  // control, so an unreachable one cost seconds of "Главы загружаются...".
+  // Reading the list now refreshes it behind the response instead.
+  const showEmpty = chapters.length > 0 ? "ready" : chaptersLoading ? "loading" : "empty";
+  // Counted over every translation, so the number is a fact about the title:
+  // switching to a team that has done 40 of 116 chapters must not make the
+  // other 76 look like they stopped existing.
+  const languages = languageCoverage(chapters, sources);
   const activeLanguage = selectedLanguage && languages.some(({ language }) => language === selectedLanguage)
     ? selectedLanguage
     : languages[0]?.language ?? null;
@@ -128,9 +116,9 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
   const teamTranslations = translations.filter((source) => source.team_slug);
   const siteTranslations = translations.filter((source) => !source.team_slug);
   const widestCoverage = Math.max(0, ...translations.map((source) => source.chapters_count));
-  // The tab count is the chosen translation's own count, so a reader on a team
-  // that has done 40 of 116 chapters sees nothing amiss. The number is shown
-  // exactly when it is the news: this translation is not the fullest one.
+  // The language tab counts the whole title, so this is the only place the
+  // chosen translation's own reach is stated -- and it is stated exactly when
+  // that is the news: what is on screen is not everything the language has.
   const showCoverage = activeTranslation !== null && activeTranslation.chapters_count < widestCoverage;
 
   // Where the reader stopped is a fact about the story, not about the sort they
@@ -155,6 +143,22 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
     }
   };
 
+  // The tabs now offer every language the title has, so one of them can be a
+  // language the translation on screen never publishes. Clicking it carries the
+  // reader to the fullest translation that does, because a language tab
+  // promising 116 chapters and then showing none is worse than a team swap.
+  const changeLanguage = (language: string) => {
+    setSelectedLanguage(language);
+    if (!selectedTranslation) return;
+    const current = sources.find((source) => source.translation_key === selectedTranslation);
+    if (current && current.language.toLowerCase() === language) return;
+    const inLanguage = sources.filter((source) => source.language.toLowerCase() === language);
+    if (!inLanguage.length) return;
+    changeTranslation(
+      inLanguage.reduce((best, source) => (source.chapters_count > best.chapters_count ? source : best)).translation_key,
+    );
+  };
+
   const translationOption = (source: TitleSource) => (
     <option key={source.translation_key} value={source.translation_key}>
       {source.source_name} — {source.chapters_count} {l("гл.", "ch.")}
@@ -173,7 +177,7 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
             role="tab"
             aria-selected={activeLanguage === language}
             className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold tracking-wide transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d78a80] ${activeLanguage === language ? "border-[#a33734] bg-[#a33734] text-[#fff8eb]" : "border-[#d2c3a8]/25 bg-[#151715] text-[#cfc4b0] hover:border-[#a33734]/70 hover:text-[#eee6d8]"}`}
-            onClick={() => setSelectedLanguage(language)}
+            onClick={() => changeLanguage(language)}
           >{chapterLanguageLabel(language)} <span className="tabular-nums opacity-75">{count}</span></button>)}
         </div>
         {translations.length > 1 && (

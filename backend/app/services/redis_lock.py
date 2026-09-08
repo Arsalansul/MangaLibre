@@ -94,6 +94,20 @@ class RedisLockManager:
             except Exception as exc:
                 logger.warning("Redis lock release failed for %s: %s", key, exc)
 
+    async def claim(self, name: str, ttl: int) -> bool:
+        """Take a slot that is never given back, so the next claim waits out `ttl`.
+
+        A lock says "nobody else while I work"; this says "nobody again for a
+        while", which is what a refresh nobody asked for needs. Fail-open like
+        the lock: a Redis outage must not stop work from happening at all.
+        """
+        try:
+            redis = await self._get_redis()
+            return bool(await redis.set(f"webmanga:claim:{name}", "1", nx=True, ex=ttl))
+        except Exception as exc:
+            logger.warning("Redis claim unavailable for %s; proceeding: %s", name, exc)
+            return True
+
     async def close(self) -> None:
         if self._redis is not None:
             await self._redis.aclose()

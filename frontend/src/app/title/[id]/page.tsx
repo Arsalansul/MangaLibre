@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Header } from "@/components/header";
 import { LocalizedTitle } from "@/components/localized-title";
-import { fetchTitle, fetchTitleChapters, fetchTitleTeams, fetchComments, fetchReviews } from "@/lib/api";
+import { fetchTitle, fetchTitleChapters, fetchTitleSources, fetchTitleTeams, fetchComments, fetchReviews } from "@/lib/api";
 import { TYPE_LABELS, STATUS_LABELS } from "@/types/types";
 import { AddToLibraryButton } from "@/components/add-to-library-button";
 import { FavoriteButton } from "@/components/favorite-button";
@@ -18,9 +18,13 @@ export const dynamic = "force-dynamic";
 
 export default async function TitlePage({ params }: { params: { id: string } }) {
   const id = Number(params.id);
-  const [title, chapters, teams, comments, reviews] = await Promise.all([
+  const [title, chapters, sources, teams, comments, reviews] = await Promise.all([
     fetchTitle(id).catch(() => null),
     fetchTitleChapters(id).catch(() => []),
+    // Fetched here rather than in the chapter list because the counts above the
+    // tabs need it too, and one request feeding both beats the list mounting and
+    // then correcting a number the reader already looked at.
+    fetchTitleSources(id).catch(() => []),
     fetchTitleTeams(id).catch(() => []),
     fetchComments(id).catch(() => []),
     fetchReviews(id).catch(() => []),
@@ -44,7 +48,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
   const authors = title.authors ?? [];
   const authorNames = authors.filter((a) => a.role === "author").map((a) => a.name);
   const description = title.description ? descriptionForDisplay(title.description) : "";
-  const chapterCount = maxChapterCount(chapters);
+  const chapterCount = maxChapterCount(chapters, sources);
 
   return (
     <div className="min-h-screen">
@@ -140,7 +144,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
           </div>
         </div>
 
-        <TitleTabs titleId={title.id} chapters={chapters} comments={comments} reviewCount={reviews.length} rating={title.rating} ratingCount={title.rating_count} />
+        <TitleTabs titleId={title.id} chapters={chapters} sources={sources} comments={comments} reviewCount={reviews.length} rating={title.rating} ratingCount={title.rating_count} />
       </main>
     </div>
   );

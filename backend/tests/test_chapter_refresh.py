@@ -2,11 +2,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import BackgroundTasks
 
 from app.services.sync_service import SyncService
 from app.services.chapter_providers import SourceChapter
 from app.services.chapter_providers.base import ChapterBatch, ProviderCapabilities
-from app.api.catalog import get_title_chapters
+from app.api.catalog import _refresh_chapters_in_background, get_title_chapters
 
 
 class _Result:
@@ -140,33 +141,89 @@ async def test_sync_skips_unavailable_chapter_without_pages_or_external_url():
 
 
 @pytest.mark.asyncio
-async def test_get_title_chapters_refreshes_even_when_saved_chapters_exist():
+async def test_saved_chapters_are_served_without_waiting_for_the_provider():
+    """The reader gets the list we already have; the provider is asked afterwards.
+
+    Refreshing first put a site we do not control on the critical path of every
+    title page, and an unreachable one cost seconds of retries per open.
+    """
     db = _mock_db()
     title = SimpleNamespace(id=7, mangadex_id="manga-1")
     saved = SimpleNamespace(chapter_number="1")
     db.execute.side_effect = [_Result(scalar=title), _Result(rows=[]), _Result(rows=[saved])]
+    tasks = BackgroundTasks()
 
     with patch("app.api.catalog.SyncService") as service_cls:
         service_cls.return_value.sync_title_chapters = AsyncMock(return_value=0)
-        result = await get_title_chapters(7, db)
+        result = await get_title_chapters(7, tasks, db)
 
     assert result == [saved]
-    service_cls.return_value.sync_title_chapters.assert_awaited_once_with(7)
+    service_cls.return_value.sync_title_chapters.assert_not_awaited()
+    assert [task.func for task in tasks.tasks] == [_refresh_chapters_in_background]
 
 
 @pytest.mark.asyncio
-async def test_get_title_chapters_serves_saved_rows_when_refresh_fails():
+async def test_an_empty_list_is_the_one_answer_worth_waiting_for():
+    """Nothing stored is not an answer, so this request pays for the round trip."""
     db = _mock_db()
     title = SimpleNamespace(id=7, mangadex_id="manga-1")
-    saved = SimpleNamespace(chapter_number="2")
-    db.execute.side_effect = [_Result(scalar=title), _Result(rows=[]), _Result(rows=[saved])]
+    fetched = SimpleNamespace(chapter_number="1")
+    db.execute.side_effect = [
+        _Result(scalar=title),
+        _Result(rows=[]), _Result(rows=[]),
+        _Result(rows=[]), _Result(rows=[fetched]),
+    ]
+    tasks = BackgroundTasks()
 
-    with patch("app.api.catalog.SyncService") as service_cls:
+    with patch("app.api.catalog.SyncService") as service_cls, patch(
+        "app.api.catalog.redis_lock_manager.claim", AsyncMock(return_value=True)
+    ):
+        service_cls.return_value.sync_title_chapters = AsyncMock(return_value=1)
+        result = await get_title_chapters(7, tasks, db)
+
+    assert result == [fetched]
+    service_cls.return_value.sync_title_chapters.assert_awaited_once_with(7)
+    assert tasks.tasks == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_refresh_still_answers_with_what_is_stored():
+    db = _mock_db()
+    title = SimpleNamespace(id=7, mangadex_id="manga-1")
+    db.execute.side_effect = [
+        _Result(scalar=title),
+        _Result(rows=[]), _Result(rows=[]),
+        _Result(rows=[]), _Result(rows=[]),
+    ]
+
+    with patch("app.api.catalog.SyncService") as service_cls, patch(
+        "app.api.catalog.redis_lock_manager.claim", AsyncMock(return_value=True)
+    ):
         service_cls.return_value.sync_title_chapters = AsyncMock(side_effect=RuntimeError("offline"))
-        result = await get_title_chapters(7, db)
+        result = await get_title_chapters(7, BackgroundTasks(), db)
 
-    assert result == [saved]
+    assert result == []
     db.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_already_taken_this_interval_is_not_repeated():
+    """One reader's visit refreshes; the next hundred within the window do not."""
+    db = _mock_db()
+    title = SimpleNamespace(id=7, mangadex_id="manga-1")
+    db.execute.side_effect = [
+        _Result(scalar=title),
+        _Result(rows=[]), _Result(rows=[]),
+        _Result(rows=[]), _Result(rows=[]),
+    ]
+
+    with patch("app.api.catalog.SyncService") as service_cls, patch(
+        "app.api.catalog.redis_lock_manager.claim", AsyncMock(return_value=False)
+    ):
+        service_cls.return_value.sync_title_chapters = AsyncMock(return_value=0)
+        await get_title_chapters(7, BackgroundTasks(), db)
+
+    service_cls.return_value.sync_title_chapters.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -208,7 +265,7 @@ async def test_get_title_chapters_can_filter_by_translation_language():
 
     with patch("app.api.catalog.SyncService") as service_cls:
         service_cls.return_value.sync_title_chapters = AsyncMock(return_value=0)
-        result = await get_title_chapters(7, db, language="en")
+        result = await get_title_chapters(7, BackgroundTasks(), db, language="en")
 
     assert result == [english]
     assert "chapters.language" in str(db.execute.await_args_list[2].args[0])

@@ -1,4 +1,4 @@
-import type { Chapter } from "@/types/types";
+import type { Chapter, TitleSource } from "@/types/types";
 
 const LANGUAGE_ORDER = ["ru", "en", "ja", "ko", "zh"];
 
@@ -6,16 +6,30 @@ export function chapterLanguageLabel(language: string): string {
   return language.toUpperCase();
 }
 
-/** Count chapter numbers, not translation releases, for every language. */
-export function chapterLanguages(chapters: Chapter[]): Array<{ language: string; count: number }> {
+/**
+ * Every language the title has, and how far its fullest translation got.
+ *
+ * The count answers "how much of this story can I read in Russian", which is a
+ * fact about the title -- so it must not move when the reader switches teams.
+ * `chapters` is one translation's worth and can only ever be a floor; `sources`
+ * reports every translation, and the widest of them is the honest number.
+ */
+export function languageCoverage(chapters: Chapter[], sources: TitleSource[] = []): Array<{ language: string; count: number }> {
+  const counts = new Map<string, number>();
+  const widen = (language: string, count: number) =>
+    counts.set(language, Math.max(counts.get(language) ?? 0, count));
+
   const numbers = new Map<string, Set<string>>();
   for (const chapter of chapters) {
     const language = chapter.language.toLowerCase();
     if (!numbers.has(language)) numbers.set(language, new Set());
     numbers.get(language)!.add(chapter.chapter_number.trim());
   }
-  return [...numbers.entries()]
-    .map(([language, chapterNumbers]) => ({ language, count: chapterNumbers.size }))
+  for (const [language, chapterNumbers] of numbers) widen(language, chapterNumbers.size);
+  for (const source of sources) widen(source.language.toLowerCase(), source.chapters_count);
+
+  return [...counts.entries()]
+    .map(([language, count]) => ({ language, count }))
     .sort((left, right) => {
       const leftOrder = LANGUAGE_ORDER.indexOf(left.language);
       const rightOrder = LANGUAGE_ORDER.indexOf(right.language);
@@ -24,6 +38,6 @@ export function chapterLanguages(chapters: Chapter[]): Array<{ language: string;
     });
 }
 
-export function maxChapterCount(chapters: Chapter[]): number {
-  return Math.max(0, ...chapterLanguages(chapters).map(({ count }) => count));
+export function maxChapterCount(chapters: Chapter[], sources: TitleSource[] = []): number {
+  return Math.max(0, ...languageCoverage(chapters, sources).map(({ count }) => count));
 }
