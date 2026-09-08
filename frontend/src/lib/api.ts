@@ -209,6 +209,12 @@ export async function fetchChapterSources(titleId: number, chapterId: number): P
   return data;
 }
 
+/** What to read after `chapterId`, from another translation if this one ends. */
+export async function fetchNextChapter(titleId: number, chapterId: number): Promise<Chapter | null> {
+  const { data } = await api.get<Chapter | null>(`/api/catalog/${titleId}/chapters/${chapterId}/next`);
+  return data ?? null;
+}
+
 export async function syncTitleChapters(titleId: number): Promise<{ synced_chapters: number; total_chapters: number }> {
   const { data } = await api.post<{ synced_chapters: number; total_chapters: number }>(
     `/api/catalog/${titleId}/chapters/sync`,

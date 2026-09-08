@@ -16,6 +16,8 @@ import type { Chapter, ChapterPages, ChapterSource, Title } from "@/types/types"
 interface Props {
   title: Title | null; titleId: number; chapters: Chapter[]; chapterSources: ChapterSource[];
   currentChapter: Chapter | null; previousChapter: Chapter | null; nextChapter: Chapter | null;
+  /** Where the story goes on once this translation stops. Null while it has not. */
+  handoffChapter: Chapter | null;
   pagesData: ChapterPages | null; pagesError: "chapterMissing" | "pagesUnavailable" | null;
 }
 
@@ -29,6 +31,7 @@ const readerMessages = {
     externalChapter: "Внешняя глава", backToTitle: "К странице тайтла", titleLanguage: "Название", translation: "Перевод",
     translatorMissing: "Команда перевода не указана", onlyAvailableLanguages: "Показаны только языки с доступными главами",
     readingInfo: "Информация о чтении", nextChapter: "Следующая глава", lastChapter: "Это последняя глава", collapsePanel: "Свернуть панель",
+    chapterAbsent: "нет этой главы", handoffHint: "Этот перевод заканчивается здесь — дальше переводит другая команда",
     expandInfo: "Развернуть информацию", previousChapter: "Предыдущая глава", pageAlt: "Страница {page} из {total}",
     pageShort: "Стр.", goToPage: "Перейти к странице",
     externalTitle: "Эта глава опубликована вне MangaDex", externalBody: "У главы нет страниц в читалке. Откройте официальный источник в новой вкладке — список глав останется здесь.",
@@ -46,6 +49,7 @@ const readerMessages = {
     externalChapter: "External chapter", backToTitle: "Back to title", titleLanguage: "Title", translation: "Translation",
     translatorMissing: "Translation group not specified", onlyAvailableLanguages: "Only languages with available chapters are shown",
     readingInfo: "Reading information", nextChapter: "Next chapter", lastChapter: "This is the latest chapter", collapsePanel: "Collapse panel",
+    chapterAbsent: "chapter unavailable", handoffHint: "This translation ends here — another team carries on",
     expandInfo: "Expand information", previousChapter: "Previous chapter", pageAlt: "Page {page} of {total}",
     pageShort: "Page", goToPage: "Go to page",
     externalTitle: "This chapter is published outside MangaDex", externalBody: "This chapter has no pages in the reader. Open the official source in a new tab — the chapter list will remain here.",
@@ -74,7 +78,7 @@ function chapterDistance(left: Chapter, right: Chapter) {
     : Number.POSITIVE_INFINITY;
 }
 
-export function ReaderPages({ title, titleId, chapters, chapterSources, currentChapter, previousChapter, nextChapter, pagesData, pagesError }: Props) {
+export function ReaderPages({ title, titleId, chapters, chapterSources, currentChapter, previousChapter, nextChapter, handoffChapter, pagesData, pagesError }: Props) {
   const router = useRouter();
   const locale = useUiLocale((state) => state.locale);
   const loadUiLocale = useUiLocale((state) => state.load);
@@ -102,9 +106,10 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     () => chapters.filter((chapter) => chapter.language === readingLanguage),
     [chapters, readingLanguage],
   );
-  // Translations are offered per chapter rather than per title: one that never
-  // released this chapter has nothing to switch to, and switching to it would
-  // drop the reader somewhere else in the story.
+  // Every translation of the title in this language, including ones without the
+  // open chapter: those come back with no chapter_id and are shown unavailable.
+  // Dropping them would make the team a reader deliberately chose vanish from
+  // the picker on the first chapter it skipped, which reads as the team leaving.
   const sourcesInLanguage = useMemo(
     () => chapterSources.filter((source) => source.language === readingLanguage),
     [chapterSources, readingLanguage],
@@ -150,7 +155,9 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       <dt className="flex items-center gap-2 text-[#89867f]"><Users className="h-4 w-4" />{t("translation")}</dt>
       {sourcesInLanguage.length > 1 && <dd className="mt-3">
         <select value={currentChapter?.id ?? ""} onChange={(event) => changeSource(Number(event.target.value))} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseTranslationSource")}>
-          {sourcesInLanguage.map((source) => <option key={source.chapter_id} value={source.chapter_id}>{sourceLabel(source)}</option>)}
+          {sourcesInLanguage.map((source) => source.chapter_id === null
+            ? <option key={source.translation_key} value="" disabled>{`${source.source_name} — ${t("chapterAbsent")}`}</option>
+            : <option key={source.chapter_id} value={source.chapter_id}>{sourceLabel(source)}</option>)}
         </select>
       </dd>}
       <dd className="mt-2 leading-6">{currentSource ? translationIdentity(currentSource) : <span className="text-[#89867f]">{currentChapter?.translator || t("translatorMissing")}</span>}</dd>
@@ -164,8 +171,20 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   const languageNextChapter = chapterIndex >= 0 && chapterIndex < chaptersInLanguage.length - 1
     ? chaptersInLanguage[chapterIndex + 1]
     : chapterIndex < 0 ? nextChapter : null;
+  // A translation running out is not the story running out. Whoever carries on
+  // from here is offered under the same button, named rather than substituted
+  // silently: the reader chose this team and deserves to be told they are
+  // leaving it. Gated on the language because the reader can change that here
+  // while the handover was resolved for the language they arrived in.
+  const handoff = !languageNextChapter && handoffChapter?.language === readingLanguage ? handoffChapter : null;
+  const continuation = languageNextChapter ?? handoff;
+  const handoffName = handoff
+    ? chapterSources.find((source) => source.translation_key === handoff.translation_key)?.source_name
+      ?? handoff.translator
+      ?? ""
+    : "";
   const previousHref = languagePreviousChapter ? `/read/${titleId}/${languagePreviousChapter.id}` : null;
-  const nextHref = languageNextChapter ? `/read/${titleId}/${languageNextChapter.id}` : null;
+  const nextHref = continuation ? `/read/${titleId}/${continuation.id}` : null;
   const chapterLanguage = readingLanguage ? languageLabel(readingLanguage, locale) : "—";
   const chapterLabel = currentChapter ? `${t("chapter")} ${currentChapter.chapter_number}` : t("unavailableChapter");
 
@@ -407,7 +426,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
             <AddToLibraryButton titleId={titleId} />
           </div>
           <dl className="space-y-6 border-b border-white/10 py-7 text-sm"><div><dt className="flex items-center gap-2 text-[#89867f]"><Languages className="h-4 w-4" />{t("readingLanguage")}</dt><dd className="mt-3"><select value={readingLanguage} onChange={(event) => changeReadingLanguage(event.target.value)} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseTranslation")}>{availableLanguages.map((language) => <option key={language} value={language}>{languageLabel(language, locale)}</option>)}</select></dd><dd className="mt-2 text-xs leading-5 text-[#77746f]">{t("onlyAvailableLanguages")}</dd></div><div>{translationBlock}</div><div><a href="#chapter-comments" className="flex h-11 items-center gap-2 border border-white/15 px-3 text-[#d7d1c8] hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("jumpToComments")}><MessageCircle className="h-4 w-4" />{t("comments")}</a></div></dl>
-          <div className="mt-auto border-t border-white/10 pt-6"><p className="text-sm text-[#89867f]">{t("nextChapter")}</p><p className="mt-2 text-xl font-semibold">{languageNextChapter ? `${t("chapter")} ${languageNextChapter.chapter_number}` : t("lastChapter")}</p>{nextHref && <Link href={nextHref} className="mt-5 flex h-12 items-center justify-between bg-[#b7352d] px-5 text-sm font-medium hover:bg-[#c83c33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]">{t("nextChapter")}<ChevronRight className="h-4 w-4" /></Link>}</div>
+          <div className="mt-auto border-t border-white/10 pt-6"><p className="text-sm text-[#89867f]">{t("nextChapter")}</p><p className="mt-2 text-xl font-semibold">{continuation ? `${t("chapter")} ${continuation.chapter_number}` : t("lastChapter")}{handoffName && <span className="font-normal text-[#89867f]"> · {handoffName}</span>}</p>{handoff && <p className="mt-2 text-xs leading-5 text-[#89867f]">{t("handoffHint")}</p>}{nextHref && <Link href={nextHref} className="mt-5 flex h-12 items-center justify-between bg-[#b7352d] px-5 text-sm font-medium hover:bg-[#c83c33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]">{t("nextChapter")}<ChevronRight className="h-4 w-4" /></Link>}</div>
           <button onClick={() => setRightOpen(false)} className="mt-6 flex h-11 items-center justify-center gap-2 border border-white/15 text-sm text-[#b8b3aa] hover:border-white/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]"><PanelRightClose className="h-4 w-4" />{t("collapsePanel")}</button>
         </div> : <button onClick={() => setRightOpen(true)} className="m-auto grid h-11 w-11 place-items-center border border-white/15 text-[#aaa69f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("expandInfo")}><Languages className="h-4 w-4" /></button>}
       </aside>

@@ -7,10 +7,11 @@ see both translations but could not choose one, and could not tell which row
 came from whom.
 """
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
-from app.api.catalog import get_chapter_sources, get_title_sources
+from app.api.catalog import get_chapter_sources, get_next_chapter, get_title_sources
 from app.models.models import Base, LogicalChapter, SourceRelease, Team, Title
 from app.services.chapter_listing import stored_title_chapters, translation_key
 from app.services.storage import LocalDiskStorage
@@ -28,9 +29,17 @@ async def _factory():
 
 
 async def _logical(db, title, number):
-    logical = LogicalChapter(title_id=title.id, chapter_number=number)
-    db.add(logical)
-    await db.flush()
+    """Chapter 2 of a title is one row however many teams have released it."""
+    logical = await db.scalar(
+        select(LogicalChapter).where(
+            LogicalChapter.title_id == title.id,
+            LogicalChapter.chapter_number == number,
+        )
+    )
+    if logical is None:
+        logical = LogicalChapter(title_id=title.id, chapter_number=number)
+        db.add(logical)
+        await db.flush()
     return logical
 
 
@@ -142,5 +151,75 @@ async def test_the_reader_can_swap_to_the_other_team_mid_chapter(tmp_path):
 
         assert [(o.source_name, o.team_slug) for o in options] == [("Fast", "fast"), ("Slow", "slow")]
         assert {o.translation_key for o in options} == {f"local:{fast.id}", f"local:{slow.id}"}
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_team_missing_this_chapter_still_shows_in_the_picker(tmp_path):
+    """Dropping it reads as the team being gone, not as one chapter missing."""
+    engine, factory = await _factory()
+    storage = LocalDiskStorage(tmp_path, public_origin="https://example.org")
+    try:
+        async with factory() as db:
+            title, fast, slow = await _two_teams(db)
+            await _release(db, await _logical(db, title, "1"), slow)
+            reading = await _release(db, await _logical(db, title, "2"), fast)
+            await db.commit()
+
+            options = await get_chapter_sources(title.id, -reading.id, db, storage)
+
+        # Unavailable rows sink below the ones a reader can actually pick.
+        assert [(o.source_name, o.chapter_id is None) for o in options] == [
+            ("Fast", False),
+            ("Slow", True),
+        ]
+        assert options[1].pages_count == 0
+        assert options[1].team_slug == "slow"
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_the_end_of_a_partial_translation_is_not_the_end_of_the_title():
+    """A team stopping at 2 of 3 used to strand the reader on chapter 2."""
+    engine, factory = await _factory()
+    try:
+        async with factory() as db:
+            title, fast, slow = await _two_teams(db)
+            for number in ("1", "2", "3"):
+                await _release(db, await _logical(db, title, number), fast)
+            last_of_slow = await _release(db, await _logical(db, title, "2"), slow)
+            await db.commit()
+
+            handoff = await get_next_chapter(title.id, -last_of_slow.id, db)
+
+        assert handoff is not None
+        assert (handoff.chapter_number, handoff.translator) == ("3", "Fast")
+        assert handoff.translation_key == f"local:{fast.id}"
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_the_reader_is_not_moved_off_a_translation_that_goes_on():
+    """Handing over is a last resort, not a preference for the bigger team."""
+    engine, factory = await _factory()
+    try:
+        async with factory() as db:
+            title, fast, slow = await _two_teams(db)
+            shared = await _logical(db, title, "1")
+            here = await _release(db, shared, slow)
+            await _release(db, shared, fast)
+            following = await _logical(db, title, "2")
+            await _release(db, following, fast)
+            await _release(db, following, slow)
+            await db.commit()
+
+            following_chapter = await get_next_chapter(title.id, -here.id, db)
+            # Chapter 2 exists in both; the one the reader is already reading wins.
+            assert following_chapter.translator == "Slow"
+
+            assert await get_next_chapter(title.id, -following_chapter.release_id, db) is None
     finally:
         await engine.dispose()

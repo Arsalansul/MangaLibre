@@ -13,7 +13,9 @@ from app.models.models import Title, Genre, Author, Chapter, LogicalChapter, Sou
 from app.schemas.schemas import ChapterSourceResponse, RelatedTitleListResponse, TitleResponse, TitleListResponse, TitleSourceResponse, TitleTeamResponse, ChapterResponse, TitleUpdate
 from app.services.mangadex_service import mangadex_service
 from app.services.chapter_listing import (
+    chapter_sort_key,
     redirect_url,
+    registered_capabilities,
     registered_provider,
     stored_title_chapters,
     translation_key,
@@ -528,12 +530,13 @@ async def get_chapter_sources(
     db: AsyncSession = Depends(get_db),
     storage: StorageBackend = Depends(get_storage),
 ):
-    """Every translation that published the same chapter, for the reader's picker.
+    """Every translation of the title, for the reader's picker.
 
-    Answers "who else has this chapter", not "which translations exist": one
-    that never released it has nothing to switch to and is left out. Each row
-    already carries the chapter ID to navigate to, so choosing one costs no
-    further lookup.
+    Ones that published this chapter carry the chapter ID to navigate to, so
+    choosing one costs no further lookup. Ones that did not come back with
+    `chapter_id: None` rather than being dropped: a reader who deliberately
+    picked a team reads that team's absence from the list as the team being
+    gone, when the truth is only that this chapter is not theirs yet.
     """
     current = await db.scalar(
         select(SourceRelease)
@@ -548,13 +551,11 @@ async def get_chapter_sources(
     if current is None:
         raise HTTPException(status_code=404, detail="Глава не найдена")
 
-    siblings = (await db.execute(
+    rows = (await db.execute(
         select(SourceRelease, Team)
+        .join(LogicalChapter, SourceRelease.logical_chapter_id == LogicalChapter.id)
         .outerjoin(Team, Team.id == SourceRelease.team_id)
-        .where(
-            SourceRelease.logical_chapter_id == current.logical_chapter_id,
-            SourceRelease.is_available.is_(True),
-        )
+        .where(LogicalChapter.title_id == title_id, SourceRelease.is_available.is_(True))
     )).all()
 
     # A site can publish the same chapter more than once — MangaDex carries one
@@ -563,11 +564,28 @@ async def get_chapter_sources(
     # distinguish are worse than one, and the picker showed the same site three
     # times over. Rows that actually open in our reader win over a link out.
     best: dict[tuple[str, str, Optional[str]], ChapterSourceResponse] = {}
-    for release, team in siblings:
+    # Translations that exist on the title but skipped this chapter. Kept apart
+    # from `best` because they are not split by scanlation group: a group only
+    # earns its own row when it actually released the chapter being replaced.
+    absent: dict[tuple[str, str], ChapterSourceResponse] = {}
+    for release, team in rows:
         provider = registered_provider(release.source_key)
         if provider is None:
             continue
         key = translation_key(release.source_key, release.team_id)
+        if release.logical_chapter_id != current.logical_chapter_id:
+            absent.setdefault((release.language, key), ChapterSourceResponse(
+                chapter_id=None,
+                source_key=release.source_key,
+                source_name=team.name if team else provider.name,
+                language=release.language,
+                pages_count=0,
+                translation_key=key,
+                team_slug=team.slug if team else None,
+                team_avatar_url=absolute_media_url(team.avatar_url, storage) if team else None,
+                team_is_verified=bool(team.is_verified) if team else False,
+            ))
+            continue
         source = ChapterSourceResponse(
             chapter_id=release.legacy_chapter_id or -release.id,
             source_key=release.source_key,
@@ -590,10 +608,107 @@ async def get_chapter_sources(
         if previous is None or rank > (previous.external_url is None, previous.pages_count):
             best[(release.language, key, release.translator)] = source
 
+    covered = {(language, key) for language, key, _ in best}
+    options = list(best.values()) + [
+        row for (language, key), row in absent.items() if (language, key) not in covered
+    ]
+    # Unavailable rows sink to the bottom of their language: they are context for
+    # the choice, not candidates for it.
     return sorted(
-        best.values(),
-        key=lambda source: (source.language, source.source_name.casefold(), (source.translator or "").casefold()),
+        options,
+        key=lambda source: (
+            source.language,
+            source.chapter_id is None,
+            source.source_name.casefold(),
+            (source.translator or "").casefold(),
+        ),
     )
+
+
+@router.get(
+    "/{title_id}/chapters/{chapter_id}/next",
+    response_model=Optional[ChapterResponse],
+)
+async def get_next_chapter(
+    title_id: int,
+    chapter_id: int,
+    db: AsyncSession = Depends(get_db),
+):
+    """What to read after this chapter, even once this translation has ended.
+
+    The chapter list is filtered to one translation, so a team that has done 40
+    chapters of 116 used to strand the reader at 40 while the remaining 76 sat
+    on the same title under another translation. That dead end gets more likely
+    the more successfully teams are promoted, so the reader hands over instead:
+    the same translation wherever it goes on, and the fullest one where it does
+    not. The frontend says whose chapter it is offering, so a handover is never
+    silent.
+    """
+    current = await db.scalar(
+        select(SourceRelease)
+        .join(LogicalChapter, SourceRelease.logical_chapter_id == LogicalChapter.id)
+        .where(
+            LogicalChapter.title_id == title_id,
+            SourceRelease.legacy_chapter_id == chapter_id
+            if chapter_id > 0
+            else SourceRelease.id == -chapter_id,
+        )
+    )
+    if current is None:
+        raise HTTPException(status_code=404, detail="Глава не найдена")
+
+    rows = (await db.execute(
+        select(SourceRelease, LogicalChapter)
+        .join(LogicalChapter, SourceRelease.logical_chapter_id == LogicalChapter.id)
+        .where(
+            LogicalChapter.title_id == title_id,
+            SourceRelease.language == current.language,
+            SourceRelease.is_available.is_(True),
+        )
+    )).all()
+
+    here = translation_key(current.source_key, current.team_id)
+    # One candidate per logical chapter, since the question is "what comes next
+    # in the story", not "how many versions of it exist".
+    chosen: dict[int, tuple[tuple, ChapterResponse]] = {}
+    for release, logical in rows:
+        capabilities = registered_capabilities(release.source_key)
+        if capabilities is None:
+            continue
+        key = translation_key(release.source_key, release.team_id)
+        external_url = redirect_url(release, capabilities)
+        # Staying with the translation the reader chose beats every other
+        # consideration; after that, a chapter that opens here beats a link out.
+        rank = (key == here, external_url is None, release.pages_count)
+        if logical.id in chosen and chosen[logical.id][0] >= rank:
+            continue
+        chosen[logical.id] = (rank, ChapterResponse(
+            id=release.legacy_chapter_id or -release.id,
+            mangadex_id=release.source_chapter_id,
+            title_id=title_id,
+            chapter_number=logical.chapter_number,
+            name=release.name,
+            volume_number=logical.volume_number or None,
+            translator=release.translator,
+            language=release.language,
+            pages_count=release.pages_count,
+            external_url=external_url,
+            release_id=release.id,
+            source_key=release.source_key,
+            translation_key=key,
+            legacy_chapter_id=release.legacy_chapter_id,
+            logical_chapter_id=logical.id,
+        ))
+
+    ordered = sorted((chapter for _, chapter in chosen.values()), key=chapter_sort_key)
+    position = next(
+        (index for index, chapter in enumerate(ordered)
+         if chapter.logical_chapter_id == current.logical_chapter_id),
+        None,
+    )
+    if position is None or position + 1 >= len(ordered):
+        return None
+    return ordered[position + 1]
 
 
 @router.get("/{title_id}/sources", response_model=List[TitleSourceResponse])

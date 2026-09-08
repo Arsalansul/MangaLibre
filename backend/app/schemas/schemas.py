@@ -157,13 +157,16 @@ class ChapterResponse(BaseModel):
 
 
 class ChapterSourceResponse(BaseModel):
-    """One source that also published the chapter a reader has open.
+    """One translation of the title, and where the open chapter sits in it.
 
-    `chapter_id` is what the reader navigates to, so switching source never
-    needs a second lookup to find the matching release.
+    `chapter_id` is what the reader navigates to, so switching translation never
+    needs a second lookup to find the matching release. It is None for a
+    translation that has not released this chapter: such a row is shown
+    unavailable rather than dropped, because the one a reader deliberately chose
+    disappearing from the picker reads as the team being gone.
     """
 
-    chapter_id: int
+    chapter_id: Optional[int] = None
     source_key: str
     source_name: str
     language: str

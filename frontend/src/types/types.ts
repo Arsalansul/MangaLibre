@@ -48,7 +48,8 @@ export interface Chapter {
 }
 
 export interface ChapterSource {
-  chapter_id: number;
+  /** Null when this translation has not released the chapter being read. */
+  chapter_id: number | null;
   source_key: string;
   source_name: string;
   language: string;

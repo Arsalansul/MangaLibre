@@ -1,4 +1,4 @@
-import { fetchChapterPages, fetchChapterSources, fetchSourceReleasePages, fetchTitle, fetchTitleChapters } from "@/lib/api";
+import { fetchChapterPages, fetchChapterSources, fetchNextChapter, fetchSourceReleasePages, fetchTitle, fetchTitleChapters } from "@/lib/api";
 import type { ChapterPages } from "@/types/types";
 import { ReaderPages } from "@/components/reader-pages";
 
@@ -28,6 +28,11 @@ export default async function ReadPage({ params }: { params: { titleId: string; 
     ? chaptersInLanguage[languageChapterIndex + 1]
     : null;
 
+  // Only asked for at the end of the list. A team that has done 40 chapters of
+  // 116 would otherwise leave the reader on "this is the latest chapter" while
+  // the other 76 sit on the same title under someone else's translation.
+  const handoffChapter = nextChapter ? null : await fetchNextChapter(titleId, chapterId).catch(() => null);
+
   let pagesData: ChapterPages | null = null;
   let pagesError: "chapterMissing" | "pagesUnavailable" | null = null;
   if (!currentChapter) {
@@ -42,5 +47,5 @@ export default async function ReadPage({ params }: { params: { titleId: string; 
     }
   }
 
-  return <ReaderPages title={title} titleId={titleId} chapters={chapters} chapterSources={chapterSources} currentChapter={currentChapter} previousChapter={previousChapter} nextChapter={nextChapter} pagesData={pagesData} pagesError={pagesError} />;
+  return <ReaderPages title={title} titleId={titleId} chapters={chapters} chapterSources={chapterSources} currentChapter={currentChapter} previousChapter={previousChapter} nextChapter={nextChapter} handoffChapter={handoffChapter} pagesData={pagesData} pagesError={pagesError} />;
 }
