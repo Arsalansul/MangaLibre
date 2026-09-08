@@ -1,5 +1,5 @@
 from sqlalchemy import CheckConstraint, Column, Integer, String, Float, DateTime, JSON, Text, Boolean, ForeignKey, UniqueConstraint, func, text as sql_text
-from sqlalchemy.orm import DeclarativeBase, relationship
+from sqlalchemy.orm import DeclarativeBase, deferred, relationship
 
 
 class Base(DeclarativeBase):
@@ -26,6 +26,11 @@ class Title(Base):
     title = Column(String, nullable=False)
     localized_titles = Column(JSON, default=dict, nullable=False, server_default="{}")
     alt_titles = Column(JSON, default=list)
+    # Every name above, lowercased into one string, so that searching by name
+    # is one indexed lookup rather than a scan expanding JSON row by row. A
+    # database trigger keeps it current -- nothing in Python writes it, and
+    # nothing outside search reads it, hence deferred.
+    search_text = deferred(Column(Text))
     available_chapter_languages = Column(JSON, default=list, nullable=False, server_default="[]")
     chapter_count_hint = Column(Integer, nullable=True)
     chapter_counts_by_language = Column(JSON, default=dict, nullable=False, server_default="{}")

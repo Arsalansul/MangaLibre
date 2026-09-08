@@ -300,6 +300,66 @@ async def create_tables():
         await conn.execute(text(
             "CREATE INDEX IF NOT EXISTS ix_source_releases_team_id ON source_releases (team_id)"
         ))
+        # Searching by name used to expand every title's JSON names row by row,
+        # over the whole catalogue, twice per request and once per word typed.
+        # `search_text` is those names flattened into one lowercase string that
+        # a trigram index can answer from. A trigger fills it rather than the
+        # code paths that write titles, because there are four of them now and
+        # a trigger cannot be forgotten by the fifth.
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+        await conn.execute(text("ALTER TABLE titles ADD COLUMN IF NOT EXISTS search_text TEXT"))
+        await conn.execute(text("""
+            CREATE OR REPLACE FUNCTION titles_search_text(
+                main_title TEXT, alt JSON, localized JSON
+            ) RETURNS TEXT LANGUAGE sql STABLE AS $function$
+                SELECT lower(
+                    coalesce(main_title, '')
+                    || ' ' || coalesce(
+                        CASE WHEN json_typeof(alt) = 'array' THEN (
+                            SELECT string_agg(value, ' ')
+                            FROM json_array_elements_text(alt)
+                        ) END, '')
+                    || ' ' || coalesce(
+                        CASE WHEN json_typeof(localized) = 'object' THEN (
+                            SELECT string_agg(value, ' ')
+                            FROM json_each_text(localized)
+                        ) END, '')
+                )
+            $function$
+        """))
+        await conn.execute(text("""
+            CREATE OR REPLACE FUNCTION titles_fill_search_text() RETURNS trigger
+            LANGUAGE plpgsql AS $function$
+            BEGIN
+                NEW.search_text := titles_search_text(
+                    NEW.title, NEW.alt_titles, NEW.localized_titles
+                );
+                RETURN NEW;
+            END;
+            $function$
+        """))
+        await conn.execute(text("DROP TRIGGER IF EXISTS trg_titles_search_text ON titles"))
+        await conn.execute(text("""
+            CREATE TRIGGER trg_titles_search_text
+            BEFORE INSERT OR UPDATE OF title, alt_titles, localized_titles ON titles
+            FOR EACH ROW EXECUTE FUNCTION titles_fill_search_text()
+        """))
+        await conn.execute(text("""
+            CREATE INDEX IF NOT EXISTS ix_titles_search_text_trgm
+            ON titles USING gin (search_text gin_trgm_ops)
+        """))
+        # Rows that predate the column, and any the trigger has not seen since
+        # the expression above last changed. Comparing rather than filling only
+        # the empty ones costs a few seconds of startup and means a change to
+        # the expression reaches the whole catalogue by itself.
+        await conn.execute(text("""
+            UPDATE titles SET search_text = titles_search_text(
+                title, alt_titles, localized_titles
+            )
+            WHERE search_text IS DISTINCT FROM titles_search_text(
+                title, alt_titles, localized_titles
+            )
+        """))
     logger.info("Таблицы созданы")
 
 

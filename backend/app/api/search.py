@@ -4,7 +4,7 @@ import unicodedata
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select, or_, text
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
@@ -22,6 +22,41 @@ logger = logging.getLogger(__name__)
 def _normalize_search_text(value: str) -> str:
     """Normalize user input without transliterating or changing its language."""
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value).casefold()).strip()
+
+
+# Eight is not a limit anyone will reach by typing a name; it is a ceiling on
+# how many index lookups one request can ask the database for.
+_MAX_WORDS = 8
+_NOT_A_WORD = re.compile(r"[^\w]+", re.UNICODE)
+
+
+def _search_words(q: str) -> list[str]:
+    """The words someone typed, each to be matched on its own.
+
+    One LIKE over the whole string only ever matches a literal substring, so a
+    search for "рыцарь живущий" missed a title actually called "Рыцарь, живущий
+    одним днём": the comma belongs to the name and not to what anyone types.
+    Punctuation, word order and any word in between stop mattering once each
+    word has to be found separately.
+    """
+    words = [word for word in _NOT_A_WORD.split(q) if word]
+    return words[:_MAX_WORDS] or ([q] if q else [])
+
+
+def _name_matches(word: str):
+    """One word, against every name the title is known by.
+
+    All of them sit in `search_text`, lowercased and joined, kept current by a
+    database trigger. Three places feed it: `title`, the `alt_titles` array,
+    and the values of `localized_titles` -- where, for a title MangaDex brought
+    in, the Russian name lives and nowhere else, which is why searching in
+    Russian once came up empty against a catalogue full of Russian names.
+
+    Reading one plain column rather than expanding JSON per row is what makes
+    the trigram index usable, and the index is the difference between a search
+    that answers now and one that scans 85 000 rows first.
+    """
+    return Title.search_text.like(f"%{word}%")
 
 
 async def _import_external_results(db: AsyncSession, manga: list[dict]) -> None:
@@ -46,6 +81,23 @@ async def _import_external_results(db: AsyncSession, manga: list[dict]) -> None:
             )
 
 
+def _relevance(q: str):
+    """Name it and it comes first.
+
+    Almost every title carries a rating of zero, so ordering by rating alone
+    left the order to whatever PostgreSQL happened to return -- a title could
+    match a search for its own full name and still sit seventeenth, which the
+    six-row autocomplete never reaches. Typing the name exactly, or the start
+    of it, now outranks the rest; below that it is rating as before.
+    """
+    if not q:
+        return ()
+    name = func.lower(Title.title)
+    return (
+        case((name == q, 0), (name.like(f"{q}%"), 1), (name.like(f"%{q}%"), 2), else_=3),
+    )
+
+
 async def _search_local(
     db: AsyncSession,
     q: str,
@@ -58,23 +110,7 @@ async def _search_local(
     query = select(Title)
 
     if q:
-        like = f"%{q}%"
-        query = query.where(
-            or_(
-                func.lower(Title.title).like(like),
-                # Casting JSON to text keeps non-ASCII strings as ``\uXXXX`` in
-                # PostgreSQL, so Cyrillic can never match. Expand the JSON array
-                # into actual text values instead.
-                text(
-                    "EXISTS ("
-                    "SELECT 1 FROM json_array_elements_text("
-                    "COALESCE(titles.alt_titles, '[]'::json)"
-                    ") AS alt(value) "
-                    "WHERE lower(alt.value) LIKE :search_like"
-                    ")"
-                ).bindparams(search_like=like),
-            )
-        )
+        query = query.where(and_(*(_name_matches(word) for word in _search_words(q))))
     if type:
         query = query.where(Title.type == type)
     if year:
@@ -86,7 +122,7 @@ async def _search_local(
     total = (await db.execute(count_query)).scalar_one()
     result = await db.execute(
         query.options(selectinload(Title.genres), selectinload(Title.authors))
-        .order_by(Title.rating.desc())
+        .order_by(*_relevance(q), Title.rating.desc(), Title.id)
         .offset((page - 1) * page_size)
         .limit(page_size)
     )
