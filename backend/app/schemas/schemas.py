@@ -523,6 +523,43 @@ class TeamTitleCreate(BaseModel):
     cover_url: Optional[str] = None
 
 
+# The languages a name may be filed under here. The same five the chapter
+# language picker offers, because a name is only worth adding in a language
+# someone reads chapters in.
+NAME_LANGUAGES = ("ru", "en", "ja", "ko", "zh")
+
+
+class TeamTitleNames(BaseModel):
+    """Names to add to a title that has none in that language.
+
+    Additions only, and the endpoint enforces that: the row is the catalogue's,
+    shared by every reader and every other team, and nothing records who wrote
+    which name. The schema only has to keep the input sane.
+    """
+
+    localized_titles: dict[str, str] = Field(default_factory=dict)
+    alt_titles: List[str] = Field(default_factory=list, max_length=10)
+
+    @field_validator("localized_titles")
+    @classmethod
+    def _known_languages(cls, value: dict[str, str]) -> dict[str, str]:
+        named = {code: name.strip() for code, name in value.items() if name.strip()}
+        unknown = sorted(set(named) - set(NAME_LANGUAGES))
+        if unknown:
+            raise ValueError("Неизвестный язык названия: " + ", ".join(unknown))
+        if any(len(name) > 300 for name in named.values()):
+            raise ValueError("Название длиннее 300 символов")
+        return named
+
+    @field_validator("alt_titles")
+    @classmethod
+    def _trimmed(cls, value: List[str]) -> List[str]:
+        named = [name.strip() for name in value if name.strip()]
+        if any(len(name) > 300 for name in named):
+            raise ValueError("Название длиннее 300 символов")
+        return named
+
+
 class TeamReleaseUpdate(BaseModel):
     name: Optional[str] = Field(default=None, max_length=200)
     chapter_number: Optional[str] = Field(default=None, min_length=1, max_length=32)

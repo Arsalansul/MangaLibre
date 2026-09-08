@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { BookOpen, GripVertical, Pencil, Trash2 } from "lucide-react";
+import { BookOpen, GripVertical, Languages, Pencil, Trash2 } from "lucide-react";
 import { deleteTeamRelease, fetchTeamReleases, fetchTeamTitles } from "@/lib/api";
 import { chapterLanguageLabel } from "@/lib/chapter-language";
 import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
 import type { TeamRelease, Title } from "@/types/types";
 import { TeamUploadsConfirmDialog } from "@/components/team-uploads-confirm-dialog";
+import { TeamTitleNamesDialog } from "@/components/team-title-names-dialog";
 import { TeamUploadsEditDialog } from "@/components/team-uploads-edit-dialog";
 import { UPLOAD_LANGUAGES, plural, saveErrorMessage } from "@/components/team-uploads-strings";
 import styles from "../app/team/[slug]/uploads/team-uploads.module.css";
@@ -42,6 +43,7 @@ export function TeamUploadsList({ slug, reloadToken }: { slug: string; reloadTok
   const [languageFilter, setLanguageFilter] = useState("");
   const [numberFilter, setNumberFilter] = useState("");
 
+  const [naming, setNaming] = useState<Title | null>(null);
   const [editing, setEditing] = useState<TeamRelease | null>(null);
   const [deleting, setDeleting] = useState<TeamRelease | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -74,6 +76,16 @@ export function TeamUploadsList({ slug, reloadToken }: { slug: string; reloadTok
   useEffect(() => {
     fetchTeamTitles(slug, 1, 100).then((response) => setTeamTitles(response.items)).catch(() => setTeamTitles([]));
   }, [slug, reloadToken]);
+
+  // The release rows carry `title.title` -- the name the catalogue was seeded
+  // with, romaji for a good half of them. The team's own titles are already
+  // fetched for the filter above, and they carry every name the title has, so
+  // the header can show the one the reader would see and the dialog can know
+  // which languages are still missing.
+  const titlesById = useMemo(
+    () => new Map(teamTitles.map((title) => [title.id, title])),
+    [teamTitles],
+  );
 
   // Only `title_id` is a server filter; language and chapter number narrow what
   // has already been fetched, which is what the "Показать ещё" pattern allows.
@@ -185,10 +197,26 @@ export function TeamUploadsList({ slug, reloadToken }: { slug: string; reloadTok
             {group.cover
               ? <img src={group.cover} alt="" />
               : <span className={styles.groupCoverFallback} aria-hidden="true" />}
-            <h3 className={styles.groupName}>{group.titleName}</h3>
+            <h3 className={styles.groupName}>
+              {(() => {
+                const known = titlesById.get(group.titleId);
+                return known ? getLocalizedTitle(known, titleLanguage) : group.titleName;
+              })()}
+            </h3>
             <span className={styles.groupCount}>
               {group.releases.length} {plural(group.releases.length, "глава", "главы", "глав")}
             </span>
+            {titlesById.has(group.titleId) && (
+              <button
+                type="button"
+                className={styles.groupAction}
+                aria-label="Название тайтла"
+                onClick={() => setNaming(titlesById.get(group.titleId) ?? null)}
+              >
+                <Languages aria-hidden="true" />
+                <span>Название</span>
+              </button>
+            )}
           </div>
 
           {group.releases.map((release) => (
@@ -253,6 +281,16 @@ export function TeamUploadsList({ slug, reloadToken }: { slug: string; reloadTok
           {loading ? "Загружаем…" : "Показать ещё"}
         </button>
       )}
+
+      <TeamTitleNamesDialog
+        slug={slug}
+        title={naming}
+        onOpenChange={(open) => { if (!open) setNaming(null); }}
+        onSaved={(saved) => {
+          setTeamTitles((current) => current.map((item) => (item.id === saved.id ? saved : item)));
+          setAnnouncement(`Название сохранено: ${getLocalizedTitle(saved, titleLanguage)}`);
+        }}
+      />
 
       <TeamUploadsEditDialog
         slug={slug}

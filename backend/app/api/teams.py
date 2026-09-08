@@ -54,6 +54,7 @@ from app.schemas.schemas import (
     TeamReleaseResponse,
     TeamReleaseUpdate,
     TeamTitleCreate,
+    TeamTitleNames,
     TeamUpdate,
     TitleListResponse,
     TitleResponse,
@@ -569,6 +570,80 @@ async def upload_title_cover(
     await db.commit()
     if previous and previous != key:
         await storage.delete([previous])
+    return await _title_response(db, title.id)
+
+
+async def _title_the_team_translates(db: AsyncSession, team: Team, title_id: int) -> Title:
+    """A title is the team's to describe once the team's chapters are on it.
+
+    The same relation `list_team_titles` publishes as this team's titles. A
+    title outside it answers 404 rather than 403, because whether some other
+    team uploads to it is not ours to confirm.
+    """
+    hosted = await db.scalar(
+        select(SourceRelease.id)
+        .join(LogicalChapter, LogicalChapter.id == SourceRelease.logical_chapter_id)
+        .where(SourceRelease.team_id == team.id, LogicalChapter.title_id == title_id)
+        .limit(1)
+    )
+    title = await db.get(Title, title_id) if hosted is not None else None
+    if title is None:
+        raise HTTPException(status_code=404, detail="Тайтл не найден")
+    return title
+
+
+@router.patch("/{slug}/titles/{title_id}/names", response_model=TitleResponse)
+async def add_title_names(
+    title_id: int,
+    payload: TeamTitleNames,
+    team: Team = Depends(require_team_member),
+    db: AsyncSession = Depends(get_db),
+):
+    """Give a title a name in a language the catalogue never gave it.
+
+    MangaDex carries a great many works under a romaji name and nothing else,
+    and a title with no Russian name cannot be found by a reader searching in
+    Russian -- which is every reader here, and it is also how the title reads
+    everywhere on the site. The team translating it knows the Russian name;
+    this is where they write it down. The search column follows by trigger.
+
+    Adding only. A name already on the row is left exactly as it is: one team
+    must not be able to rename a work for the whole catalogue, and nothing here
+    records who wrote which name, so there is no undo but this rule.
+    """
+    _require_verified(team)
+    title = await _title_the_team_translates(db, team, title_id)
+
+    localized = dict(title.localized_titles or {})
+    taken = sorted(code for code in payload.localized_titles if (localized.get(code) or "").strip())
+    if taken:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="У тайтла уже есть название на этом языке: " + ", ".join(taken),
+        )
+    localized.update(payload.localized_titles)
+
+    # Every name the title already answers to, so that adding one it has is a
+    # no-op rather than a duplicate row in the search column.
+    known = {(title.title or "").casefold()}
+    known.update(name.casefold() for name in localized.values())
+    known.update(name.casefold() for name in (title.alt_titles or []))
+    added: list[str] = []
+    for name in payload.alt_titles:
+        if name.casefold() in known:
+            continue
+        known.add(name.casefold())
+        added.append(name)
+
+    if not payload.localized_titles and not added:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Нечего добавлять: эти названия у тайтла уже есть.",
+        )
+
+    title.localized_titles = localized
+    title.alt_titles = [*(title.alt_titles or []), *added]
+    await db.commit()
     return await _title_response(db, title.id)
 
 

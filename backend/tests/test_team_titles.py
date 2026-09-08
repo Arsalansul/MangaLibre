@@ -6,6 +6,10 @@ fields this database uses. The other is what happens to the Title row
 afterwards -- who may create one, that it does not collide with a MangaDex row,
 and that the catalogue filters can still see it.
 
+A third, added later: a team may also give an existing title a name the
+catalogue never had, which is a smaller edit to a shared row and has its own
+rules about what may be overwritten.
+
 Shikimori is never actually called: every test hands the client a transport that
 answers from a literal payload, so the suite stays offline and the payload stays
 readable next to the assertion about it.
@@ -17,6 +21,7 @@ import zipfile
 import httpx
 import pytest
 from fastapi import HTTPException, UploadFile
+from pydantic import ValidationError
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -25,6 +30,7 @@ from sqlalchemy.pool import StaticPool
 from app.api import teams as teams_api
 from app.api.catalog import _refresh_and_import_relations
 from app.api.teams import (
+    add_title_names,
     create_team_title,
     external_title_draft,
     lookup_external_titles,
@@ -42,7 +48,7 @@ from app.models.models import (
     Title,
     is_local_title,
 )
-from app.schemas.schemas import TeamTitleCreate
+from app.schemas.schemas import TeamTitleCreate, TeamTitleNames
 from app.services.storage import LocalDiskStorage
 from app.services.title_metadata import ShikimoriCatalogue
 
@@ -439,6 +445,141 @@ async def test_the_similar_titles_refresh_leaves_a_local_title_alone(monkeypatch
 
     monkeypatch.setattr("app.api.catalog.mangadex_service.get_manga_detail", explode)
     assert await _refresh_and_import_relations(1, "local:0123456789abcdef") is None
+
+
+@pytest.mark.asyncio
+async def test_a_team_names_a_title_the_catalogue_left_in_romaji(monkeypatch, tmp_path):
+    """The reason the endpoint exists.
+
+    MangaDex carries plenty of works under a romaji name and nothing else, and
+    such a title is invisible to a reader searching in Russian. The team
+    translating it knows the name; once it is written the display name changes
+    with it and the search column follows by trigger.
+    """
+    engine, factory = await _factory()
+    storage = LocalDiskStorage(tmp_path, public_origin="https://example.org")
+    settings = Settings(SECRET_KEY="test-only")
+    try:
+        async with factory() as db:
+            team = await _team(db)
+            title = Title(mangadex_id="md-1", title="Oneul man Saneun Gisa",
+                          localized_titles={"en": "The Knight Who Lives Today"}, alt_titles=[])
+            db.add(title)
+            await db.commit()
+            await upload_chapter(
+                file=_upload(_archive(["1.png"]), "c.cbz"),
+                title_id=title.id, chapter_number="1", language="ru",
+                name=None, team=team, db=db, storage=storage, settings=settings,
+            )
+
+            response = await add_title_names(
+                title.id,
+                TeamTitleNames(
+                    localized_titles={"ru": " Рыцарь, живущий одним днём "},
+                    alt_titles=["Рыцарь одного дня", "  ", "Oneul man Saneun Gisa"],
+                ),
+                team, db,
+            )
+
+            assert response.localized_titles["ru"] == "Рыцарь, живущий одним днём"
+            assert response.localized_titles["en"] == "The Knight Who Lives Today"
+            # Blank entries are nothing, and a name the title already answers to
+            # is not worth a second copy in what search reads.
+            assert response.alt_titles == ["Рыцарь одного дня"]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_name_the_title_already_has_is_not_one_team_s_to_replace(monkeypatch, tmp_path):
+    """One row, every reader, no record of who wrote what.
+
+    Overwriting would let a team rename a work for the whole catalogue with no
+    way back, so an occupied language is refused and the team is told which.
+    """
+    engine, factory = await _factory()
+    storage = LocalDiskStorage(tmp_path, public_origin="https://example.org")
+    settings = Settings(SECRET_KEY="test-only")
+    try:
+        async with factory() as db:
+            team = await _team(db)
+            title = Title(mangadex_id="md-2", title="Naruto",
+                          localized_titles={"ru": "Наруто"}, alt_titles=[])
+            db.add(title)
+            await db.commit()
+            await upload_chapter(
+                file=_upload(_archive(["1.png"]), "c.cbz"),
+                title_id=title.id, chapter_number="1", language="ru",
+                name=None, team=team, db=db, storage=storage, settings=settings,
+            )
+
+            with pytest.raises(HTTPException) as refused:
+                await add_title_names(
+                    title.id, TeamTitleNames(localized_titles={"ru": "Наруто Узумаки"}), team, db,
+                )
+            assert refused.value.status_code == 409
+            assert "ru" in refused.value.detail
+
+            await db.refresh(title)
+            assert title.localized_titles == {"ru": "Наруто"}
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_title_the_team_never_touched_is_not_theirs_to_name():
+    """Hosting a chapter on it is the whole claim, and it is the same relation
+    the public team page publishes as this team's titles."""
+    engine, factory = await _factory()
+    try:
+        async with factory() as db:
+            team = await _team(db)
+            title = Title(mangadex_id="md-3", title="Bleach", localized_titles={}, alt_titles=[])
+            db.add(title)
+            await db.commit()
+
+            with pytest.raises(HTTPException) as refused:
+                await add_title_names(
+                    title.id, TeamTitleNames(localized_titles={"ru": "Блич"}), team, db,
+                )
+            # 404, not 403: whether another team uploads there is not ours to say.
+            assert refused.value.status_code == 404
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_only_a_verified_team_may_name_a_title(tmp_path):
+    """A name is a catalogue entry every reader sees, same as a whole title."""
+    engine, factory = await _factory()
+    storage = LocalDiskStorage(tmp_path, public_origin="https://example.org")
+    settings = Settings(SECRET_KEY="test-only")
+    try:
+        async with factory() as db:
+            team = await _team(db, verified=False)
+            title = Title(mangadex_id="md-4", title="Berserk", localized_titles={}, alt_titles=[])
+            db.add(title)
+            await db.commit()
+            await upload_chapter(
+                file=_upload(_archive(["1.png"]), "c.cbz"),
+                title_id=title.id, chapter_number="1", language="ru",
+                name=None, team=team, db=db, storage=storage, settings=settings,
+            )
+
+            with pytest.raises(HTTPException) as refused:
+                await add_title_names(
+                    title.id, TeamTitleNames(localized_titles={"ru": "Берсерк"}), team, db,
+                )
+            assert refused.value.status_code == 403
+    finally:
+        await engine.dispose()
+
+
+def test_a_name_needs_a_language_the_site_reads_in():
+    with pytest.raises(ValidationError):
+        TeamTitleNames(localized_titles={"xx": "Название"})
+    # Blank is an absence, not a name, and it must not occupy the language.
+    assert TeamTitleNames(localized_titles={"ru": "   "}).localized_titles == {}
 
 
 def test_the_payload_shapes_in_this_file_match_what_shikimori_sends():

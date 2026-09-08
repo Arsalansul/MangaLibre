@@ -77,8 +77,11 @@
 .groupHeader { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; padding: 14px 0 10px; border-bottom: 1px solid var(--border); background: var(--background); }
 .groupHeader:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .groupHeader img, .groupCoverFallback { flex: none; width: 32px; height: 44px; object-fit: cover; background: var(--muted); }
-.groupName { font-family: "Amethysta", "Iowan Old Style", Georgia, serif; font-size: 1.15rem; }
-.groupCount { color: var(--muted-foreground); font-size: .875rem; }
+.groupName { min-width: 0; overflow: hidden; font-family: "Amethysta", "Iowan Old Style", Georgia, serif; font-size: 1.15rem; text-overflow: ellipsis; white-space: nowrap; }
+.groupCount { flex: none; color: var(--muted-foreground); font-size: .875rem; }
+.groupAction { display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 36px; margin-left: auto; padding: 0 10px; border: 1px solid var(--border); border-radius: 2px; background: transparent; color: var(--foreground); font: inherit; font-size: .8125rem; cursor: pointer; transition: border-color .2s, color .2s; }
+.groupAction:hover { border-color: #726658; }
+.groupAction svg { flex: none; width: 15px; height: 15px; }
 
 .releaseRow { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr) 4.5rem 5.5rem 8rem auto; align-items: center; gap: 16px; min-height: 56px; padding: 8px 0; border-bottom: 1px solid var(--border); transition: background-color .2s; }
 .releaseRow:hover { background: rgba(255, 255, 255, .03); }
@@ -178,6 +181,11 @@
 .dialogFooter button { min-height: 44px; }
 @media (max-width: 639px) { .dialogFooter { flex-direction: column-reverse; } .dialogFooter button { width: 100%; } }
 .confirmInput { width: 10ch; }
+.namesRow { display: grid; grid-template-columns: 12ch minmax(0, 1fr); gap: 12px; }
+.existingNames { display: grid; gap: 6px; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 2px; background: rgba(255, 255, 255, .02); text-transform: none; letter-spacing: 0; color: var(--foreground); font-size: .9375rem; }
+.existingNames > div { display: flex; gap: 10px; }
+.existingNames dt { flex: none; width: 3ch; color: var(--muted-foreground); font-size: .75rem; line-height: 1.6; text-transform: uppercase; letter-spacing: .04em; }
+.existingNames dd { min-width: 0; margin: 0; }
 
 /* ─── Адаптив ─── */
 
@@ -187,6 +195,8 @@
 }
 
 @media (max-width: 760px) {
+  .namesRow { grid-template-columns: minmax(0, 1fr); }
+  .groupAction span { display: none; }
   .page { width: min(100% - 24px, 580px); padding-top: 32px; }
   .heading > svg { display: none; }
   .uploadPanel { padding: 18px; }
@@ -216,7 +226,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .releaseRow, .chip, .ghostButton, .iconButton, .cellActions, .progressFill { transition: none; }
+  .releaseRow, .chip, .ghostButton, .groupAction, .iconButton, .cellActions, .progressFill { transition: none; }
   .progressIndeterminate { animation: none; background: var(--primary); }
 }
 

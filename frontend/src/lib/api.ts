@@ -543,6 +543,19 @@ export async function createTeamTitle(slug: string, payload: TeamTitleDraft): Pr
   return data;
 }
 
+/**
+ * A name for a title the catalogue never gave one in that language. Adding
+ * only -- the server refuses to change a name that is already there.
+ */
+export async function addTeamTitleNames(
+  slug: string,
+  titleId: number,
+  payload: { localized_titles: Record<string, string>; alt_titles: string[] },
+): Promise<Title> {
+  const { data } = await api.patch<Title>(`/api/teams/${slug}/titles/${titleId}/names`, payload);
+  return data;
+}
+
 export async function fetchTeamReleases(
   slug: string,
   params: { title_id?: number; page?: number } = {},

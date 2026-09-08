@@ -6,6 +6,18 @@ import { AxiosError } from "axios";
  */
 export const UPLOAD_LANGUAGES = ["ru", "en", "ja", "ko", "zh"];
 
+/**
+ * "RU" is enough on a chapter chip next to a number, but a field asking a team
+ * to type a name has to say which language it wants, in that language.
+ */
+export const NAME_LANGUAGE_LABELS: Record<string, string> = {
+  ru: "Русский",
+  en: "English",
+  ja: "日本語",
+  ko: "한국어",
+  zh: "中文",
+};
+
 export const MAX_ARCHIVE_BYTES = 200 * 1024 * 1024;
 export const MAX_AVATAR_BYTES = 1024 * 1024;
 export const MAX_BANNER_BYTES = 2 * 1024 * 1024;
@@ -91,6 +103,22 @@ export function titleCreateErrorMessage(error: unknown): string {
   if (status === 403 || status === 404) return "Нет доступа к этой команде.";
   if (status >= 500) return "Справочник не отвечает. Попробуйте ещё раз или заполните поля вручную.";
   return "Не удалось завести тайтл. Попробуйте позже.";
+}
+
+/**
+ * Same rule as the create screen: the endpoint answers in Russian written for
+ * the team -- which language is taken, that there is nothing left to add -- so
+ * pass that through and only invent wording where it did not.
+ */
+export function titleNamesErrorMessage(error: unknown): string {
+  const axiosError = error as AxiosError;
+  if (!axiosError?.response) return "Соединение прервалось. Название не сохранено.";
+  const status = axiosError.response.status;
+  const detail = detailText(error).trim();
+  if ((status === 400 || status === 409) && /[а-яё]/i.test(detail)) return detail;
+  if (status === 403) return "Названия тайтлов заводят проверенные команды. Напишите администратору.";
+  if (status === 404) return "Нет доступа к этому тайтлу.";
+  return "Не удалось сохранить название. Попробуйте позже.";
 }
 
 export function saveErrorMessage(error: unknown): string {

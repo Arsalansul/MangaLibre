@@ -198,6 +198,27 @@ class SyncService:
             "genre_names": genre_names,
         }
 
+    @staticmethod
+    def _keep_names_the_catalogue_does_not_carry(title: Title, extracted: Dict[str, Any]) -> None:
+        """MangaDex is authoritative for the names it has, silent about the rest.
+
+        A team may add a name to a title it translates -- in practice the
+        Russian one, for a work MangaDex carries under romaji only -- and that
+        name is both what the site displays and the only thing making the title
+        findable by anyone searching in Russian. Replacing the two name fields
+        wholesale deleted it on the next catalogue pass, and that pass runs
+        daily, so the name would not have survived the week.
+        """
+        extracted["localized_titles"] = {
+            **(title.localized_titles or {}),
+            **(extracted.get("localized_titles") or {}),
+        }
+        incoming = list(extracted.get("alt_titles") or [])
+        carried = {name.casefold() for name in incoming}
+        extracted["alt_titles"] = incoming + [
+            name for name in (title.alt_titles or []) if name.casefold() not in carried
+        ]
+
     def _extract_cover_url(self, manga_data: Dict[str, Any], relationships: List[Dict]) -> str:
         """Построить URL обложки из relationships"""
         for rel in relationships:
@@ -277,6 +298,7 @@ class SyncService:
         title = result.scalar_one_or_none()
 
         if title:
+            self._keep_names_the_catalogue_does_not_carry(title, extracted)
             for key, val in extracted.items():
                 if key in {"available_chapter_languages", "chapter_count_hint"} and val is None:
                     # Some reduced MangaDex payloads omit this aggregate. Such

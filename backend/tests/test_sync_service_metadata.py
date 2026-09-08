@@ -74,6 +74,8 @@ async def test_sync_manga_replaces_languages_from_authoritative_payload():
     existing_title = SimpleNamespace(
         id=42,
         title="Old title",
+        localized_titles={},
+        alt_titles=[],
         available_chapter_languages=["ru", "pt-br"],
         chapter_count_hint=17,
     )
@@ -107,6 +109,8 @@ async def test_sync_manga_preserves_languages_when_aggregate_is_missing(attribut
     existing_title = SimpleNamespace(
         id=42,
         title="Old title",
+        localized_titles={},
+        alt_titles=[],
         available_chapter_languages=["ru"],
     )
     db = AsyncMock()
@@ -117,6 +121,43 @@ async def test_sync_manga_preserves_languages_when_aggregate_is_missing(attribut
     await SyncService(db).sync_manga({"id": "manga-42", "attributes": attributes})
 
     assert existing_title.available_chapter_languages == ["ru"]
+
+
+@pytest.mark.asyncio
+async def test_sync_manga_keeps_a_name_mangadex_does_not_carry():
+    """The daily pass must not undo what a team wrote.
+
+    MangaDex answers with the names it has and says nothing about the ones it
+    does not, so assigning its object over ours deleted the Russian name a team
+    added for a romaji-only title -- the name the site displays and the only one
+    a reader searching in Russian can match. Where MangaDex does speak it still
+    wins: it is the catalogue.
+    """
+    existing_title = SimpleNamespace(
+        id=42,
+        title="Old title",
+        localized_titles={"en": "Stale English", "ru": "Название от команды"},
+        alt_titles=["Синоним от команды", "Romaji"],
+        available_chapter_languages=["ru"],
+    )
+    db = AsyncMock()
+    db.execute.return_value = SimpleNamespace(scalar_one_or_none=lambda: existing_title)
+
+    await SyncService(db).sync_manga({
+        "id": "manga-42",
+        "attributes": {
+            "title": {"en": "Fresh English"},
+            "altTitles": [{"ja-ro": "Romaji"}],
+        },
+    })
+
+    assert existing_title.localized_titles == {
+        "en": "Fresh English",
+        "ja-ro": "Romaji",
+        "ru": "Название от команды",
+    }
+    # Kept once, not twice: MangaDex carries "Romaji" as well.
+    assert existing_title.alt_titles == ["Romaji", "Синоним от команды"]
 
 
 def test_extract_cover_and_authors_ignore_incomplete_relationships():
