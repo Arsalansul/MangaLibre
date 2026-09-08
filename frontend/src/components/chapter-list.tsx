@@ -5,8 +5,9 @@ import { useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "react-query";
 import { syncTitleChapters, fetchReadProgress, fetchTitleChapters, fetchTitleSources } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import type { Chapter } from "@/types/types";
+import type { Chapter, TitleSource } from "@/types/types";
 import { ArrowDownAZ, ArrowRight, ArrowUpAZ, Check, ChevronDown, LayoutGrid, Library, List } from "lucide-react";
+import { TeamVerifiedBadge } from "@/components/team-verified-badge";
 import { localize, useUiLocale } from "@/stores/ui-locale";
 import { chapterLanguageLabel, chapterLanguages } from "@/lib/chapter-language";
 
@@ -15,8 +16,11 @@ interface ChapterListProps {
   initialChapters: Chapter[];
 }
 
-// Shared with the reader, which stores the source of the chapter being read.
-const SOURCE_STORAGE_PREFIX = "webmanga:source:";
+// Shared with the reader, which stores the translation of the chapter being
+// read. Renamed away from the old `webmanga:source:` on purpose: a stored
+// "local" now names a shelf two teams share rather than a translation, and a
+// key nobody reads is better than one that silently resolves to the wrong team.
+const TRANSLATION_STORAGE_PREFIX = "webmanga:translation:";
 
 type ViewMode = "list" | "grid";
 type SortDirection = "asc" | "desc";
@@ -37,28 +41,28 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
   const [selectedLanguage, setSelectedLanguage] = useState<string | null>(null);
-  const [selectedSource, setSelectedSource] = useState<string | null>(null);
+  const [selectedTranslation, setSelectedTranslation] = useState<string | null>(null);
   const locale = useUiLocale((state) => state.locale);
   const l = (ru: string, en: string) => localize(locale, ru, en);
   const [syncState, setSyncState] = useState<"idle" | "syncing" | "done">("idle");
   const queryClient = useQueryClient();
   const { isAuthenticated } = useAuth();
 
-  // Carry over the source the reader last chose here or in the reader itself, so
-  // the list they left is the list they come back to instead of the site the
-  // coverage vote happens to favour.
+  // Carry over the translation the reader last chose here or in the reader
+  // itself, so the list they left is the list they come back to instead of
+  // whichever team or site the coverage vote happens to favour.
   useEffect(() => {
     try {
-      setSelectedSource(localStorage.getItem(`${SOURCE_STORAGE_PREFIX}${titleId}`));
+      setSelectedTranslation(localStorage.getItem(`${TRANSLATION_STORAGE_PREFIX}${titleId}`));
     } catch {
-      // Storage can be unavailable; the coverage vote still picks a source.
+      // Storage can be unavailable; the coverage vote still picks one.
     }
   }, [titleId]);
 
   const { data: chapters = initialChapters } = useQuery(
-    ["chapters", titleId, selectedSource],
-    () => fetchTitleChapters(titleId, { source: selectedSource ?? undefined }),
-    { initialData: selectedSource ? undefined : initialChapters, keepPreviousData: true },
+    ["chapters", titleId, selectedTranslation],
+    () => fetchTitleChapters(titleId, { source: selectedTranslation ?? undefined }),
+    { initialData: selectedTranslation ? undefined : initialChapters, keepPreviousData: true },
   );
   const { data: sources = [] } = useQuery(["title-sources", titleId], () => fetchTitleSources(titleId));
   // Always refetched on mount: the reader marks chapters read under the same key,
@@ -109,15 +113,25 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
     const result = compareChapters(left, right);
     return sortDirection === "asc" ? result : -result;
     });
-  // Only the sources publishing the language on screen: switching to one that
-  // has no chapters in it would empty the list the reader is looking at.
-  const sourcesForLanguage = sources.filter(
+  // Only the translations publishing the language on screen: switching to one
+  // that has no chapters in it would empty the list the reader is looking at.
+  const translations = sources.filter(
     (source) => !activeLanguage || source.language.toLowerCase() === activeLanguage,
   );
-  // Show the source the list actually came from, which stays the coverage vote's
-  // pick until the reader overrides it.
-  const activeSource = orderedChapters[0]?.source_key ?? null;
-  const activeSourceName = sourcesForLanguage.find((source) => source.source_key === activeSource)?.source_name;
+  // Show the translation the list actually came from, which stays the coverage
+  // vote's pick until the reader overrides it.
+  const activeKey = orderedChapters[0]?.translation_key ?? null;
+  const activeTranslation = translations.find((source) => source.translation_key === activeKey) ?? null;
+  // Teams and sites are one flat choice -- a reader picking a translation does
+  // not care which of the two kinds it is -- but they are labelled apart in the
+  // open list, where "MangaDex" and a team name would otherwise read alike.
+  const teamTranslations = translations.filter((source) => source.team_slug);
+  const siteTranslations = translations.filter((source) => !source.team_slug);
+  const widestCoverage = Math.max(0, ...translations.map((source) => source.chapters_count));
+  // The tab count is the chosen translation's own count, so a reader on a team
+  // that has done 40 of 116 chapters sees nothing amiss. The number is shown
+  // exactly when it is the news: this translation is not the fullest one.
+  const showCoverage = activeTranslation !== null && activeTranslation.chapters_count < widestCoverage;
 
   // Where the reader stopped is a fact about the story, not about the sort they
   // happen to have on, so the frontier is read off the ascending order either
@@ -132,20 +146,26 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
     `${readCount} of ${orderedChapters.length} read`,
   );
 
-  const changeSource = (sourceKey: string) => {
-    setSelectedSource(sourceKey);
+  const changeTranslation = (key: string) => {
+    setSelectedTranslation(key);
     try {
-      localStorage.setItem(`${SOURCE_STORAGE_PREFIX}${titleId}`, sourceKey);
+      localStorage.setItem(`${TRANSLATION_STORAGE_PREFIX}${titleId}`, key);
     } catch {
       // Storage can be unavailable; the choice still holds for this visit.
     }
   };
 
+  const translationOption = (source: TitleSource) => (
+    <option key={source.translation_key} value={source.translation_key}>
+      {source.source_name} — {source.chapters_count} {l("гл.", "ch.")}
+    </option>
+  );
+
   return (
     <div>
       {/* Toolbar */}
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
         <div className="flex flex-wrap gap-2" role="tablist" aria-label={l("Язык глав", "Chapter language")}>
           {languages.map(({ language, count }) => <button
             key={language}
@@ -156,32 +176,48 @@ export function ChapterList({ titleId, initialChapters }: ChapterListProps) {
             onClick={() => setSelectedLanguage(language)}
           >{chapterLanguageLabel(language)} <span className="tabular-nums opacity-75">{count}</span></button>)}
         </div>
-        {sourcesForLanguage.length > 1 && (
+        {translations.length > 1 && (
           <>
-            {/* The language tabs filter what is already on screen, the source picks
-                where the list comes from — two different kinds of choice, so they
-                get a rule between them instead of sitting flush like one more tab. */}
-            <span className="mx-1 h-5 w-px bg-[#d2c3a8]/20" aria-hidden />
-            <div className="relative inline-flex h-8 items-center gap-1.5 rounded-md border border-[#d2c3a8]/25 bg-[#151715] pl-2.5 pr-7 text-xs text-[#cfc4b0] transition-colors hover:border-[#a33734]/70 hover:text-[#eee6d8] focus-within:ring-2 focus-within:ring-[#d78a80]">
-              <Library className="h-3.5 w-3.5 shrink-0 text-[#a8a08f]" aria-hidden />
+            {/* The language tabs filter what is already on screen, the translation
+                picks where the list comes from — two different kinds of choice, so
+                they get a rule between them instead of sitting flush like one more
+                tab. Hidden below `sm`, where the two sit on separate rows anyway. */}
+            <span className="mx-1 hidden h-5 w-px bg-[#d2c3a8]/20 sm:inline-block" aria-hidden />
+            <div className="relative inline-flex h-11 w-full items-center gap-1.5 rounded-md border border-[#d2c3a8]/25 bg-[#151715] pl-2.5 pr-7 text-xs text-[#cfc4b0] transition-colors hover:border-[#a33734]/70 hover:text-[#eee6d8] focus-within:ring-2 focus-within:ring-[#d78a80] sm:h-8 sm:w-auto">
+              {activeTranslation?.team_slug ? (
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#2b2d29] text-[10px] font-semibold text-[#a8a08f]">
+                  {activeTranslation.team_avatar_url
+                    ? <img src={activeTranslation.team_avatar_url} alt="" className="h-full w-full object-cover" />
+                    : <span aria-hidden>{activeTranslation.source_name.trim().charAt(0).toUpperCase() || "?"}</span>}
+                </span>
+              ) : <Library className="h-3.5 w-3.5 shrink-0 text-[#a8a08f]" aria-hidden />}
               {/* The native select is kept for its keyboard handling and its native
                   picker on touch, but laid over an invisible layer: that frees the
                   closed state to show the name alone, while the chapter counts —
                   the reason to switch at all — stay in the open list. Otherwise the
                   count sits right next to the identical count on the language tab. */}
-              <span className="max-w-40 truncate font-semibold">{activeSourceName ?? l("Источник", "Source")}</span>
+              <span className="max-w-40 truncate font-semibold">{activeTranslation?.source_name ?? l("Перевод", "Translation")}</span>
+              {activeTranslation?.team_is_verified && <TeamVerifiedBadge className="h-3.5 w-3.5 shrink-0 text-[#d78a80]" />}
+              {showCoverage && (
+                <span className="shrink-0 tabular-nums text-[#a8a08f]">· {activeTranslation?.chapters_count}</span>
+              )}
               <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-[#a8a08f]" aria-hidden />
               <select
-                value={activeSource ?? ""}
-                onChange={(event) => changeSource(event.target.value)}
+                value={activeKey ?? ""}
+                onChange={(event) => changeTranslation(event.target.value)}
                 className="absolute inset-0 h-full w-full cursor-pointer opacity-0 focus:outline-none"
-                aria-label={l("Источник глав", "Chapter source")}
+                aria-label={l("Выбрать перевод", "Choose translation")}
               >
-                {sourcesForLanguage.map((source) => (
-                  <option key={source.source_key} value={source.source_key}>
-                    {source.source_name} — {source.chapters_count} {l("гл.", "ch.")}
-                  </option>
-                ))}
+                {teamTranslations.length > 0 && siteTranslations.length > 0 ? (
+                  <>
+                    <optgroup label={l("Команды MangaLibre", "MangaLibre teams")}>
+                      {teamTranslations.map(translationOption)}
+                    </optgroup>
+                    <optgroup label={l("Другие сайты", "Other sites")}>
+                      {siteTranslations.map(translationOption)}
+                    </optgroup>
+                  </>
+                ) : translations.map(translationOption)}
               </select>
             </div>
           </>

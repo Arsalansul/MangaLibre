@@ -146,6 +146,9 @@ class ChapterResponse(BaseModel):
     # existing clients and contains the provider's chapter ID for new releases.
     release_id: Optional[int] = None
     source_key: Optional[str] = None
+    # Which translation this row belongs to. Equal to `source_key` for every
+    # site we fetch from, and one value per team for chapters hosted here.
+    translation_key: Optional[str] = None
     legacy_chapter_id: Optional[int] = None
     logical_chapter_id: Optional[int] = None
 
@@ -168,6 +171,13 @@ class ChapterSourceResponse(BaseModel):
     translator: Optional[str] = None
     pages_count: int = 0
     external_url: Optional[str] = None
+    translation_key: str = ""
+    # Set only when the translation is a team's own upload. An external source
+    # names its scanlator in a string with no page of ours behind it; a team has
+    # one, and a reader who liked the translation should be able to reach it.
+    team_slug: Optional[str] = None
+    team_avatar_url: Optional[str] = None
+    team_is_verified: bool = False
 
 
 class TitleSourceResponse(BaseModel):
@@ -182,6 +192,10 @@ class TitleSourceResponse(BaseModel):
     source_name: str
     language: str
     chapters_count: int
+    translation_key: str = ""
+    team_slug: Optional[str] = None
+    team_avatar_url: Optional[str] = None
+    team_is_verified: bool = False
 
 
 class TitleTeamResponse(BaseModel):

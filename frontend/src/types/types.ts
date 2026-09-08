@@ -41,6 +41,8 @@ export interface Chapter {
   external_url: string | null;
   release_id?: number | null;
   source_key?: string | null;
+  /** Which translation the row came from: a site key, or one value per team. */
+  translation_key?: string | null;
   legacy_chapter_id?: number | null;
   logical_chapter_id?: number | null;
 }
@@ -54,6 +56,11 @@ export interface ChapterSource {
   translator: string | null;
   pages_count: number;
   external_url: string | null;
+  translation_key: string;
+  /** Set only for a team's own upload, which is the one we can link to. */
+  team_slug: string | null;
+  team_avatar_url: string | null;
+  team_is_verified: boolean;
 }
 
 export interface TitleSource {
@@ -61,6 +68,10 @@ export interface TitleSource {
   source_name: string;
   language: string;
   chapters_count: number;
+  translation_key: string;
+  team_slug: string | null;
+  team_avatar_url: string | null;
+  team_is_verified: boolean;
 }
 
 export interface PaginatedResponse<T> {

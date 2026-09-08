@@ -4,12 +4,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "react-query";
-import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, ExternalLink, Languages, Library, List, MessageCircle, PanelLeftClose, PanelRightClose } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, ExternalLink, Languages, Library, List, MessageCircle, PanelLeftClose, PanelRightClose, Users } from "lucide-react";
 import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
 import { useUiLocale, type UiLocale } from "@/stores/ui-locale";
 import { fetchReadProgress, markChapterRead } from "@/lib/api";
 import { AddToLibraryButton } from "@/components/add-to-library-button";
 import { CommentsSection } from "@/components/comments-section";
+import { TeamVerifiedBadge } from "@/components/team-verified-badge";
 import type { Chapter, ChapterPages, ChapterSource, Title } from "@/types/types";
 
 interface Props {
@@ -22,7 +23,8 @@ const readerMessages = {
   ru: {
     titleFallback: "Тайтл", chapter: "Глава", unavailableChapter: "Глава недоступна", skipToPages: "К страницам главы",
     readingLanguage: "Язык чтения", chooseTranslation: "Выбрать язык перевода", chaptersAria: "Главы на языке {language}",
-    source: "Источник", chooseSource: "Выбрать источник главы", sourceHint: "Тот же перевод с другого сайта — если страницы не грузятся",
+    chooseTranslationSource: "Выбрать перевод", translationHint: "Другая команда или сайт — если этот перевод вам не подходит",
+    teamPage: "Страница команды {name}",
     chapterNavigation: "Навигация по главам", collapseChapters: "Свернуть список глав", expandChapters: "Развернуть список глав", chapterRead: "Прочитано",
     externalChapter: "Внешняя глава", backToTitle: "К странице тайтла", titleLanguage: "Название", translation: "Перевод",
     translatorMissing: "Команда перевода не указана", onlyAvailableLanguages: "Показаны только языки с доступными главами",
@@ -38,7 +40,8 @@ const readerMessages = {
   en: {
     titleFallback: "Title", chapter: "Chapter", unavailableChapter: "Chapter unavailable", skipToPages: "Skip to chapter pages",
     readingLanguage: "Reading language", chooseTranslation: "Choose translation language", chaptersAria: "Chapters in {language}",
-    source: "Source", chooseSource: "Choose the source of this chapter", sourceHint: "The same chapter from another site — try it when pages will not load",
+    chooseTranslationSource: "Choose translation", translationHint: "Another team or site — if this translation is not for you",
+    teamPage: "{name} team page",
     chapterNavigation: "Chapter navigation", collapseChapters: "Collapse chapter list", expandChapters: "Expand chapter list", chapterRead: "Read",
     externalChapter: "External chapter", backToTitle: "Back to title", titleLanguage: "Title", translation: "Translation",
     translatorMissing: "Translation group not specified", onlyAvailableLanguages: "Only languages with available chapters are shown",
@@ -99,9 +102,9 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     () => chapters.filter((chapter) => chapter.language === readingLanguage),
     [chapters, readingLanguage],
   );
-  // Sources are offered per chapter rather than per title: a site that never
-  // released this one has nothing to switch to, and switching to it would drop
-  // the reader somewhere else in the story.
+  // Translations are offered per chapter rather than per title: one that never
+  // released this chapter has nothing to switch to, and switching to it would
+  // drop the reader somewhere else in the story.
   const sourcesInLanguage = useMemo(
     () => chapterSources.filter((source) => source.language === readingLanguage),
     [chapterSources, readingLanguage],
@@ -115,6 +118,45 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     const group = repeated ? ` · ${source.translator || t("translatorMissing")}` : "";
     return `${source.source_name}${group}${source.external_url ? " ↗" : ""}`;
   };
+  // Who translated the chapter on screen, spelled out under the picker and shown
+  // on its own when there is nothing to pick between. A team is a link: it is the
+  // one scanlator with a page of ours behind it, and a reader who liked the work
+  // wants to find the rest of it. Plain text, never a button — the only button in
+  // this panel is the next chapter, and a second red one would split the panel's
+  // single call to action in two.
+  const translationIdentity = (source: ChapterSource) => {
+    const name = <span className="font-medium">{source.source_name}</span>;
+    return (
+      <span className="flex items-center gap-2">
+        {source.team_slug ? (
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#222523] text-[10px] font-semibold text-[#89867f]">
+            {source.team_avatar_url
+              ? <img src={source.team_avatar_url} alt="" className="h-full w-full object-cover" />
+              : <span aria-hidden>{source.source_name.trim().charAt(0).toUpperCase() || "?"}</span>}
+          </span>
+        ) : <Library className="h-4 w-4 shrink-0 text-[#89867f]" aria-hidden />}
+        {source.team_slug
+          ? <Link href={`/team/${source.team_slug}`} className="truncate text-[#d7d1c8] hover:text-[#e8e4dc] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("teamPage", { name: source.source_name })}>{name}</Link>
+          : <span className="truncate text-[#d7d1c8]">{name}{source.translator ? <span className="text-[#89867f]"> · {source.translator}</span> : null}</span>}
+        {source.team_is_verified && <TeamVerifiedBadge className="h-3.5 w-3.5 shrink-0 text-[#e08b80]" />}
+      </span>
+    );
+  };
+  // One block, used in the desktop panel and in the mobile chapter sheet. With a
+  // single translation the select would be a control offering the reader their
+  // own current state, so only the identity line is drawn.
+  const translationBlock = (
+    <>
+      <dt className="flex items-center gap-2 text-[#89867f]"><Users className="h-4 w-4" />{t("translation")}</dt>
+      {sourcesInLanguage.length > 1 && <dd className="mt-3">
+        <select value={currentChapter?.id ?? ""} onChange={(event) => changeSource(Number(event.target.value))} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseTranslationSource")}>
+          {sourcesInLanguage.map((source) => <option key={source.chapter_id} value={source.chapter_id}>{sourceLabel(source)}</option>)}
+        </select>
+      </dd>}
+      <dd className="mt-2 leading-6">{currentSource ? translationIdentity(currentSource) : <span className="text-[#89867f]">{currentChapter?.translator || t("translatorMissing")}</span>}</dd>
+      {sourcesInLanguage.length > 1 && <dd className="mt-2 text-xs leading-5 text-[#89867f]">{t("translationHint")}</dd>}
+    </>
+  );
   const chapterIndex = currentChapter
     ? chaptersInLanguage.findIndex((chapter) => chapter.id === currentChapter.id)
     : -1;
@@ -164,8 +206,8 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       window.localStorage.setItem(`webmanga:last-chapter:${titleId}`, String(currentChapter.id));
       window.localStorage.setItem("webmanga:last-reading", JSON.stringify({ titleId, chapterId: currentChapter.id, updatedAt: Date.now() }));
       // The chapter list on the title page reads this back, so leaving the reader
-      // does not silently return the reader to the coverage vote's source.
-      if (currentSource) window.localStorage.setItem(`webmanga:source:${titleId}`, currentSource.source_key);
+      // does not silently return the reader to the coverage vote's pick.
+      if (currentSource) window.localStorage.setItem(`webmanga:translation:${titleId}`, currentSource.translation_key);
     } catch {
       // Storage can be unavailable in private/restricted browser contexts.
     }
@@ -311,7 +353,12 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
         </label>
       </header>
 
-      {mobileChaptersOpen && <nav className="fixed inset-x-0 top-14 z-[49] max-h-[60vh] overflow-y-auto border-b border-white/10 bg-[#0b0d0c] p-3 shadow-[0_18px_36px_rgba(0,0,0,.45)] xl:hidden" aria-label={t("chaptersAria", { language: chapterLanguage })}>{chaptersInLanguage.map((chapter) => {
+      {mobileChaptersOpen && <nav className="fixed inset-x-0 top-14 z-[49] max-h-[60vh] overflow-y-auto border-b border-white/10 bg-[#0b0d0c] p-3 shadow-[0_18px_36px_rgba(0,0,0,.45)] xl:hidden" aria-label={t("chaptersAria", { language: chapterLanguage })}>
+        {/* The 375px header has a language select and a chapter button and no
+            room for a third control, so the translation lives one tap in — in the
+            sheet the reader already opens to change what they are reading. */}
+        <dl className="sticky top-0 z-10 -mx-3 -mt-3 mb-2 border-b border-white/10 bg-[#0b0d0c] p-3 text-sm">{translationBlock}</dl>
+        {chaptersInLanguage.map((chapter) => {
         const active = chapter.id === currentChapter?.id;
         const read = isRead(chapter);
         return <Link key={chapter.id} href={chapterLink(chapter)} target={chapter.external_url ? "_blank" : undefined} rel={chapter.external_url ? "noopener noreferrer" : undefined} onClick={() => setMobileChaptersOpen(false)} className={`flex min-h-11 items-center justify-between gap-2 border-b border-white/[0.06] px-3 text-sm ${active ? "text-[#f05a50]" : read ? "text-[#8a867f]" : "text-[#bbb6ad]"}`}><span>{t("chapter")} {chapter.chapter_number}</span><span className="flex shrink-0 items-center gap-2">{read && !active && <Check className="h-3.5 w-3.5" role="img" aria-label={t("chapterRead")} />}{chapter.external_url && <ExternalLink className="h-3.5 w-3.5" />}</span></Link>;
@@ -359,14 +406,14 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
           <div className="border-b border-white/10 py-5 [&_.btn]:h-11 [&_.btn]:w-full [&_.btn]:justify-center [&_.btn]:border-white/20 [&_.btn]:bg-transparent [&_.btn]:text-[#e8e4dc] [&_.btn:hover]:border-white/40 [&_.btn:hover]:bg-white/[0.05] [&_.btn-secondary]:shadow-none">
             <AddToLibraryButton titleId={titleId} />
           </div>
-          <dl className="space-y-6 border-b border-white/10 py-7 text-sm"><div><dt className="flex items-center gap-2 text-[#89867f]"><Languages className="h-4 w-4" />{t("readingLanguage")}</dt><dd className="mt-3"><select value={readingLanguage} onChange={(event) => changeReadingLanguage(event.target.value)} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseTranslation")}>{availableLanguages.map((language) => <option key={language} value={language}>{languageLabel(language, locale)}</option>)}</select></dd><dd className="mt-2 text-xs leading-5 text-[#77746f]">{t("onlyAvailableLanguages")}</dd></div>{sourcesInLanguage.length > 1 && <div><dt className="flex items-center gap-2 text-[#89867f]"><Library className="h-4 w-4" />{t("source")}</dt><dd className="mt-3"><select value={currentChapter?.id ?? ""} onChange={(event) => changeSource(Number(event.target.value))} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseSource")}>{sourcesInLanguage.map((source) => <option key={source.chapter_id} value={source.chapter_id}>{sourceLabel(source)}</option>)}</select></dd><dd className="mt-2 text-xs leading-5 text-[#77746f]">{t("sourceHint")}</dd></div>}<div><dt className="text-[#89867f]">{t("translation")}</dt><dd className="mt-2 leading-6 text-[#d7d1c8]">{currentChapter?.translator || t("translatorMissing")}</dd></div><div><a href="#chapter-comments" className="flex h-11 items-center gap-2 border border-white/15 px-3 text-[#d7d1c8] hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("jumpToComments")}><MessageCircle className="h-4 w-4" />{t("comments")}</a></div></dl>
+          <dl className="space-y-6 border-b border-white/10 py-7 text-sm"><div><dt className="flex items-center gap-2 text-[#89867f]"><Languages className="h-4 w-4" />{t("readingLanguage")}</dt><dd className="mt-3"><select value={readingLanguage} onChange={(event) => changeReadingLanguage(event.target.value)} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseTranslation")}>{availableLanguages.map((language) => <option key={language} value={language}>{languageLabel(language, locale)}</option>)}</select></dd><dd className="mt-2 text-xs leading-5 text-[#77746f]">{t("onlyAvailableLanguages")}</dd></div><div>{translationBlock}</div><div><a href="#chapter-comments" className="flex h-11 items-center gap-2 border border-white/15 px-3 text-[#d7d1c8] hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("jumpToComments")}><MessageCircle className="h-4 w-4" />{t("comments")}</a></div></dl>
           <div className="mt-auto border-t border-white/10 pt-6"><p className="text-sm text-[#89867f]">{t("nextChapter")}</p><p className="mt-2 text-xl font-semibold">{languageNextChapter ? `${t("chapter")} ${languageNextChapter.chapter_number}` : t("lastChapter")}</p>{nextHref && <Link href={nextHref} className="mt-5 flex h-12 items-center justify-between bg-[#b7352d] px-5 text-sm font-medium hover:bg-[#c83c33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]">{t("nextChapter")}<ChevronRight className="h-4 w-4" /></Link>}</div>
           <button onClick={() => setRightOpen(false)} className="mt-6 flex h-11 items-center justify-center gap-2 border border-white/15 text-sm text-[#b8b3aa] hover:border-white/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]"><PanelRightClose className="h-4 w-4" />{t("collapsePanel")}</button>
         </div> : <button onClick={() => setRightOpen(true)} className="m-auto grid h-11 w-11 place-items-center border border-white/15 text-[#aaa69f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("expandInfo")}><Languages className="h-4 w-4" /></button>}
       </aside>
 
       <footer className={`fixed inset-x-0 bottom-0 z-50 h-[76px] border-t border-white/10 bg-[#090b0a]/95 px-4 transition-[left,right] xl:px-6 ${leftOpen ? "xl:left-[310px]" : "xl:left-16"} ${rightOpen ? "xl:right-[324px]" : "xl:right-16"}`}>
-        <div className="mx-auto flex h-full max-w-[900px] items-center gap-4"><NavButton href={previousHref} label={t("previousChapter")}><ArrowLeft className="h-4 w-4" /></NavButton><div className="min-w-0 flex-1"><div className="mb-2 flex items-center gap-2 text-xs text-[#9b978f]"><span className="truncate">{chapterLabel}<span className={sourcesInLanguage.length > 1 ? "hidden xl:inline" : undefined}> · {chapterLanguage}</span>{sourcesInLanguage.length > 1 && currentSource ? <span> · {sourceLabel(currentSource)}</span> : null}</span>{pages.length
+        <div className="mx-auto flex h-full max-w-[900px] items-center gap-4"><NavButton href={previousHref} label={t("previousChapter")}><ArrowLeft className="h-4 w-4" /></NavButton><div className="min-w-0 flex-1"><div className="mb-2 flex items-center gap-2 text-xs text-[#9b978f]"><span className="truncate">{chapterLabel}<span className={sourcesInLanguage.length > 1 ? "hidden xl:inline" : undefined}> · {chapterLanguage}</span>{currentSource ? <span className="hidden xl:inline"> · {sourceLabel(currentSource)}</span> : null}</span>{pages.length
           ? <span className="ml-auto flex shrink-0 items-center gap-1 tabular-nums text-[#d8d3ca]">{t("pageShort")} {page}<span className="text-[#77746f]">/ {pages.length}</span></span>
           : <span className="ml-auto shrink-0 tabular-nums">{progress}%</span>}</div>
           {/* Two readings of one bar, and they agree: the fill is how far the strip

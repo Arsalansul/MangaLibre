@@ -12,6 +12,11 @@ import { localize, useUiLocale } from "@/stores/ui-locale";
  * where a reader actually lands -- so this is the one place the link has to be.
  * Only teams publishing on this site appear: an outside source carries its
  * scanlator as a string with no page behind it.
+ *
+ * No chapter counts here, deliberately. With one they read as a second copy of
+ * the translation picker sitting a few pixels away -- and a worse copy, since
+ * these count across every language while the picker counts within the one on
+ * screen. This row answers "who", the picker answers "which".
  */
 export function TitleTeams({ teams }: { teams: TitleTeam[] }) {
   const locale = useUiLocale((state) => state.locale);
@@ -35,9 +40,6 @@ export function TitleTeams({ teams }: { teams: TitleTeam[] }) {
             </span>
             <span className="text-sm font-medium">{team.name}</span>
             {team.is_verified && <TeamVerifiedBadge className="h-3.5 w-3.5 text-[#d78a80]" />}
-            <span className="text-xs tabular-nums text-[#a8a08f]">
-              {team.chapters_count} {l("гл.", "ch.")}
-            </span>
           </Link>
         ))}
       </div>

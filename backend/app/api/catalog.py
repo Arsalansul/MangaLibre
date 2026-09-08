@@ -16,6 +16,7 @@ from app.services.chapter_listing import (
     redirect_url,
     registered_provider,
     stored_title_chapters,
+    translation_key,
 )
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.storage import StorageBackend, absolute_media_url, get_storage
@@ -525,10 +526,11 @@ async def get_chapter_sources(
     title_id: int,
     chapter_id: int,
     db: AsyncSession = Depends(get_db),
+    storage: StorageBackend = Depends(get_storage),
 ):
-    """Every source that published the same chapter, for the reader's picker.
+    """Every translation that published the same chapter, for the reader's picker.
 
-    Answers "who else has this chapter", not "which sources exist": a source
+    Answers "who else has this chapter", not "which translations exist": one
     that never released it has nothing to switch to and is left out. Each row
     already carries the chapter ID to navigate to, so choosing one costs no
     further lookup.
@@ -547,11 +549,13 @@ async def get_chapter_sources(
         raise HTTPException(status_code=404, detail="Глава не найдена")
 
     siblings = (await db.execute(
-        select(SourceRelease).where(
+        select(SourceRelease, Team)
+        .outerjoin(Team, Team.id == SourceRelease.team_id)
+        .where(
             SourceRelease.logical_chapter_id == current.logical_chapter_id,
             SourceRelease.is_available.is_(True),
         )
-    )).scalars().all()
+    )).all()
 
     # A site can publish the same chapter more than once — MangaDex carries one
     # release per translation group. The group tells those apart, so keep one row
@@ -559,24 +563,32 @@ async def get_chapter_sources(
     # distinguish are worse than one, and the picker showed the same site three
     # times over. Rows that actually open in our reader win over a link out.
     best: dict[tuple[str, str, Optional[str]], ChapterSourceResponse] = {}
-    for release in siblings:
+    for release, team in siblings:
         provider = registered_provider(release.source_key)
         if provider is None:
             continue
+        key = translation_key(release.source_key, release.team_id)
         source = ChapterSourceResponse(
             chapter_id=release.legacy_chapter_id or -release.id,
             source_key=release.source_key,
-            source_name=provider.name,
+            # A team's own upload is named after the team, not after the shelf it
+            # sits on: "MangaLibre" is true of every one of them and so tells a
+            # reader choosing between two teams nothing at all.
+            source_name=team.name if team else provider.name,
             language=release.language,
             name=release.name,
             translator=release.translator,
             pages_count=release.pages_count,
             external_url=redirect_url(release, provider.capabilities),
+            translation_key=key,
+            team_slug=team.slug if team else None,
+            team_avatar_url=absolute_media_url(team.avatar_url, storage) if team else None,
+            team_is_verified=bool(team.is_verified) if team else False,
         )
         rank = (source.external_url is None, source.pages_count)
-        previous = best.get((release.language, release.source_key, release.translator))
+        previous = best.get((release.language, key, release.translator))
         if previous is None or rank > (previous.external_url is None, previous.pages_count):
-            best[(release.language, release.source_key, release.translator)] = source
+            best[(release.language, key, release.translator)] = source
 
     return sorted(
         best.values(),
@@ -585,34 +597,51 @@ async def get_chapter_sources(
 
 
 @router.get("/{title_id}/sources", response_model=List[TitleSourceResponse])
-async def get_title_sources(title_id: int, db: AsyncSession = Depends(get_db)):
-    """Every source publishing the title, so the chapter list can offer a choice.
+async def get_title_sources(
+    title_id: int,
+    db: AsyncSession = Depends(get_db),
+    storage: StorageBackend = Depends(get_storage),
+):
+    """Every translation of the title, so the chapter list can offer a choice.
 
-    The chapter list itself shows one source per language — whichever covers the
-    title best — which leaves the others invisible unless something names them.
-    Counting the logical chapters rather than the releases keeps the number
-    comparable between sources that split or merge chapters differently.
+    The chapter list itself shows one translation per language — whichever
+    covers the title best — which leaves the others invisible unless something
+    names them. Counting the logical chapters rather than the releases keeps the
+    number comparable between sources that split or merge chapters differently.
+
+    Two teams uploading the same title are two rows here, not one: they are the
+    case the picker exists for, and until now they collapsed into a single
+    "MangaLibre" a reader could not choose inside of.
     """
     rows = (await db.execute(
-        select(SourceRelease.source_key, SourceRelease.language, SourceRelease.logical_chapter_id)
+        select(SourceRelease.source_key, SourceRelease.language, SourceRelease.logical_chapter_id, Team)
         .join(LogicalChapter, SourceRelease.logical_chapter_id == LogicalChapter.id)
+        .outerjoin(Team, Team.id == SourceRelease.team_id)
         .where(LogicalChapter.title_id == title_id, SourceRelease.is_available.is_(True))
     )).all()
 
     coverage: dict[tuple[str, str], set[int]] = {}
-    for source_key, language, logical_chapter_id in rows:
-        coverage.setdefault((source_key, language), set()).add(logical_chapter_id)
+    named: dict[tuple[str, str], tuple[str, Optional[Team]]] = {}
+    for source_key, language, logical_chapter_id, team in rows:
+        key = translation_key(source_key, team.id if team is not None else None)
+        coverage.setdefault((key, language), set()).add(logical_chapter_id)
+        named.setdefault((key, language), (source_key, team))
 
     sources = []
-    for (source_key, language), logical_ids in coverage.items():
+    for (key, language), logical_ids in coverage.items():
+        source_key, team = named[(key, language)]
         provider = registered_provider(source_key)
         if provider is None:
             continue
         sources.append(TitleSourceResponse(
             source_key=source_key,
-            source_name=provider.name,
+            source_name=team.name if team is not None else provider.name,
             language=language,
             chapters_count=len(logical_ids),
+            translation_key=key,
+            team_slug=team.slug if team is not None else None,
+            team_avatar_url=absolute_media_url(team.avatar_url, storage) if team is not None else None,
+            team_is_verified=bool(team.is_verified) if team is not None else False,
         ))
     return sorted(sources, key=lambda source: (source.language, -source.chapters_count, source.source_name.casefold()))
 

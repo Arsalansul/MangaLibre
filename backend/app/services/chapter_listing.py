@@ -21,6 +21,30 @@ from app.services.chapter_providers import (
 )
 
 
+LOCAL_SOURCE_KEY = "local"
+
+
+def translation_key(source_key: str, team_id: Optional[int]) -> str:
+    """Which translation a release belongs to, as one opaque string.
+
+    A source is a site; a translation is who did the work. For anything fetched
+    from elsewhere the two collapse into one thing -- MangaDex names a
+    scanlation group in a free-text field and there is nothing of ours behind
+    that name, so the site is as fine a grain as we can offer. For our own
+    storage they do not collapse: `local` is not a translator, it is a shelf,
+    and two teams putting the same title on it are two translations a reader has
+    to be able to choose between.
+
+    Deliberately not applied to external sources by their group string. A
+    MangaDex title routinely carries a dozen groups with partial coverage each,
+    and shattering a 1191-chapter list into a dozen fragments would cost every
+    reader something to serve a case none of them asked for.
+    """
+    if source_key == LOCAL_SOURCE_KEY and team_id:
+        return f"{LOCAL_SOURCE_KEY}:{team_id}"
+    return source_key
+
+
 def registered_provider(source_key: str) -> Optional[ChapterProvider]:
     """The provider owning a release, or None once it is gone from the build."""
     try:
@@ -98,17 +122,18 @@ async def stored_title_chapters(
         if (capabilities := registered_capabilities(release.source_key)) is not None
     ]
 
-    # A work can have several providers for the same language. Choose the one
+    # A work can have several translations for the same language. Choose the one
     # with the greatest unique logical-chapter coverage, so a manually synced
     # source augments MangaDex instead of being hidden by legacy rows.
     coverage: dict[tuple[str, str], set[int]] = {}
     for release, logical, _ in readable_rows:
-        coverage.setdefault((release.language, release.source_key), set()).add(logical.id)
-    preferred_source: dict[str, str] = {}
-    for (release_language, source_key), logical_ids in coverage.items():
-        previous = preferred_source.get(release_language)
+        key = translation_key(release.source_key, release.team_id)
+        coverage.setdefault((release.language, key), set()).add(logical.id)
+    preferred: dict[str, str] = {}
+    for (release_language, key), logical_ids in coverage.items():
+        previous = preferred.get(release_language)
         if previous is None or len(logical_ids) > len(coverage[(release_language, previous)]):
-            preferred_source[release_language] = source_key
+            preferred[release_language] = key
 
     # A reader arriving on a chapter has already chosen its source, whether by
     # picking one or by following a saved link. Honour that choice over the vote,
@@ -116,20 +141,21 @@ async def stored_title_chapters(
     if for_chapter is not None:
         for release, _, _ in readable_rows:
             if (release.legacy_chapter_id or -release.id) == for_chapter:
-                preferred_source[release.language] = release.source_key
+                preferred[release.language] = translation_key(release.source_key, release.team_id)
                 break
 
     # An explicit pick from the title page wins over both. It only applies to the
     # languages that source actually publishes in, so asking for an English-only
     # source does not empty the Russian tab.
     if source is not None:
-        for release_language in list(preferred_source):
+        for release_language in list(preferred):
             if (release_language, source) in coverage:
-                preferred_source[release_language] = source
+                preferred[release_language] = source
 
     chapters = []
     for release, logical, capabilities in readable_rows:
-        if preferred_source.get(release.language) != release.source_key:
+        key = translation_key(release.source_key, release.team_id)
+        if preferred.get(release.language) != key:
             continue
         chapters.append(ChapterResponse(
             # Negative values let the existing route keep a numeric ID for a
@@ -146,6 +172,7 @@ async def stored_title_chapters(
             external_url=redirect_url(release, capabilities),
             release_id=release.id,
             source_key=release.source_key,
+            translation_key=key,
             legacy_chapter_id=release.legacy_chapter_id,
             logical_chapter_id=logical.id,
         ))
