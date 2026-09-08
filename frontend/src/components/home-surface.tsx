@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { fetchLibrary, fetchReadProgress, fetchReadingHome, fetchTitleChapters } from "@/lib/api";
+import { fetchLibrary, fetchReadProgress, fetchReadingHome, fetchTitleChapters, fetchTitleSources } from "@/lib/api";
 import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
 import { descriptionForDisplay } from "@/lib/title-description";
+import { maxChapterCount } from "@/lib/chapter-language";
 import type { Chapter, LibraryEntry, ReadingHomeItem, Title } from "@/types/types";
 import styles from "./home-surface.module.css";
 import readingStyles from "./home-reading.module.css";
@@ -75,7 +76,12 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
         // Ask for the list of the source that chapter came from: a reader who
         // picked a source other than the title's default would otherwise be
         // offered the first chapter of the default one instead of their place.
-        const chapters = await fetchTitleChapters(selected.entry.title_id, { forChapter: lastChapterId ?? undefined });
+        const [chapters, sources] = await Promise.all([
+          fetchTitleChapters(selected.entry.title_id, { forChapter: lastChapterId ?? undefined }),
+          // Only for the total below; a title read in two languages must not
+          // report a total the title page never shows.
+          fetchTitleSources(selected.entry.title_id).catch(() => []),
+        ]);
         if (cancelled) return;
         // Progress names logical chapters, not the per-source rows the list is
         // made of: the same chapter arrives with a different `id` from every
@@ -84,7 +90,11 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
         const readIds = new Set(selected.progress.read_logical_chapters);
         const lastChapter = lastChapterId === null ? null : chapters.find((chapter) => chapter.id === lastChapterId) ?? null;
         const firstUnread = chapters.find((chapter) => !chapter.logical_chapter_id || !readIds.has(chapter.logical_chapter_id)) ?? null;
-        setContinuation({ entry: selected.entry, chapter: lastChapter ?? firstUnread, readCount: selected.progress.total_read, chapterCount: chapters.length });
+        // `chapters` is one translation per language, so its length adds the
+        // languages together: 116 English plus 2 Russian read as 118 chapters
+        // of a story that has 116. Progress counts logical chapters, so the
+        // total must too -- and it is then the number the title page shows.
+        setContinuation({ entry: selected.entry, chapter: lastChapter ?? firstUnread, readCount: selected.progress.total_read, chapterCount: maxChapterCount(chapters, sources) });
       } catch {
         // Keep the discovery hero for expired auth and unavailable library data.
       }
