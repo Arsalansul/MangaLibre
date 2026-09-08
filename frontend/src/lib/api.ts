@@ -23,8 +23,11 @@ import type {
   AdminUser,
   ChapterProviderInfo,
   SourceTitleCandidate,
+  ExternalTitleCandidate,
+  ExternalTitleDraft,
   Team,
   TeamLink,
+  TeamTitleDraft,
   TeamRelease,
   TeamReleasePage,
 } from "@/types/types";
@@ -515,6 +518,28 @@ export async function uploadTeamImage(
   const form = new FormData();
   form.append("file", file);
   const { data } = await api.post(`/api/teams/${slug}/${kind}`, form, multipart());
+  return data;
+}
+
+/**
+ * Names an outside metadata catalogue knows for a work this site has never
+ * carried. Metadata only: no chapter of anything is read from there.
+ */
+export async function lookupExternalTitles(slug: string, q: string): Promise<ExternalTitleCandidate[]> {
+  const { data } = await api.get<{ items: ExternalTitleCandidate[] }>(
+    `/api/teams/${slug}/titles/lookup`,
+    { params: { q } },
+  );
+  return data.items;
+}
+
+export async function fetchExternalTitleDraft(slug: string, sourceId: string): Promise<ExternalTitleDraft> {
+  const { data } = await api.get<ExternalTitleDraft>(`/api/teams/${slug}/titles/lookup/${sourceId}`);
+  return data;
+}
+
+export async function createTeamTitle(slug: string, payload: TeamTitleDraft): Promise<Title> {
+  const { data } = await api.post<Title>(`/api/teams/${slug}/titles`, payload);
   return data;
 }
 

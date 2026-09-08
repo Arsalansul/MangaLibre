@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 from typing import Annotated, Optional, List
 
 from app.database.session import async_session, get_db
-from app.models.models import Title, Genre, Author, Chapter, LogicalChapter, SourceRelease, TitleRelation
+from app.models.models import Title, Genre, Author, Chapter, LogicalChapter, SourceRelease, TitleRelation, is_local_title
 from app.schemas.schemas import ChapterSourceResponse, RelatedTitleListResponse, TitleResponse, TitleListResponse, TitleSourceResponse, ChapterResponse, TitleUpdate
 from app.services.mangadex_service import mangadex_service
 from app.services.chapter_listing import (
@@ -36,6 +36,10 @@ RELATED_PRIORITY = {name: index for index, name in enumerate((
 
 async def _refresh_and_import_relations(title_id: int, mangadex_id: str) -> None:
     """Refresh relation metadata and import a bounded set of missing targets."""
+    # A title a team brought in has no upstream row to read: asking MangaDex for
+    # its synthetic id would 404 on every request for its similar-titles rail.
+    if is_local_title(mangadex_id):
+        return
     try:
         async with redis_lock_manager.lock(f"title-relations:{title_id}", ttl=300) as acquired:
             if not acquired:

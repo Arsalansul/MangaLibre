@@ -182,3 +182,18 @@ def build_storage(settings: Settings) -> StorageBackend:
 def get_storage() -> StorageBackend:
     """One backend per process: S3Storage holds a connection pool worth reusing."""
     return build_storage(get_settings())
+
+
+def absolute_media_url(stored: str | None, storage: StorageBackend | None = None) -> str | None:
+    """Turn a path this site stored into an address a browser can fetch.
+
+    Rows keep a site-relative path and the origin is applied here, at read time,
+    so moving the site to another domain is a settings change rather than an
+    UPDATE over every row. An absolute URL is either S3's own or a cover we
+    never mirrored, and passes through untouched.
+    """
+    if not stored or not stored.startswith("/"):
+        return stored
+    backend = storage or get_storage()
+    origin = backend.public_origin if isinstance(backend, LocalDiskStorage) else ""
+    return f"{origin}{stored}"

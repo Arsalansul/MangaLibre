@@ -219,3 +219,28 @@
   .releaseRow, .chip, .ghostButton, .iconButton, .cellActions, .progressFill { transition: none; }
   .progressIndeterminate { animation: none; background: var(--primary); }
 }
+
+/* ─── bringing in a title the catalogue does not carry ─── */
+
+.lookupRow { display: flex; flex-wrap: wrap; gap: 10px; }
+.lookupRow input { flex: 1 1 22ch; min-width: 0; }
+.lookupRow .ghostButton { flex: none; }
+
+.candidateList { display: grid; gap: 8px; margin: 20px 0 0; padding: 0; list-style: none; }
+.candidate { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 2px; background: transparent; color: var(--foreground); font: inherit; text-align: left; cursor: pointer; transition: border-color .2s, background-color .2s; }
+.candidate:hover:not(:disabled) { border-color: #726658; background: rgba(255, 255, 255, .03); }
+.candidate:disabled { cursor: progress; opacity: .6; }
+.candidate img, .candidateFallback { flex: none; width: 40px; height: 56px; object-fit: cover; background: var(--muted); }
+.candidateBody { display: grid; gap: 3px; min-width: 0; }
+.candidateBody strong { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.candidateBody span { overflow: hidden; color: var(--muted-foreground); font-size: .8125rem; text-overflow: ellipsis; white-space: nowrap; }
+.candidateBusy { flex: none; margin-left: auto; color: var(--muted-foreground); font-size: .8125rem; }
+
+.backStep { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; margin-bottom: 8px; padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-size: .875rem; cursor: pointer; }
+
+.checkboxField { grid-auto-flow: column; justify-content: start; align-items: center; align-content: end; }
+.checkboxField input { width: 18px; height: 18px; min-height: 0; }
+
+.chipRemove { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: 5px; margin-right: -3px; padding: 0; border: 0; background: none; color: var(--muted-foreground); cursor: pointer; }
+.chipRemove svg { width: 12px; height: 12px; }
+.chipRemove:hover { color: var(--foreground); }

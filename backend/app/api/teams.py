@@ -23,20 +23,28 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+import httpx
+
 from app.core.config import Settings, get_settings
 from app.core.team_auth import get_team_by_slug, require_team_member
 from app.database.session import get_db
 from app.models.models import (
+    LOCAL_TITLE_PREFIX,
     ChapterPage,
+    Genre,
     LogicalChapter,
     SourceRelease,
     SourceTitleMapping,
     Team,
     TeamLink,
     Title,
+    is_local_title,
 )
 from app.schemas.schemas import (
     ChapterPagePublic,
+    ExternalTitleCandidate,
+    ExternalTitleDraft,
+    ExternalTitleLookupResponse,
     PageOrderRequest,
     TeamLinkInput,
     TeamLinkPublic,
@@ -45,11 +53,15 @@ from app.schemas.schemas import (
     TeamReleaseListResponse,
     TeamReleaseResponse,
     TeamReleaseUpdate,
+    TeamTitleCreate,
     TeamUpdate,
     TitleListResponse,
+    TitleResponse,
 )
 from app.services.chapter_providers.local import SOURCE_KEY
-from app.services.storage import LocalDiskStorage, StorageBackend, get_storage
+from app.services.genres import get_or_create_genre
+from app.services.storage import LocalDiskStorage, StorageBackend, absolute_media_url, get_storage
+from app.services.title_metadata import ShikimoriCatalogue
 from app.services.upload_service import UploadRejected, ingest_chapter_archive
 
 # Imported rather than reimplemented: the loose-image route has to apply exactly
@@ -64,7 +76,7 @@ _AVATAR_KINDS = ("avatar", "banner")
 _MAX_TEAM_IMAGE_BYTES = 5 * 1024 * 1024
 _IMAGE_SUFFIXES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}
 # Mirrors the pattern the page-bytes router will accept back.
-TEAM_IMAGE_FILENAME = re.compile(r"^[0-9a-f]{16}\.(jpg|png|webp|gif)$")
+STORED_IMAGE_FILENAME = re.compile(r"^[0-9a-f]{16}\.(jpg|png|webp|gif)$")
 
 
 # ─── stats ───
@@ -236,30 +248,16 @@ def _team_image_url(
 
 
 def _absolute_image_url(storage: StorageBackend, stored: str | None) -> str | None:
-    """Turn the stored path into an address a browser can fetch.
-
-    The same split chapter pages already use: the row keeps the path, the origin
-    comes from settings at read time. An absolute URL in the row is S3's own and
-    passes through untouched.
-    """
-    if not stored or not stored.startswith("/"):
-        return stored
-    origin = storage.public_origin if isinstance(storage, LocalDiskStorage) else ""
-    return f"{origin}{stored}"
+    """The storage helper, with the request's backend rather than the global one."""
+    return absolute_media_url(stored, storage)
 
 
 def team_image_key(team_id: int, kind: str, filename: str) -> str:
     return f"teams/{team_id}/{kind}-{filename}"
 
 
-async def _store_team_image(
-    db: AsyncSession,
-    storage: StorageBackend,
-    team: Team,
-    kind: str,
-    file: UploadFile,
-) -> str:
-    data = await file.read()
+def _inspect_stored_image(data: bytes) -> tuple[str, str]:
+    """Content type and content-addressed filename, or a 400 explaining why not."""
     if not data:
         raise HTTPException(status_code=400, detail="Файл пуст")
     if len(data) > _MAX_TEAM_IMAGE_BYTES:
@@ -273,8 +271,18 @@ async def _store_team_image(
     content_type = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp", "GIF": "image/gif"}.get(image_format)
     if content_type is None:
         raise HTTPException(status_code=400, detail="Неподдерживаемый формат изображения")
+    return content_type, f"{hashlib.sha256(data).hexdigest()[:16]}{_IMAGE_SUFFIXES[content_type]}"
 
-    filename = f"{hashlib.sha256(data).hexdigest()[:16]}{_IMAGE_SUFFIXES[content_type]}"
+
+async def _store_team_image(
+    db: AsyncSession,
+    storage: StorageBackend,
+    team: Team,
+    kind: str,
+    file: UploadFile,
+) -> str:
+    data = await file.read()
+    content_type, filename = _inspect_stored_image(data)
     key = team_image_key(team.id, kind, filename)
     await storage.put(key, data, content_type)
 
@@ -291,7 +299,7 @@ async def _store_team_image(
 def _previous_image_key(team: Team, kind: str) -> str | None:
     current = getattr(team, f"{kind}_url") or ""
     filename = current.rsplit("/", 1)[-1]
-    if not TEAM_IMAGE_FILENAME.match(filename):
+    if not STORED_IMAGE_FILENAME.match(filename):
         return None
     return team_image_key(team.id, kind, filename)
 
@@ -314,6 +322,297 @@ async def upload_team_banner(
     storage: StorageBackend = Depends(get_storage),
 ):
     return {"banner_url": await _store_team_image(db, storage, team, "banner", file)}
+
+
+# ─── titles the catalogue does not carry ───
+
+def title_cover_key(title_id: int, filename: str) -> str:
+    return f"titles/{title_id}/cover-{filename}"
+
+
+def _title_cover_url(storage: StorageBackend, title_id: int, key: str, filename: str) -> str:
+    """Site-relative on disk, absolute on S3 -- the same split team avatars use."""
+    if isinstance(storage, LocalDiskStorage):
+        return f"/api/uploads/titles/{title_id}/cover/{filename}"
+    return storage.public_url(key, content_hash=filename.split(".")[0], page_id=0)
+
+
+def _require_verified(team: Team) -> None:
+    """What the verified mark actually buys.
+
+    Any member team may upload chapters, because a chapter hangs off a title the
+    catalogue already vouches for and a bad one is one release to delete. A new
+    title is a different thing: it is a catalogue entry every reader sees, it is
+    what duplicates are made of, and nothing reviews it before it appears. Until
+    there is a moderation queue, the mark is the gate instead.
+    """
+    if not team.is_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Заводить новые тайтлы могут только проверенные команды. Напишите администратору.",
+        )
+
+
+def _catalogue(settings: Settings) -> ShikimoriCatalogue:
+    return ShikimoriCatalogue(
+        settings.SHIKIMORI_BASE_URL,
+        user_agent=settings.SHIKIMORI_USER_AGENT,
+        timeout=settings.SHIKIMORI_TIMEOUT_SECONDS,
+    )
+
+
+_CATALOGUE_UNREACHABLE = (
+    "Справочник не отвечает. "
+    "Попробуйте ещё раз или заполните поля вручную"
+)
+
+
+@router.get("/{slug}/titles/lookup", response_model=ExternalTitleLookupResponse)
+async def lookup_external_titles(
+    q: str = Query(..., min_length=2, max_length=200),
+    team: Team = Depends(require_team_member),
+    settings: Settings = Depends(get_settings),
+):
+    """Names an outside metadata catalogue knows, for a title ours does not."""
+    _require_verified(team)
+    catalogue = _catalogue(settings)
+    try:
+        candidates = await catalogue.search(q.strip())
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=_CATALOGUE_UNREACHABLE) from exc
+    finally:
+        await catalogue.aclose()
+    return ExternalTitleLookupResponse(items=[
+        ExternalTitleCandidate(
+            source=catalogue.key,
+            source_id=candidate.source_id,
+            name=candidate.name,
+            original_name=candidate.original_name,
+            type=candidate.type,
+            year=candidate.year,
+            cover_url=candidate.cover_url,
+        )
+        for candidate in candidates
+    ])
+
+
+@router.get("/{slug}/titles/lookup/{source_id}", response_model=ExternalTitleDraft)
+async def external_title_draft(
+    source_id: str,
+    team: Team = Depends(require_team_member),
+    settings: Settings = Depends(get_settings),
+):
+    """Everything the catalogue knows, as a form the team is about to correct."""
+    _require_verified(team)
+    catalogue = _catalogue(settings)
+    try:
+        metadata = await catalogue.fetch(source_id)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=_CATALOGUE_UNREACHABLE) from exc
+    finally:
+        await catalogue.aclose()
+    if metadata is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Справочник не знает этого тайтла",
+        )
+    return ExternalTitleDraft(
+        source=catalogue.key,
+        source_id=metadata.source_id,
+        title=metadata.title,
+        localized_titles=metadata.localized_titles,
+        alt_titles=metadata.alt_titles,
+        description=metadata.description,
+        type=metadata.type,
+        status=metadata.status,
+        year=metadata.year,
+        genres=metadata.genres,
+        cover_url=metadata.cover_url,
+    )
+
+
+async def _mirror_cover(
+    db: AsyncSession,
+    storage: StorageBackend,
+    settings: Settings,
+    title: Title,
+    cover_url: str,
+) -> None:
+    """Copy the catalogue's cover into our own storage, or leave the title bare.
+
+    A failure here does not fail the request: the team has just filled in a form
+    by hand and losing that over a slow image would be the wrong trade. The
+    cover can be uploaded afterwards.
+    """
+    catalogue = _catalogue(settings)
+    try:
+        downloaded = await catalogue.download_cover(cover_url)
+    except httpx.HTTPError:
+        downloaded = None
+    finally:
+        await catalogue.aclose()
+    if downloaded is None:
+        return
+    data, _ = downloaded
+    try:
+        content_type, filename = _inspect_stored_image(data)
+    except HTTPException:
+        return
+    key = title_cover_key(title.id, filename)
+    await storage.put(key, data, content_type)
+    title.cover_image = _title_cover_url(storage, title.id, key, filename)
+    await db.commit()
+
+
+@router.post("/{slug}/titles", response_model=TitleResponse, status_code=status.HTTP_201_CREATED)
+async def create_team_title(
+    payload: TeamTitleCreate,
+    team: Team = Depends(require_team_member),
+    db: AsyncSession = Depends(get_db),
+    storage: StorageBackend = Depends(get_storage),
+    settings: Settings = Depends(get_settings),
+):
+    """A catalogue entry for a work MangaDex has never carried.
+
+    The row is a Title like any other -- the reader, the source picker and the
+    filters cannot tell the difference -- and the only thing marking it out is
+    the synthetic id it carries instead of a MangaDex one. See LOCAL_TITLE_PREFIX.
+    """
+    _require_verified(team)
+
+    if payload.source and payload.source_id:
+        existing = await db.scalar(
+            select(SourceTitleMapping.title_id).where(
+                SourceTitleMapping.source_key == payload.source,
+                SourceTitleMapping.source_title_id == payload.source_id,
+            )
+        )
+        if existing is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Этот тайтл уже есть на сайте (id {existing})",
+            )
+
+    # Resolved before the Title exists. Appending to `title.genres` on a row that
+    # has already been flushed makes SQLAlchemy load the collection first, and a
+    # lazy load on an async session raises rather than waits.
+    genres = [
+        await db.get(Genre, await get_or_create_genre(db, name))
+        for name in dict.fromkeys(genre.strip() for genre in payload.genres if genre.strip())
+    ]
+
+    title = Title(
+        mangadex_id=f"{LOCAL_TITLE_PREFIX}{uuid.uuid4().hex}",
+        title=payload.title.strip(),
+        localized_titles={code: name.strip() for code, name in payload.localized_titles.items() if name.strip()},
+        alt_titles=[name.strip() for name in payload.alt_titles if name.strip()],
+        description=payload.description.strip(),
+        type=payload.type,
+        status=payload.status,
+        year=payload.year,
+        is_adult=payload.is_adult,
+        available_chapter_languages=[],
+        chapter_counts_by_language={},
+        genres=genres,
+    )
+    db.add(title)
+    await db.flush()
+
+    if payload.source and payload.source_id:
+        db.add(SourceTitleMapping(
+            title_id=title.id,
+            source_key=payload.source,
+            source_title_id=payload.source_id,
+            confirmed=True,
+        ))
+
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Этот тайтл уже есть на сайте",
+        ) from exc
+
+    if payload.cover_url:
+        await _mirror_cover(db, storage, settings, title, payload.cover_url)
+
+    return await _title_response(db, title.id)
+
+
+@router.post("/{slug}/titles/{title_id}/cover", response_model=TitleResponse)
+async def upload_title_cover(
+    title_id: int,
+    file: UploadFile = File(...),
+    team: Team = Depends(require_team_member),
+    db: AsyncSession = Depends(get_db),
+    storage: StorageBackend = Depends(get_storage),
+):
+    """Only for titles a team brought in.
+
+    A MangaDex title's cover comes from MangaDex and stays there: replacing it
+    here would be one team deciding what the whole catalogue shows for a work
+    they do not own.
+    """
+    _require_verified(team)
+    title = await db.get(Title, title_id)
+    if title is None or not is_local_title(title.mangadex_id):
+        raise HTTPException(status_code=404, detail="Тайтл не найден")
+
+    data = await file.read()
+    content_type, filename = _inspect_stored_image(data)
+    key = title_cover_key(title.id, filename)
+    await storage.put(key, data, content_type)
+    previous = _previous_cover_key(title)
+    title.cover_image = _title_cover_url(storage, title.id, key, filename)
+    await db.commit()
+    if previous and previous != key:
+        await storage.delete([previous])
+    return await _title_response(db, title.id)
+
+
+def _previous_cover_key(title: Title) -> str | None:
+    filename = (title.cover_image or "").rsplit("/", 1)[-1]
+    if not STORED_IMAGE_FILENAME.match(filename):
+        return None
+    return title_cover_key(title.id, filename)
+
+
+async def _title_response(db: AsyncSession, title_id: int) -> TitleResponse:
+    """Re-read with the relationships the response serializes."""
+    fresh = await db.scalar(
+        select(Title).where(Title.id == title_id).options(*TITLE_LOAD_OPTIONS)
+    )
+    return TitleResponse.model_validate(fresh)
+
+
+async def _refresh_local_chapter_counts(db: AsyncSession, title: Title) -> None:
+    """Keep a title only we carry from reading as having no chapters.
+
+    The catalogue's "at least N chapters" filter counts from
+    `chapter_counts_by_language`, which the MangaDex sync writes and nothing
+    else does, so a title whose only chapters are a team's own would count zero
+    and drop out of the default listing. Recomputed for local titles only:
+    doing it for a MangaDex title would replace what the sync knows about
+    hundreds of chapters with our handful.
+    """
+    if not is_local_title(title.mangadex_id):
+        return
+    rows = (await db.execute(
+        select(SourceRelease.language, func.count(func.distinct(LogicalChapter.chapter_number)))
+        .join(LogicalChapter, LogicalChapter.id == SourceRelease.logical_chapter_id)
+        .where(
+            LogicalChapter.title_id == title.id,
+            SourceRelease.source_key == SOURCE_KEY,
+            SourceRelease.is_available.is_(True),
+        )
+        .group_by(SourceRelease.language)
+    )).all()
+    counts = {language: count for language, count in rows}
+    title.chapter_counts_by_language = counts
+    title.available_chapter_languages = sorted(counts)
+    title.chapter_count_hint = max(counts.values(), default=0) or None
 
 
 # ─── uploads ───
@@ -447,6 +746,7 @@ async def upload_chapter(
         await db.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    await _refresh_local_chapter_counts(db, title)
     await db.commit()
     return {"release_id": release.id, "pages_count": len(pages)}
 
@@ -491,6 +791,8 @@ async def update_release(
     if payload.is_available is not None:
         release.is_available = payload.is_available
 
+    await db.flush()
+    await _refresh_local_chapter_counts(db, title)
     try:
         await db.commit()
     except IntegrityError as exc:
@@ -508,11 +810,13 @@ async def delete_release(
     db: AsyncSession = Depends(get_db),
     storage: StorageBackend = Depends(get_storage),
 ):
-    release, _, _ = await _load_release(db, team, release_id)
+    release, _, title = await _load_release(db, team, release_id)
     keys = list(await db.scalars(
         select(ChapterPage.storage_key).where(ChapterPage.release_id == release.id)
     ))
     await db.delete(release)
+    await db.flush()
+    await _refresh_local_chapter_counts(db, title)
     await db.commit()
     # Objects go after the rows: the other order can leave rows serving pages
     # that no longer exist, which is worse than bytes nobody points at.

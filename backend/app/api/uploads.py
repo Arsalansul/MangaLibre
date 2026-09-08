@@ -12,7 +12,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.teams import TEAM_IMAGE_FILENAME, team_image_key
+from app.api.teams import STORED_IMAGE_FILENAME, team_image_key, title_cover_key
 from app.database.session import get_db
 from app.models.models import ChapterPage
 from app.services.storage import IMMUTABLE_CACHE_CONTROL, LocalDiskStorage, StorageBackend, get_storage
@@ -20,7 +20,7 @@ from app.services.storage import IMMUTABLE_CACHE_CONTROL, LocalDiskStorage, Stor
 router = APIRouter()
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
-_TEAM_IMAGE_TYPES = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}
+_STORED_IMAGE_TYPES = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}
 
 
 def _local(storage: StorageBackend) -> LocalDiskStorage:
@@ -68,7 +68,21 @@ async def get_team_image_bytes(
 ):
     """Avatars and banners, addressed the same content-hash way pages are."""
     disk = _local(storage)
-    if kind not in ("avatar", "banner") or not TEAM_IMAGE_FILENAME.match(filename):
+    if kind not in ("avatar", "banner") or not STORED_IMAGE_FILENAME.match(filename):
         raise HTTPException(status_code=404, detail="Not found")
-    content_type = _TEAM_IMAGE_TYPES[f".{filename.rsplit('.', 1)[1]}"]
+    content_type = _STORED_IMAGE_TYPES[f".{filename.rsplit('.', 1)[1]}"]
     return await _serve(disk, team_image_key(team_id, kind, filename), content_type)
+
+
+@router.get("/titles/{title_id}/cover/{filename}")
+async def get_title_cover_bytes(
+    title_id: int,
+    filename: str,
+    storage: StorageBackend = Depends(get_storage),
+):
+    """The cover of a title a team brought in, mirrored here rather than hotlinked."""
+    disk = _local(storage)
+    if not STORED_IMAGE_FILENAME.match(filename):
+        raise HTTPException(status_code=404, detail="Not found")
+    content_type = _STORED_IMAGE_TYPES[f".{filename.rsplit('.', 1)[1]}"]
+    return await _serve(disk, title_cover_key(title_id, filename), content_type)

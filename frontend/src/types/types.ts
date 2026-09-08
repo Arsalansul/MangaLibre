@@ -127,6 +127,52 @@ export interface Team {
   chapters_count: number;
 }
 
+/** One hit from the outside metadata catalogue, for a title this site lacks. */
+export interface ExternalTitleCandidate {
+  source: string;
+  source_id: string;
+  name: string;
+  original_name: string;
+  type: string;
+  year: number | null;
+  cover_url: string | null;
+}
+
+/**
+ * A filled-in form rather than a title: the catalogue describes the work, not
+ * the translation, so every field here is the team's to correct before it is
+ * sent back as a TeamTitleDraft.
+ */
+export interface ExternalTitleDraft {
+  source: string;
+  source_id: string;
+  title: string;
+  localized_titles: Record<string, string>;
+  alt_titles: string[];
+  description: string;
+  type: string;
+  status: string;
+  year: number | null;
+  genres: string[];
+  cover_url: string | null;
+}
+
+/** What a verified team posts to bring a title in. */
+export interface TeamTitleDraft {
+  title: string;
+  localized_titles?: Record<string, string>;
+  alt_titles?: string[];
+  description?: string;
+  type: string;
+  status: string;
+  year?: number | null;
+  genres?: string[];
+  is_adult?: boolean;
+  source?: string | null;
+  source_id?: string | null;
+  cover_url?: string | null;
+}
+
 /** One uploaded chapter, as the owning team sees it in their own list. */
 export interface TeamRelease {
   release_id: number;

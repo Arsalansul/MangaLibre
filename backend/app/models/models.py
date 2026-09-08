@@ -6,10 +6,22 @@ class Base(DeclarativeBase):
     pass
 
 
+# A title a team brought in themselves still needs a value in the column every
+# join, unique index and sync path is built on, so it gets a synthetic one.
+# The prefix is what tells the MangaDex-facing code -- relation imports,
+# catalogue refreshes -- that there is no upstream row to go and read.
+LOCAL_TITLE_PREFIX = "local:"
+
+
+def is_local_title(mangadex_id: str | None) -> bool:
+    return bool(mangadex_id) and mangadex_id.startswith(LOCAL_TITLE_PREFIX)
+
+
 class Title(Base):
     __tablename__ = "titles"
 
     id = Column(Integer, primary_key=True)
+    # Not always a MangaDex id: see LOCAL_TITLE_PREFIX.
     mangadex_id = Column(String, unique=True, nullable=False)
     title = Column(String, nullable=False)
     localized_titles = Column(JSON, default=dict, nullable=False, server_default="{}")

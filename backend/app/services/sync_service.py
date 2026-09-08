@@ -29,6 +29,7 @@ from app.services.chapter_providers import (
     SourceChapter,
     chapter_provider_registry,
 )
+from app.services.genres import get_or_create_genre
 from app.services.mangadex_service import mangadex_service
 
 logger = logging.getLogger(__name__)
@@ -215,16 +216,7 @@ class SyncService:
         return authors
 
     async def _get_or_create_genre(self, name: str) -> int:
-        slug = name.lower().replace(" ", "-").replace("/", "-")
-        result = await self.db.execute(select(Genre).where(Genre.slug == slug))
-        genre = result.scalar_one_or_none()
-        if genre:
-            return genre.id
-
-        genre = Genre(name=name, slug=slug)
-        self.db.add(genre)
-        await self.db.flush()
-        return genre.id
+        return await get_or_create_genre(self.db, name)
 
     async def _sync_title_relations(self, title: Title, relationships: List[Dict]) -> None:
         for relationship in relationships:

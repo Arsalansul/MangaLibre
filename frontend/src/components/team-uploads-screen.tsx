@@ -61,7 +61,11 @@ export function TeamUploadsScreen({ slug, initialTab }: { slug: string; initialT
           </TabsList>
 
           <TabsContent value="releases">
-            <TeamUploadsForm slug={slug} onUploaded={() => setReloadToken((token) => token + 1)} />
+            <TeamUploadsForm
+              slug={slug}
+              verified={team?.is_verified ?? false}
+              onUploaded={() => setReloadToken((token) => token + 1)}
+            />
             <TeamUploadsList slug={slug} reloadToken={reloadToken} />
           </TabsContent>
 

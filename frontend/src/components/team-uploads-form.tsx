@@ -8,6 +8,7 @@ import { chapterLanguageLabel } from "@/lib/chapter-language";
 import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
 import type { Title } from "@/types/types";
 import { SearchAutocomplete } from "@/components/search-autocomplete";
+import { TeamTitleCreate } from "@/components/team-title-create";
 import { MAX_ARCHIVE_BYTES, UPLOAD_LANGUAGES, formatBytes, plural, uploadErrorMessage } from "@/components/team-uploads-strings";
 import styles from "../app/team/[slug]/uploads/team-uploads.module.css";
 
@@ -24,7 +25,16 @@ function announcedStep(percent: number): number {
   return Math.floor(percent / 25) * 25;
 }
 
-export function TeamUploadsForm({ slug, onUploaded }: { slug: string; onUploaded: () => void }) {
+export function TeamUploadsForm({
+  slug,
+  verified,
+  onUploaded,
+}: {
+  slug: string;
+  /** Only a verified team may bring in a title nobody has reviewed. */
+  verified: boolean;
+  onUploaded: () => void;
+}) {
   const titleLanguage = useTitleLanguage((state) => state.language);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -35,6 +45,7 @@ export function TeamUploadsForm({ slug, onUploaded }: { slug: string; onUploaded
   const [chapterNumber, setChapterNumber] = useState("");
   const [language, setLanguage] = useState("ru");
   const [name, setName] = useState("");
+  const [creating, setCreating] = useState(false);
 
   const [phase, setPhase] = useState<"idle" | "sending" | "unpacking">("idle");
   const [percent, setPercent] = useState(0);
@@ -63,6 +74,7 @@ export function TeamUploadsForm({ slug, onUploaded }: { slug: string; onUploaded
   const reset = () => {
     setTitle(null);
     setQuery("");
+    setCreating(false);
     setFile(null);
     setChapterNumber("");
     setName("");
@@ -119,6 +131,17 @@ export function TeamUploadsForm({ slug, onUploaded }: { slug: string; onUploaded
     }
   };
 
+  if (creating) {
+    return (
+      <TeamTitleCreate
+        slug={slug}
+        initialQuery={query}
+        onCreated={(created) => { setCreating(false); setQuery(""); setTitle(created); }}
+        onCancel={() => setCreating(false)}
+      />
+    );
+  }
+
   if (result) {
     return (
       <section className={styles.uploadPanel} aria-label="Результат загрузки">
@@ -170,6 +193,19 @@ export function TeamUploadsForm({ slug, onUploaded }: { slug: string; onUploaded
               placeholder="Найдите тайтл по названию"
             />
           )}
+          {!title && (verified ? (
+            <span className={styles.hint}>
+              Нет нужного тайтла?{" "}
+              <button type="button" className={styles.linkButton} onClick={() => setCreating(true)}>
+                Завести новый
+              </button>
+            </span>
+          ) : (
+            <span className={styles.hint}>
+              Если тайтла нет на сайте, завести его могут только проверенные команды.
+              Напишите администратору.
+            </span>
+          ))}
         </div>
 
         <div className={`${styles.field} ${styles.fullRow}`}>

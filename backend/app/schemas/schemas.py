@@ -2,6 +2,8 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional, List
 from datetime import datetime
 
+from app.services.storage import absolute_media_url
+
 
 # --- Title Schemas ---
 
@@ -84,6 +86,15 @@ class TitleResponse(BaseModel):
     @classmethod
     def normalize_missing_chapter_counts(cls, value):
         return value or {}
+
+    @field_validator("cover_image")
+    @classmethod
+    def absolute_cover(cls, value):
+        """A cover a team brought in is stored as a bare path, the way page images
+        and team avatars are, and gets its origin here rather than in the
+        database. MangaDex covers are absolute URLs and pass straight through.
+        """
+        return absolute_media_url(value)
 
     class Config:
         from_attributes = True
@@ -440,6 +451,8 @@ class TeamReleaseResponse(BaseModel):
     title_id: int
     title_name: str
     title_cover: Optional[str] = None
+
+    _absolute_cover = field_validator("title_cover")(classmethod(lambda cls, value: absolute_media_url(value)))
     chapter_number: str
     # Read-only here: whichever catalogue source knows the volume fills it in,
     # and the team screens show it without being able to change it.
@@ -455,6 +468,59 @@ class TeamReleaseResponse(BaseModel):
 class TeamReleaseListResponse(BaseModel):
     total: int
     items: List[TeamReleaseResponse]
+
+
+# --- Titles a team brings in itself ---
+
+class ExternalTitleCandidate(BaseModel):
+    """One search hit from the outside metadata catalogue."""
+
+    source: str
+    source_id: str
+    name: str
+    original_name: str = ""
+    type: str
+    year: Optional[int] = None
+    cover_url: Optional[str] = None
+
+
+class ExternalTitleLookupResponse(BaseModel):
+    items: List[ExternalTitleCandidate]
+
+
+class ExternalTitleDraft(BaseModel):
+    """A filled-in form, not a title. Every field is the team's to correct."""
+
+    source: str
+    source_id: str
+    title: str
+    localized_titles: dict[str, str] = {}
+    alt_titles: List[str] = []
+    description: str = ""
+    type: str
+    status: str
+    year: Optional[int] = None
+    genres: List[str] = []
+    cover_url: Optional[str] = None
+
+
+class TeamTitleCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    localized_titles: dict[str, str] = Field(default_factory=dict)
+    alt_titles: List[str] = Field(default_factory=list, max_length=30)
+    description: str = Field("", max_length=8000)
+    type: str = Field("manga", pattern="^(manga|manhwa|manhua)$")
+    status: str = Field("ongoing", pattern="^(ongoing|completed|hiatus|cancelled)$")
+    year: Optional[int] = Field(None, ge=1900, le=2200)
+    genres: List[str] = Field(default_factory=list, max_length=30)
+    is_adult: bool = False
+    # Where the draft came from, when it came from anywhere. Kept so a second
+    # team looking up the same work is told the title already exists instead of
+    # creating a duplicate nobody can merge afterwards.
+    source: Optional[str] = None
+    source_id: Optional[str] = None
+    # Mirrored into our own storage, and only from the catalogue we asked.
+    cover_url: Optional[str] = None
 
 
 class TeamReleaseUpdate(BaseModel):

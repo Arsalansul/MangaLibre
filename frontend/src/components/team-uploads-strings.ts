@@ -76,6 +76,23 @@ export function uploadErrorMessage(error: unknown, chapterNumber = ""): string {
   return "Не удалось загрузить главу. Попробуйте позже.";
 }
 
+/**
+ * Unlike the upload endpoints, the title endpoints answer in wording written
+ * for the team that will read it: which of the two things the 403 is about,
+ * and which title the duplicate collided with. Pass that through, and fall
+ * back only when the answer came from somewhere that does not write Russian.
+ */
+export function titleCreateErrorMessage(error: unknown): string {
+  const axiosError = error as AxiosError;
+  if (!axiosError?.response) return "Соединение прервалось. Тайтл не заведён.";
+  const detail = detailText(error).trim();
+  if (/[а-яё]/i.test(detail)) return detail;
+  const status = axiosError.response.status;
+  if (status === 403 || status === 404) return "Нет доступа к этой команде.";
+  if (status >= 500) return "Справочник не отвечает. Попробуйте ещё раз или заполните поля вручную.";
+  return "Не удалось завести тайтл. Попробуйте позже.";
+}
+
 export function saveErrorMessage(error: unknown): string {
   const status = (error as AxiosError)?.response?.status;
   if (!(error as AxiosError)?.response) return "Соединение прервалось. Изменения не сохранены.";

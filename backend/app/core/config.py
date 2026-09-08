@@ -61,6 +61,15 @@ class Settings(BaseSettings):
     NYORA_SOURCES: list[str] = []
     EXTRA_PROVIDER_SYNC_INTERVAL_HOURS: int = 24
 
+    # Where a team looks up a title this catalogue has never carried. Metadata
+    # and covers only -- no chapter is ever read from it. See
+    # app/services/title_metadata.py for why this catalogue and not AniList.
+    SHIKIMORI_BASE_URL: str = "https://shikimori.one"
+    # The API refuses a request with no User-Agent, and asks that it name the
+    # application rather than imitate a browser.
+    SHIKIMORI_USER_AGENT: str = "MangaLibre"
+    SHIKIMORI_TIMEOUT_SECONDS: float = 15.0
+
     # Own storage. Chapters uploaded by translation teams are the only bytes this
     # site holds itself; everything else is a URL borrowed from a source.
     # "local" keeps the site working with no credentials at all, and moving to
