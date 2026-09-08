@@ -184,6 +184,22 @@ class TitleSourceResponse(BaseModel):
     chapters_count: int
 
 
+class TitleTeamResponse(BaseModel):
+    """A team whose own chapters are on this title.
+
+    Only teams hosting here: an external source names its scanlator in a string
+    and there is no page of ours to send a reader to. A team that uploaded its
+    work to this site has one, and the whole bargain it agreed to was that
+    readers would find their way to it.
+    """
+
+    slug: str
+    name: str
+    avatar_url: Optional[str] = None
+    is_verified: bool = False
+    chapters_count: int = 0
+
+
 # --- User Schemas ---
 
 class UserBase(BaseModel):

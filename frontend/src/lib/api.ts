@@ -10,6 +10,7 @@ import type {
   ChapterPages,
   ChapterSource,
   TitleSource,
+  TitleTeam,
   LibraryStatus,
   FavoriteState,
   RatingSummary,
@@ -195,6 +196,11 @@ export async function fetchTitleChapters(
 
 export async function fetchTitleSources(titleId: number): Promise<TitleSource[]> {
   const { data } = await api.get<TitleSource[]>(`/api/catalog/${titleId}/sources`);
+  return data;
+}
+
+export async function fetchTitleTeams(titleId: number): Promise<TitleTeam[]> {
+  const { data } = await api.get<TitleTeam[]>(`/api/catalog/${titleId}/teams`);
   return data;
 }
 

@@ -9,8 +9,8 @@ from sqlalchemy.orm import selectinload
 from typing import Annotated, Optional, List
 
 from app.database.session import async_session, get_db
-from app.models.models import Title, Genre, Author, Chapter, LogicalChapter, SourceRelease, TitleRelation, is_local_title
-from app.schemas.schemas import ChapterSourceResponse, RelatedTitleListResponse, TitleResponse, TitleListResponse, TitleSourceResponse, ChapterResponse, TitleUpdate
+from app.models.models import Title, Genre, Author, Chapter, LogicalChapter, SourceRelease, Team, TitleRelation, is_local_title
+from app.schemas.schemas import ChapterSourceResponse, RelatedTitleListResponse, TitleResponse, TitleListResponse, TitleSourceResponse, TitleTeamResponse, ChapterResponse, TitleUpdate
 from app.services.mangadex_service import mangadex_service
 from app.services.chapter_listing import (
     redirect_url,
@@ -18,6 +18,7 @@ from app.services.chapter_listing import (
     stored_title_chapters,
 )
 from app.services.chapter_providers import chapter_provider_registry
+from app.services.storage import StorageBackend, absolute_media_url, get_storage
 from app.core.config import get_settings
 from app.services.redis_lock import redis_lock_manager
 from app.services.sync_service import SyncService
@@ -614,6 +615,39 @@ async def get_title_sources(title_id: int, db: AsyncSession = Depends(get_db)):
             chapters_count=len(logical_ids),
         ))
     return sorted(sources, key=lambda source: (source.language, -source.chapters_count, source.source_name.casefold()))
+
+
+@router.get("/{title_id}/teams", response_model=List[TitleTeamResponse])
+async def get_title_teams(
+    title_id: int,
+    db: AsyncSession = Depends(get_db),
+    storage: StorageBackend = Depends(get_storage),
+):
+    """The teams that put their own chapters on this title.
+
+    A team publishes here in exchange for being found, and until now nothing on
+    the page a reader actually lands on said who translated it or led anywhere
+    near the team's own page. The count is of releases, not logical chapters: it
+    is a measure of what this team did, not of how well the title is covered.
+    """
+    rows = (await db.execute(
+        select(Team, func.count(SourceRelease.id))
+        .join(SourceRelease, SourceRelease.team_id == Team.id)
+        .join(LogicalChapter, LogicalChapter.id == SourceRelease.logical_chapter_id)
+        .where(LogicalChapter.title_id == title_id, SourceRelease.is_available.is_(True))
+        .group_by(Team.id)
+        .order_by(func.count(SourceRelease.id).desc(), Team.name)
+    )).all()
+    return [
+        TitleTeamResponse(
+            slug=team.slug,
+            name=team.name,
+            avatar_url=absolute_media_url(team.avatar_url, storage),
+            is_verified=team.is_verified,
+            chapters_count=chapters_count,
+        )
+        for team, chapters_count in rows
+    ]
 
 
 @router.post("/{title_id}/chapters/sync")

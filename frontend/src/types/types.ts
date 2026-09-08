@@ -127,6 +127,21 @@ export interface Team {
   chapters_count: number;
 }
 
+/**
+ * A team whose own chapters sit on a title, as the title's page names it.
+ *
+ * Only teams hosting here. Every other source names its scanlator in a bare
+ * string with no page of ours behind it, and a name that does not lead anywhere
+ * is not what the team was promised.
+ */
+export interface TitleTeam {
+  slug: string;
+  name: string;
+  avatar_url: string | null;
+  is_verified: boolean;
+  chapters_count: number;
+}
+
 /** One hit from the outside metadata catalogue, for a title this site lacks. */
 export interface ExternalTitleCandidate {
   source: string;

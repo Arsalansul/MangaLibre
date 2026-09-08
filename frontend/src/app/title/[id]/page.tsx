@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Header } from "@/components/header";
 import { LocalizedTitle } from "@/components/localized-title";
-import { fetchTitle, fetchTitleChapters, fetchComments, fetchReviews } from "@/lib/api";
+import { fetchTitle, fetchTitleChapters, fetchTitleTeams, fetchComments, fetchReviews } from "@/lib/api";
 import { TYPE_LABELS, STATUS_LABELS } from "@/types/types";
 import { AddToLibraryButton } from "@/components/add-to-library-button";
 import { FavoriteButton } from "@/components/favorite-button";
@@ -9,6 +9,7 @@ import { TitleRating } from "@/components/title-rating";
 import { UiText } from "@/components/ui-text";
 import { UiMetadataValue } from "@/components/ui-metadata-value";
 import { TitleTabs } from "@/components/title-tabs";
+import { TitleTeams } from "@/components/title-teams";
 import { descriptionForDisplay } from "@/lib/title-description";
 import { maxChapterCount } from "@/lib/chapter-language";
 import styles from "./title-page.module.css";
@@ -17,9 +18,10 @@ export const dynamic = "force-dynamic";
 
 export default async function TitlePage({ params }: { params: { id: string } }) {
   const id = Number(params.id);
-  const [title, chapters, comments, reviews] = await Promise.all([
+  const [title, chapters, teams, comments, reviews] = await Promise.all([
     fetchTitle(id).catch(() => null),
     fetchTitleChapters(id).catch(() => []),
+    fetchTitleTeams(id).catch(() => []),
     fetchComments(id).catch(() => []),
     fetchReviews(id).catch(() => []),
   ]);
@@ -98,6 +100,11 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
               <AddToLibraryButton titleId={title.id} />
               <FavoriteButton titleId={title.id} />
             </div>
+
+            {/* Who translated it. Above the description because a reader
+                deciding whether to open a chapter cares who made it, and
+                because the team was promised readers would find them. */}
+            <TitleTeams teams={teams} />
 
             {/* Description */}
             {description && (
