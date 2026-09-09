@@ -11,6 +11,7 @@ from app.api import mwx as api
 from app.services.chapter_providers.mwx import MwxChapterProvider, MwxEngine, chapter_number, MANIFEST
 from app.services.mwx_transport import fetch_public, normalize_public_url, source_headers
 from app.vendor.mwx.engine import ParserError, apply_replace
+from app.services.mwx_catalog import title_names
 
 
 SPEC = {"parser": "yagami", "name": "Yagami", "language": "ru", "html_hosts": ["read.yagami.me"],
@@ -58,6 +59,15 @@ def test_yaoipoisk_reversed_chapter_identifier_is_recovered():
         {"link": "https://yaoipoisk.net/manga/honey-bear/chapter/45-4", "title": "Том 45 Глава 4"},
     ]})
     assert [(chapter.chapter_number, chapter.volume_number) for chapter in chapters] == [("45", "2")]
+
+
+def test_duplicate_matching_includes_mangadex_style_alternative_titles():
+    title = SimpleNamespace(
+        title="Primary",
+        localized_titles={"ru": "Основное"},
+        alt_titles=[{"en": "Honey Bear"}, {"ko": "허니 베어"}],
+    )
+    assert "honeybear" in title_names(title)
 
 
 @pytest.mark.parametrize("url", ["https://localhost/", "https://read.yagami.me.evil.test/a",

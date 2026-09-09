@@ -20,7 +20,9 @@ def normalized_name(value: str) -> str:
 
 
 def title_names(title: Title) -> set[str]:
-    values = [title.title, *(title.localized_titles or {}).values(), *(title.alt_titles or [])]
+    values = [title.title, *(title.localized_titles or {}).values()]
+    for alternative in title.alt_titles or []:
+        values.extend(alternative.values() if isinstance(alternative, dict) else [alternative])
     return {normalized_name(value) for value in values if isinstance(value, str) and normalized_name(value)}
 
 
