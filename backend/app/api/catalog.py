@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 from typing import Annotated, Optional, List
 
 from app.database.session import async_session, get_db
-from app.models.models import Title, Genre, Author, Chapter, LogicalChapter, SourceRelease, Team, TitleRelation, is_local_title
+from app.models.models import Title, Genre, Author, Chapter, LogicalChapter, SourceRelease, SourceTitleMapping, Team, TitleRelation, is_local_title
 from app.schemas.schemas import ChapterSourceResponse, RelatedTitleListResponse, TitleResponse, TitleListResponse, TitleSourceResponse, TitleTeamResponse, ChapterResponse, TitleUpdate
 from app.services.mangadex_service import mangadex_service
 from app.services.chapter_listing import (
@@ -94,9 +94,11 @@ async def _refresh_and_import_relations(title_id: int, mangadex_id: str) -> None
 
 
 # How long a chapter list may be served without asking the provider for more.
-# A scheduled job syncs everything anyway; this is only about a title someone is
-# looking at right now being a little fresher than the job left it.
+# MangaDex chapter lists are refreshed fairly often when a title is viewed.
 CHAPTER_REFRESH_INTERVAL = 600
+# MWX sites are slower and their chapter lists can be much larger. They are
+# refreshed only for a title a reader actually opens, once per 30 minutes.
+MWX_CHAPTER_REFRESH_INTERVAL = 30 * 60
 
 
 async def _refresh_chapters(title_id: int, db: AsyncSession) -> None:
@@ -119,6 +121,33 @@ async def _refresh_chapters_in_background(title_id: int) -> None:
     """The same refresh, after the response, on a session of its own."""
     async with async_session() as db:
         await _refresh_chapters(title_id, db)
+
+
+async def _refresh_mwx_chapters(title_id: int, db: AsyncSession) -> None:
+    if not await redis_lock_manager.claim(
+        f"mwx-chapter-refresh:{title_id}", ttl=MWX_CHAPTER_REFRESH_INTERVAL
+    ):
+        return
+    source_keys = (await db.execute(
+        select(SourceTitleMapping.source_key).where(
+            SourceTitleMapping.title_id == title_id,
+            SourceTitleMapping.source_key.like("mwx-%"),
+        )
+    )).scalars().all()
+    for source_key in source_keys:
+        try:
+            await SyncService(db).sync_title_chapters(title_id, source_key)
+        except Exception:
+            await db.rollback()
+            logger.warning(
+                "MWX chapter refresh failed for title_id=%s source=%s",
+                title_id, source_key, exc_info=True,
+            )
+
+
+async def _refresh_mwx_chapters_in_background(title_id: int) -> None:
+    async with async_session() as db:
+        await _refresh_mwx_chapters(title_id, db)
 
 
 @router.get("/", response_model=TitleListResponse)
@@ -545,12 +574,14 @@ async def get_title_chapters(
     )
     if chapters:
         background_tasks.add_task(_refresh_chapters_in_background, title_id)
+        background_tasks.add_task(_refresh_mwx_chapters_in_background, title_id)
         return chapters
 
     # An empty list is not an answer, so here the wait buys the reader something:
     # this is a title nobody has synced yet, and it is the one case where the
     # provider round trip is the difference between a page and a blank page.
     await _refresh_chapters(title_id, db)
+    await _refresh_mwx_chapters(title_id, db)
     return await stored_title_chapters(
         db,
         title_id,
