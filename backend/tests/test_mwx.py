@@ -40,6 +40,26 @@ def test_unknown_number_and_duplicate_numbers_fail_closed():
         ]})
 
 
+def test_yaoipoisk_reversed_chapter_identifier_is_recovered():
+    provider = MwxChapterProvider({
+        "parser": "yaoipoisk", "name": "YaoiPoisk", "language": "ru",
+        "html_hosts": ["yaoipoisk.net"], "image_hosts": ["static2.yaoipoisk.net"],
+        "enabled": True,
+    })
+    chapters = provider.chapters_from_metadata({"chapters": [{
+        "link": "https://yaoipoisk.net/manga/honey-bear/chapter/45-4",
+        "title": "Том 45 Глава 4",
+    }]})
+    assert chapters[0].chapter_number == "45"
+    assert chapters[0].volume_number is None
+
+    chapters = provider.chapters_from_metadata({"chapters": [
+        {"link": "https://yaoipoisk.net/manga/honey-bear/chapter/2-45", "title": "Том 2 Глава 45"},
+        {"link": "https://yaoipoisk.net/manga/honey-bear/chapter/45-4", "title": "Том 45 Глава 4"},
+    ]})
+    assert [(chapter.chapter_number, chapter.volume_number) for chapter in chapters] == [("45", "2")]
+
+
 @pytest.mark.parametrize("url", ["https://localhost/", "https://read.yagami.me.evil.test/a",
     "file:///etc/passwd", "https://u:p@read.yagami.me/", "https://read.yagami.me:8080/",
     "https://read.yagami.me\\@localhost/", "https://read.yagami.me/\n"])

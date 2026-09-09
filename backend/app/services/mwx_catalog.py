@@ -77,6 +77,15 @@ async def enrich_mwx_metadata(db, *, budget=300) -> dict:
             provider = chapter_provider_registry.get(candidate.source_key)
             metadata = await provider.get_metadata(candidate.source_title_id, include_chapters=False)
             snapshot = metadata_snapshot(provider, metadata)
+            mapping = await db.scalar(select(SourceTitleMapping).where(
+                SourceTitleMapping.source_key == candidate.source_key,
+                SourceTitleMapping.source_title_id == metadata["link"],
+            ))
+            if mapping is not None:
+                candidate.state, candidate.title_id, candidate.error = "imported", mapping.title_id, None
+                report["mapped_existing"] += 1
+                await db.commit()
+                continue
             matches = set().union(*(name_index.get(normalized_name(name), set()) for name in snapshot["alt_titles"]))
             if len(matches) > 1:
                 candidate.state, candidate.error = "ambiguous", "multiple exact title matches"
@@ -99,13 +108,8 @@ async def enrich_mwx_metadata(db, *, budget=300) -> dict:
                 report["created"] += 1
             else:
                 report["mapped_existing"] += 1
-            mapping = await db.scalar(select(SourceTitleMapping).where(
-                SourceTitleMapping.source_key == candidate.source_key,
-                SourceTitleMapping.source_title_id == metadata["link"],
-            ))
-            if mapping is None:
-                db.add(SourceTitleMapping(title_id=title.id, source_key=candidate.source_key,
-                    source_title_id=metadata["link"], confirmed=True, metadata_snapshot=snapshot))
+            db.add(SourceTitleMapping(title_id=title.id, source_key=candidate.source_key,
+                source_title_id=metadata["link"], confirmed=True, metadata_snapshot=snapshot))
             candidate.state, candidate.title_id, candidate.error = "imported", title.id, None
             for name in snapshot["genres"]:
                 genre_id = await get_or_create_genre(db, name)

@@ -16,7 +16,7 @@ from app.services.sync_service import SyncService
 
 
 async def run(args):
-    async with redis_lock_manager.lock("extra-chapter-provider-sync", ttl=300) as acquired:
+    async with redis_lock_manager.lock("mwx-catalog-sync", ttl=300) as acquired:
         if not acquired:
             raise SystemExit("MWX sync is already running")
         async with async_session() as db:

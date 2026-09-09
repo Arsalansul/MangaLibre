@@ -131,9 +131,28 @@ class MwxChapterProvider:
         chapters = metadata["chapters"]
         items = {}
         numbers = set()
+        yaoipoisk_regular_numbers = set()
+        if self.parser == "yaoipoisk":
+            for candidate in chapters:
+                path = urlsplit(candidate.get("link", "")).path
+                if not re.search(r"/chapter/([1-9][0-9]+)-([1-9])/?$", path):
+                    yaoipoisk_regular_numbers.add(chapter_number(candidate, single=len(chapters) == 1)[0])
         for item in chapters:
             url = normalize_public_url(item["link"], self.html_hosts)
             number, volume = chapter_number(item, single=len(chapters) == 1)
+            if self.parser == "yaoipoisk":
+                # YaoiPoisk has occasional reversed identifiers such as
+                # /chapter/45-4 rendered as "Том 45 Глава 4" between chapters
+                # 44 and 46. Treat the large first component as the chapter;
+                # otherwise it collides with the real chapter 4 and prevents
+                # the entire title from syncing.
+                reversed_id = re.search(r"/chapter/([1-9][0-9]+)-([1-9])/?$", urlsplit(url).path)
+                if reversed_id and number == reversed_id.group(2) and volume == reversed_id.group(1):
+                    if reversed_id.group(1) in yaoipoisk_regular_numbers:
+                        # The normal publication exists too; this is a corrupt
+                        # duplicate row from the source catalogue.
+                        continue
+                    number, volume = reversed_id.group(1), None
             if number in numbers and url not in items:
                 raise ParserError(f"Ambiguous chapter number {number}; source needs an adapter")
             items[url] = SourceChapter(source_id=url, chapter_number=number, volume_number=volume,

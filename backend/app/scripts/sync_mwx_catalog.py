@@ -9,18 +9,22 @@ import json
 
 from app.database.session import async_session
 from app.services.mwx_catalog import enrich_mwx_metadata, sync_mwx_catalog
+from app.services.redis_lock import redis_lock_manager
 
 
 async def run(args) -> None:
-    async with async_session() as db:
-        if args.metadata_only:
-            report = {"metadata": await enrich_mwx_metadata(db, budget=args.metadata_budget)}
-        else:
-            report = await sync_mwx_catalog(
-                db,
-                pages_per_source=args.pages_per_source,
-                metadata_budget=args.metadata_budget,
-            )
+    async with redis_lock_manager.lock("mwx-catalog-sync", ttl=300) as acquired:
+        if not acquired:
+            raise SystemExit("MWX catalogue sync is already running")
+        async with async_session() as db:
+            if args.metadata_only:
+                report = {"metadata": await enrich_mwx_metadata(db, budget=args.metadata_budget)}
+            else:
+                report = await sync_mwx_catalog(
+                    db,
+                    pages_per_source=args.pages_per_source,
+                    metadata_budget=args.metadata_budget,
+                )
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
