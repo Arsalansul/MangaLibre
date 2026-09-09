@@ -1,0 +1,50 @@
+# MWX chapter sources
+
+MWX sources implement the same `ChapterProvider` contract as Nyora. Each enabled
+source is registered under `mwx-<parser>`, its releases are stored in
+`SourceRelease`, and it appears in the title source picker whenever that title
+has readable releases from the source. Page URLs are returned through
+`/api/catalog/release/{id}/pages` and proxied by signed `/api/mwx/images/{token}`
+links; page bytes are not persisted locally.
+
+The enabled allowlist is `backend/app/vendor/mwx/sources.json`. It contains exact
+HTML and image hosts discovered during an end-to-end check. The proxy also rejects
+private DNS results, credentials in URLs, unexpected media types, responses over
+20 MiB and unsigned or expired links. Parser cookies, authorization and API keys
+are removed and never forwarded.
+
+## Current result
+
+Seventeen sources passed metadata, chapter numbering, source-picker API, page
+extraction, and real proxy downloads for the first, middle and last sample page:
+
+- Hentai2Read, Manga-shi, MangaHere, MangaKatana, MangaLib, MangaNato;
+- MangaPoisk, Manga Geko, MangaTown, Rawkuma, SeiManga, UniComics;
+- WaManga, Weeb Central, Yagami, YaoiLib and YaoiPoisk.
+
+MangaBuff is a separate provider and passed all 13 pages of its pilot chapter.
+
+Disabled after live checks:
+
+- `mangahub_cc`: initially passed, but repeated TLS handshake timeouts made the
+  final proxy verification unreliable. Its stored releases remain hidden until
+  the source is re-enabled and the backend restarts.
+- `baozimh`: image CDN fails its TLS handshake.
+- `mangachan`: returned bytes that were not a valid image.
+- `mangafox`: current page parser found no images.
+- Five ranobe/novel parsers return text or FB2 and need a text-reader provider.
+
+Other supplied parsers that failed current metadata/chapter checks remain disabled.
+
+## Maintenance
+
+Run the bounded source sweep without database writes:
+
+```sh
+python -m app.scripts.vet_mwx_sources --source SOURCE
+```
+
+Preview/import one enabled source using `import_mwx_title`; existing matches must
+be explicitly supplied with `--title-id`. New same-name works require each reviewed
+collision as `--distinct-from-title-id`. Regular chapter refresh is handled by the
+existing extra-provider scheduler. Automatic MWX metadata refresh is not included.

@@ -1,0 +1,166 @@
+"""One provider instance per explicitly verified MWX source."""
+from __future__ import annotations
+
+import asyncio
+import html
+import json
+import re
+import time
+from decimal import Decimal
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+from jose import jwt
+
+from app.core.config import get_settings
+from app.services.chapter_providers.base import ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter
+from app.services.mwx_transport import fetch_public, normalize_public_url, source_headers
+from app.vendor.mwx.engine import Engine, ParserError, load_source
+
+PARSER_DIR = Path(__file__).resolve().parents[2] / "vendor" / "mwx" / "parsers"
+MANIFEST = PARSER_DIR.parent / "sources.json"
+
+
+def plain(value: str) -> str:
+    return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", value or "")).split())
+
+
+def chapter_number(item: dict, *, single: bool = False) -> tuple[str, str | None]:
+    label = plain(item.get("title", ""))
+    number_pattern = r"([0-9]+(?:[.,][0-9]+)?)"
+    # /c180.2/ is authoritative even if its subtitle mentions "Betsubara #7".
+    match = re.search(r"/c" + number_pattern + r"(?:/|$)", urlsplit(item.get("link", "")).path)
+    if not match:
+        match = re.search(r"(?:chapters?|chap\.?|ch\.?|глава|выпуск|эпизод|episode|#)\s*:?\s*" + number_pattern, label, re.I)
+    if not match:
+        match = re.search(r"第\s*" + number_pattern + r"\s*[話话回章]", label)
+    if not match:
+        match = re.match(r"^" + number_pattern + r"(?:\s|[.:\-]|$)", label)
+    if not match:
+        if single and re.search(r"one.?shot|сингл", label, re.I):
+            return "oneshot", None
+        raise ParserError(f"Cannot determine actual chapter number: {label[:100]}")
+    number = format(Decimal(match.group(1).replace(",", ".")).normalize(), "f")
+    volume = re.search(r"(?:volume|vol\.?|том)\s*:?\s*" + number_pattern, label, re.I)
+    return number, volume.group(1).replace(",", ".") if volume else None
+
+
+class MwxEngine(Engine):
+    def __init__(self, parser: str, *, hosts: frozenset[str] | None, timeout=20):
+        super().__init__(load_source(parser, PARSER_DIR), timeout=timeout,
+                         max_iterator_pages=100, allow_sensitive_headers=False)
+        self.parser = parser
+        self.hosts = hosts
+        self.visited: set[str] = set()
+        # A few image hosts occasionally drop a TLS handshake. Retry connection
+        # setup only; application errors and parser failures still surface.
+        self.client = httpx.Client(timeout=httpx.Timeout(timeout, connect=30), follow_redirects=False,
+                                   transport=httpx.HTTPTransport(retries=2))
+
+    def fetch(self, url, section=None):
+        try:
+            data, final, _ = fetch_public(self.client, url, hosts=self.hosts,
+                                         headers=source_headers(self.source.data, section), visited=self.visited)
+        except httpx.HTTPStatusError as exc:
+            if (self.parser == "manga-shi" and exc.response.status_code == 404
+                    and "/chapters/" in url and re.search(r"[?&]page=(?:[2-9]|[1-9][0-9]+)(?:&|$)", url)):
+                return "", url
+            raise
+        return data.decode(self.source.data.get("encoding") or "utf-8", errors="replace"), final
+
+    def chapter(self, url):
+        if self.parser != "unicomics":
+            return super().chapter(url)
+        text, final = self.fetch(url, self.source.data["chapter_complete"])
+        paginator = re.search(r'new Paginator\("paginator1",\s*(\d+),\s*\d+,\s*\d+,\s*"([^"]+)"', text)
+        if not paginator or not 1 <= int(paginator.group(1)) <= 500:
+            raise ParserError("Invalid UniComics page count")
+        from urllib.parse import urljoin
+        from app.vendor.mwx.engine import get_string
+        section = self.source.data["page_complete"]
+        pages = []
+        for index in range(1, int(paginator.group(1)) + 1):
+            page, base = (text, final) if index == 1 else self.fetch(urljoin(final, paginator.group(2)) + str(index), section)
+            image = get_string(page, section["image"])
+            if not image:
+                raise ParserError(f"UniComics page {index} has no image")
+            pages.append(urljoin(base, image))
+        return pages
+
+    def close(self):
+        self.client.close()
+
+
+class MwxChapterProvider:
+    def __init__(self, spec: dict):
+        self.spec = spec
+        self.parser = spec["parser"]
+        self.key = "mwx-" + self.parser
+        self.name = spec["name"]
+        self.language = spec["language"]
+        self.html_hosts = frozenset(spec["html_hosts"])
+        self.image_hosts = frozenset(spec["image_hosts"])
+        self.capabilities = ProviderCapabilities(provides_pages=True, allows_embedding=False,
+            allows_proxying=True, supported_languages=frozenset({self.language}), chapter_page_size=None)
+        self._limit = asyncio.Semaphore(2)
+
+    def _run(self, operation, url):
+        engine = MwxEngine(self.parser, hosts=self.html_hosts)
+        try:
+            return getattr(engine, operation)(normalize_public_url(url, self.html_hosts))
+        finally:
+            engine.close()
+
+    async def get_metadata(self, url):
+        async with self._limit:
+            return await asyncio.to_thread(self._run, "manga", url)
+
+    def chapters_from_metadata(self, metadata):
+        chapters = metadata["chapters"]
+        items = {}
+        numbers = set()
+        for item in chapters:
+            url = normalize_public_url(item["link"], self.html_hosts)
+            number, volume = chapter_number(item, single=len(chapters) == 1)
+            if number in numbers and url not in items:
+                raise ParserError(f"Ambiguous chapter number {number}; source needs an adapter")
+            items[url] = SourceChapter(source_id=url, chapter_number=number, volume_number=volume,
+                language=self.language, title=plain(item.get("title", "")), pages_count=1)
+            numbers.add(number)
+        return tuple(items.values())
+
+    async def get_chapters(self, source_title_id, *, languages, limit=100, offset=0):
+        if languages and self.language not in languages:
+            return ChapterBatch((), 0)
+        items = self.chapters_from_metadata(await self.get_metadata(source_title_id))
+        return ChapterBatch(items[offset:offset + limit], len(items))
+
+    async def get_pages(self, source_chapter_id):
+        async with self._limit:
+            pages = await asyncio.to_thread(self._run, "chapter", source_chapter_id)
+        return ChapterPages(source_chapter_id, tuple(self.image_url(url, source_chapter_id) for url in pages))
+
+    def image_url(self, url, chapter_url):
+        url = normalize_public_url(url, self.image_hosts)
+        chapter_url = normalize_public_url(chapter_url, self.html_hosts)
+        settings = get_settings()
+        token = jwt.encode({"url": url, "chapter": chapter_url, "source": self.key,
+            "aud": "mwx-image", "exp": int(time.time()) + 3600}, settings.SECRET_KEY, algorithm="HS256")
+        parts = urlsplit(settings.NYORA_IMAGE_PUBLIC_URL)
+        origin = f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""
+        return f"{origin}/api/mwx/images/{token}"
+
+    def fetch_image(self, url, chapter_url):
+        normalize_public_url(chapter_url, self.html_hosts)
+        config = load_source(self.parser, PARSER_DIR).data
+        headers = source_headers(config, config.get("chapter_complete"))
+        with httpx.Client(timeout=30, follow_redirects=False) as client:
+            return fetch_public(client, url, hosts=self.image_hosts, headers=headers, image=True)
+
+    async def close(self):
+        pass
+
+
+def build_mwx_providers():
+    return tuple(MwxChapterProvider(spec) for spec in json.loads(MANIFEST.read_text("utf-8")) if spec.get("enabled"))

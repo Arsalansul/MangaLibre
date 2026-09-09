@@ -9,6 +9,8 @@ from app.services.chapter_providers.base import (
     TitleSearchProvider,
 )
 from app.services.chapter_providers.local import LocalChapterProvider
+from app.services.chapter_providers.mangabuff import MangabuffChapterProvider
+from app.services.chapter_providers.mwx import build_mwx_providers
 from app.services.chapter_providers.mangadex import MangaDexChapterProvider
 from app.services.chapter_providers.mangapdf import MangaPdfChapterProvider
 from app.services.chapter_providers.nyora import (
@@ -25,6 +27,9 @@ chapter_provider_registry.register(MangaDexChapterProvider())
 # Always registered, credentials or not: without it every already uploaded
 # chapter would quietly stop being served (see registered_capabilities).
 chapter_provider_registry.register(LocalChapterProvider())
+chapter_provider_registry.register(MangabuffChapterProvider())
+for mwx_provider in build_mwx_providers():
+    chapter_provider_registry.register(mwx_provider)
 chapter_provider_registry.register(MangaPdfChapterProvider(
     base_url=settings.MANGAPDF_API_URL,
     timeout=settings.MANGAPDF_TIMEOUT_SECONDS,

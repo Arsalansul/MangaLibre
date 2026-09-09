@@ -430,7 +430,12 @@ async def get_source_release_pages(release_id: int, db: AsyncSession = Depends(g
     except LookupError as exc:
         # Stored by a source this build no longer registers: nothing can read it.
         raise HTTPException(status_code=404, detail="Глава не найдена") from exc
-    chapter_pages = await provider.get_pages(release.source_chapter_id)
+    try:
+        chapter_pages = await provider.get_pages(release.source_chapter_id)
+    except (httpx.HTTPError, ValueError, OSError) as exc:
+        logger.warning("Chapter page provider failed for release_id=%s source=%s",
+                       release.id, release.source_key, exc_info=True)
+        raise HTTPException(status_code=502, detail="Источник страниц временно недоступен") from exc
     pages = list(chapter_pages.pages)
     return {"pages": pages, "total": len(pages), "chapter_id": str(release.id)}
 

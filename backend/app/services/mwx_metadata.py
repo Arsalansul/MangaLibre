@@ -1,0 +1,110 @@
+"""Conflict-safe metadata refresh for titles imported from MWX sources."""
+
+import re
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+
+from app.models.models import Genre, SourceTitleMapping, Title, TitleGenre, is_local_title
+from app.services.chapter_providers import chapter_provider_registry
+from app.services.chapter_providers.mangabuff import MangabuffChapterProvider
+from app.services.chapter_providers.mwx import MwxChapterProvider, plain
+from app.services.genres import get_or_create_genre
+
+
+def is_mwx_provider(provider) -> bool:
+    return isinstance(provider, (MwxChapterProvider, MangabuffChapterProvider))
+
+
+def metadata_snapshot(provider, metadata: dict) -> dict:
+    raw_title = plain(metadata.get("title", "")).strip(" |")
+    raw_title = re.sub(r"\s*\[Doujinshi\]$", "", raw_title, flags=re.I)
+    names = [raw_title, *re.split(r"\s*[|]\s*|\s+/\s+", raw_title)]
+    names += re.findall(r"\(([^)]+)\)", raw_title)
+    if "(" in raw_title:
+        names.append(raw_title.split("(", 1)[0].strip())
+    names += list(metadata.get("alt_titles", []))
+    names = list(dict.fromkeys(plain(name) for name in names if plain(name)))
+    primary = names[0] if names else raw_title
+    status = {"complete": "completed", "single": "completed"}.get(
+        metadata.get("status"), metadata.get("status") or None
+    )
+    language = getattr(provider, "language", None) or next(iter(provider.capabilities.supported_languages))
+    return {
+        "title": primary,
+        "language": language,
+        "localized_title": primary,
+        "alt_titles": names,
+        "description": plain(metadata.get("summary", "")) or None,
+        "cover_image": metadata.get("cover") or None,
+        "status": status,
+        "is_adult": bool(metadata.get("is_mature", False) or getattr(provider, "spec", {}).get("adult", False)),
+        "genres": list(dict.fromkeys(plain(name) for name in metadata.get("genres", []) if plain(name))),
+    }
+
+
+def apply_snapshot(title: Title, previous: dict | None, current: dict) -> None:
+    """Apply source values without replacing fields edited after the last pass."""
+    for field in ("title", "description", "cover_image", "status"):
+        value = current.get(field)
+        if value in (None, ""):
+            continue
+        old_value = previous.get(field) if previous else None
+        existing = getattr(title, field)
+        if existing in (None, "") or (previous is not None and existing == old_value):
+            setattr(title, field, value)
+
+    language = current["language"]
+    localized = dict(title.localized_titles or {})
+    old_localized = previous.get("localized_title") if previous else None
+    if not localized.get(language) or (
+        previous is not None and localized.get(language) == old_localized
+    ):
+        localized[language] = current["localized_title"]
+    title.localized_titles = localized
+
+    title.alt_titles = list(dict.fromkeys([*(title.alt_titles or []), *current["alt_titles"]]))
+    # Mature content must never become less restricted because of a stale edit.
+    if current["is_adult"]:
+        title.is_adult = True
+    elif previous is not None and title.is_adult == previous.get("is_adult"):
+        title.is_adult = False
+
+
+async def refresh_mwx_metadata(db) -> dict:
+    mappings = (await db.execute(
+        select(SourceTitleMapping)
+        .join(Title)
+        .options(selectinload(SourceTitleMapping.title).selectinload(Title.genres))
+    )).scalars().all()
+    report = {"updated": 0, "skipped_external": 0, "failed": []}
+    for mapping in mappings:
+        try:
+            provider = chapter_provider_registry.get(mapping.source_key)
+        except LookupError:
+            continue
+        if not is_mwx_provider(provider):
+            continue
+        if not is_local_title(mapping.title.mangadex_id):
+            report["skipped_external"] += 1
+            continue
+        try:
+            metadata = await provider.get_metadata(mapping.source_title_id)
+            snapshot = metadata_snapshot(provider, metadata)
+            apply_snapshot(mapping.title, mapping.metadata_snapshot, snapshot)
+            existing_genre_ids = {genre.id for genre in mapping.title.genres}
+            for name in snapshot["genres"]:
+                genre = await db.scalar(select(Genre).where(Genre.name == name))
+                genre_id = genre.id if genre else await get_or_create_genre(db, name)
+                if genre_id not in existing_genre_ids:
+                    db.add(TitleGenre(title_id=mapping.title_id, genre_id=genre_id))
+                    existing_genre_ids.add(genre_id)
+            mapping.metadata_snapshot = snapshot
+            mapping.metadata_refreshed_at = datetime.now(timezone.utc)
+            await db.commit()
+            report["updated"] += 1
+        except Exception as exc:
+            await db.rollback()
+            report["failed"].append({"source": mapping.source_key, "title_id": mapping.title_id, "error": str(exc)})
+    return report

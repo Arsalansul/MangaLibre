@@ -93,6 +93,10 @@ class SourceTitleMapping(Base):
     source_key = Column(String, nullable=False, index=True)
     source_title_id = Column(String, nullable=False)
     confirmed = Column(Boolean, nullable=False, default=True, server_default="true")
+    # Last metadata seen from this source.  Refreshes only overwrite fields
+    # that still equal this snapshot, which preserves later editorial edits.
+    metadata_snapshot = Column(JSON, nullable=True)
+    metadata_refreshed_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 

@@ -1,0 +1,56 @@
+from types import SimpleNamespace
+
+from app.services.mwx_metadata import apply_snapshot
+
+
+def title(**overrides):
+    values = {
+        "title": "Old source title", "description": "Old description",
+        "cover_image": "old.jpg", "status": "ongoing",
+        "localized_titles": {"ru": "Old source title"},
+        "alt_titles": ["Existing alias"], "is_adult": False,
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def snapshot(**overrides):
+    values = {
+        "title": "New source title", "description": "New description",
+        "cover_image": "new.jpg", "status": "completed", "language": "ru",
+        "localized_title": "New source title", "alt_titles": ["New alias"],
+        "is_adult": False, "genres": [],
+    }
+    values.update(overrides)
+    return values
+
+
+def test_refresh_updates_fields_still_owned_by_source():
+    item = title()
+    previous = snapshot(title="Old source title", description="Old description",
+                        cover_image="old.jpg", status="ongoing",
+                        localized_title="Old source title")
+    apply_snapshot(item, previous, snapshot())
+    assert item.title == "New source title"
+    assert item.description == "New description"
+    assert item.localized_titles["ru"] == "New source title"
+    assert item.alt_titles == ["Existing alias", "New alias"]
+
+
+def test_refresh_preserves_manual_edits():
+    item = title(title="Editorial title", description="Editorial description",
+                 localized_titles={"ru": "Редакторское название"})
+    previous = snapshot(title="Old source title", description="Old description",
+                        localized_title="Old source title")
+    apply_snapshot(item, previous, snapshot())
+    assert item.title == "Editorial title"
+    assert item.description == "Editorial description"
+    assert item.localized_titles["ru"] == "Редакторское название"
+
+
+def test_first_refresh_only_fills_empty_fields():
+    item = title(description=None, cover_image=None)
+    apply_snapshot(item, None, snapshot())
+    assert item.title == "Old source title"
+    assert item.description == "New description"
+    assert item.cover_image == "new.jpg"

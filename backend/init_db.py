@@ -46,6 +46,12 @@ async def create_tables():
             "chapter_counts_by_language JSON NOT NULL DEFAULT '{}'::json"
         ))
         await conn.execute(text(
+            "ALTER TABLE source_title_mappings ADD COLUMN IF NOT EXISTS metadata_snapshot JSON"
+        ))
+        await conn.execute(text(
+            "ALTER TABLE source_title_mappings ADD COLUMN IF NOT EXISTS metadata_refreshed_at TIMESTAMPTZ"
+        ))
+        await conn.execute(text(
             "ALTER TABLE user_library ADD COLUMN IF NOT EXISTS "
             "reading_language VARCHAR NOT NULL DEFAULT 'ru'"
         ))
@@ -77,10 +83,17 @@ async def create_tables():
         await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS is_spoiler BOOLEAN NOT NULL DEFAULT false"))
         await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false"))
         await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ"))
+        # Older startup code treated synthetic local IDs as MangaDex IDs,
+        # producing a broken source option and guaranteed upstream 404s.
+        await conn.execute(text("""
+            DELETE FROM source_title_mappings
+            WHERE source_key = 'mangadex' AND source_title_id LIKE 'local:%'
+        """))
         await conn.execute(text("""
             INSERT INTO source_title_mappings (title_id, source_key, source_title_id, confirmed)
             SELECT id, 'mangadex', mangadex_id, true
             FROM titles
+            WHERE mangadex_id NOT LIKE 'local:%'
             ON CONFLICT (source_key, source_title_id) DO NOTHING
         """))
         # Volume left the logical-chapter identity (see migration b58d0e2c4f13).

@@ -8,11 +8,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import and_, func, select
 
 from app.core.config import get_settings
+from app.api import mangabuff
+from app.api import mwx
 from app.api import catalog, search, users, library, ratings, social, reviews, admin, recommendations, nyora, teams, uploads
 from app.database.session import async_session
 from app.services.sync_service import SyncService
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.redis_lock import redis_lock_manager
+from app.services.mwx_metadata import refresh_mwx_metadata
 from app.models.models import LogicalChapter, SourceRelease, SourceTitleMapping
 
 settings = get_settings()
@@ -78,6 +81,8 @@ async def sync_extra_chapter_providers_job() -> None:
             hours=settings.EXTRA_PROVIDER_SYNC_INTERVAL_HOURS
         )
         async with async_session() as db:
+            metadata_report = await refresh_mwx_metadata(db)
+            logger.info("MWX metadata refresh finished: %s", metadata_report)
             mappings = (await db.execute(
                 select(
                     SourceTitleMapping.title_id,
@@ -199,6 +204,8 @@ app.include_router(social.router, prefix="/api/social", tags=["social"])
 app.include_router(reviews.router, prefix="/api/social", tags=["reviews"])
 app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
 app.include_router(nyora.router, prefix="/api/nyora", tags=["nyora"])
+app.include_router(mangabuff.router, prefix="/api/mangabuff", tags=["mangabuff"])
+app.include_router(mwx.router, prefix="/api/mwx", tags=["mwx"])
 app.include_router(teams.router, prefix="/api/teams", tags=["teams"])
 app.include_router(uploads.router, prefix="/api/uploads", tags=["uploads"])
 

@@ -1,0 +1,159 @@
+import json
+from io import BytesIO
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from PIL import Image
+
+from app.api import mwx as api
+from app.services.chapter_providers.mwx import MwxChapterProvider, MwxEngine, chapter_number, MANIFEST
+from app.services.mwx_transport import fetch_public, normalize_public_url, source_headers
+from app.vendor.mwx.engine import ParserError, apply_replace
+
+
+SPEC = {"parser": "yagami", "name": "Yagami", "language": "ru", "html_hosts": ["read.yagami.me"],
+        "image_hosts": ["read.yagami.me"], "enabled": True}
+
+
+@pytest.mark.parametrize("label,url,number,volume", [
+    ("Том: 3 Глава:101", "https://example.org/chapter", "101", "3"),
+    ("Chapters 105 eng li", "https://example.org/chapter", "105", None),
+    ("Vol.01 Ch.001 Lucy", "https://example.org/chapter", "1", "01"),
+    ("Shokugeki no Soma 180.2 Betsubara #7", "https://example.org/manga/x/c180.2/", "180.2", None),
+    ("第 23 話", "https://example.org/chapter", "23", None),
+    ("7.50 - bonus", "https://example.org/chapter", "7.5", None),
+])
+def test_actual_chapter_numbers(label, url, number, volume):
+    assert chapter_number({"title": label, "link": url}) == (number, volume)
+
+
+def test_unknown_number_and_duplicate_numbers_fail_closed():
+    with pytest.raises(ParserError):
+        chapter_number({"title": "Extra", "link": "https://example.org/opaque"})
+    provider = MwxChapterProvider(SPEC)
+    with pytest.raises(ParserError):
+        provider.chapters_from_metadata({"chapters": [
+            {"title": "Глава 1", "link": "https://read.yagami.me/one"},
+            {"title": "Глава 1", "link": "https://read.yagami.me/two"},
+        ]})
+
+
+@pytest.mark.parametrize("url", ["https://localhost/", "https://read.yagami.me.evil.test/a",
+    "file:///etc/passwd", "https://u:p@read.yagami.me/", "https://read.yagami.me:8080/",
+    "https://read.yagami.me\\@localhost/", "https://read.yagami.me/\n"])
+def test_hosts_are_exact_and_urls_restricted(url):
+    with pytest.raises(ValueError):
+        normalize_public_url(url, frozenset(SPEC["html_hosts"]))
+
+
+def test_legacy_http_is_upgraded():
+    assert normalize_public_url("http://read.yagami.me/a", frozenset(SPEC["html_hosts"])) == "https://read.yagami.me/a"
+
+
+def png():
+    out = BytesIO()
+    Image.new("RGB", (2, 3)).save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_octet_stream_is_validated_and_gets_real_mime(monkeypatch):
+    monkeypatch.setattr("app.services.mwx_transport.check_public_dns", lambda url: None)
+    with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200,
+        headers={"content-type": "application/octet-stream"}, content=png()))) as client:
+        data, url, mime = fetch_public(client, "https://read.yagami.me/a", hosts=frozenset(SPEC["image_hosts"]), headers={}, image=True)
+    assert mime == "image/png"
+    assert data == png()
+
+
+def test_redirect_to_other_host_is_never_requested(monkeypatch):
+    monkeypatch.setattr("app.services.mwx_transport.check_public_dns", lambda url: None)
+    calls = []
+    def upstream(request):
+        calls.append(str(request.url))
+        return httpx.Response(302, headers={"location": "https://127.0.0.1/private"})
+    with httpx.Client(transport=httpx.MockTransport(upstream)) as client:
+        with pytest.raises(ValueError):
+            fetch_public(client, "https://read.yagami.me/a", hosts=frozenset(SPEC["image_hosts"]), headers={})
+    assert calls == ["https://read.yagami.me/a"]
+
+
+def test_private_dns_is_rejected(monkeypatch):
+    from app.services.mwx_transport import check_public_dns
+    monkeypatch.setattr("socket.getaddrinfo", lambda *args, **kwargs: [(2, 1, 6, "", ("127.0.0.1", 443))])
+    with pytest.raises(ValueError):
+        check_public_dns("https://read.yagami.me/a")
+
+
+def test_parser_credentials_are_never_sent():
+    headers = source_headers({"host": "https://source.test"}, {"headers": {
+        "Cookie": "private", "Authorization": "Bearer private", "X-Api-Key": "private",
+        "Referer": "%%url%%", "Site-Id": "1", "User-Agent": "MangaWatcherX",
+    }})
+    assert "cookie" not in headers and "authorization" not in headers and "x-api-key" not in headers
+    assert headers["referer"] == "https://source.test"
+
+
+def test_unicode_escapes_are_decoded_without_mojibake():
+    assert apply_replace(r"\u041c\u0430\u0434\u0430\u0440\u0430", {"clear_escape": True}) == "Мадара"
+
+
+def test_secondary_page_variables_and_pagination(monkeypatch):
+    from app.vendor.mwx.engine import Engine, Source
+    from pathlib import Path
+    config = {"host": "https://site.test", "manga_complete": {
+        "title": {"token1": "<title>", "token2": "</title>"},
+        "chapters_from_page": {"token1": "feed=", "token2": ";",
+                               "next": {"token1": "next=", "token2": ";"}},
+        "add_chapter": {"next": "item:", "link": {"token1": "[", "token2": "]",
+            "replace": {"prefix": "%%host%%%%path%%/"}}, "title": {"token1": "{", "token2": "}"}}}}
+    pages = {"https://site.test/title": "<title>Title</title>feed=https://api.test/chapters;",
+             "https://api.test/chapters": "item:[one]{Chapter 1}next=https://api.test/more;",
+             "https://api.test/more": "item:[two]{Chapter 2}"}
+    engine = Engine(Source(Path("test.json"), config))
+    monkeypatch.setattr(engine, "fetch", lambda url, section=None: (pages[url], url))
+    metadata = engine.manga("https://site.test/title")
+    assert [c["link"] for c in metadata["chapters"]] == ["https://api.test/chapters/one", "https://api.test/more/two"]
+
+
+def test_unicomics_expands_all_pages(monkeypatch):
+    engine = MwxEngine("unicomics", hosts=frozenset({"unicomics.ru"}))
+    calls = []
+    def fetch(url, section=None):
+        calls.append(url)
+        index = "1" if url.endswith("test") else url.rsplit("/", 1)[1]
+        return ('new Paginator("paginator1", 3, 20, 1, "/comics/online/test/");'
+                + f'<img id="image" src="https://ii1.unicomics.ru/{index}.jpg">', url)
+    monkeypatch.setattr(engine, "fetch", fetch)
+    try:
+        assert len(engine.chapter("https://unicomics.ru/comics/online/test")) == 3
+        assert calls[-1].endswith("/3")
+    finally:
+        engine.close()
+
+
+@pytest.mark.asyncio
+async def test_proxy_routes_to_signed_source_and_rejects_bad_token(monkeypatch):
+    provider = MwxChapterProvider(SPEC)
+    monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
+    monkeypatch.setattr(provider, "fetch_image", lambda url, chapter: (png(), url, "image/png"))
+    app = FastAPI()
+    app.include_router(api.router)
+    token = provider.image_url("https://read.yagami.me/a.png", "https://read.yagami.me/chapter").rsplit("/",1)[1]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get("/images/" + token)).content == png()
+        assert (await client.get("/images/invalid")).status_code == 404
+
+
+def test_manifest_enables_only_complete_source_specs():
+    for spec in json.loads(MANIFEST.read_text("utf-8")):
+        if spec["enabled"]:
+            assert spec["html_hosts"] and spec["image_hosts"] and spec["language"]
+            assert all("*" not in host for host in spec["html_hosts"] + spec["image_hosts"])
+
+
+def test_duplicate_genre_labels_normalize_to_one_slug():
+    from app.services.genres import genre_slug
+    labels = ["Action / Adventure", "Action - Adventure"]
+    assert len({genre_slug(label) for label in labels}) == 1

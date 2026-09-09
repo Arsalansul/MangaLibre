@@ -1,0 +1,241 @@
+[
+  {
+    "parser": "hentai2read",
+    "name": "Hentai2Read",
+    "language": "en",
+    "html_hosts": [
+      "hentai2read.com"
+    ],
+    "image_hosts": [
+      "static.hentai.direct"
+    ],
+    "enabled": true,
+    "test_url": "https://hentai2read.com/amayaka_shishou/",
+    "adult": true
+  },
+  {
+    "parser": "manga-shi",
+    "name": "Manga-shi",
+    "language": "ru",
+    "html_hosts": [
+      "manga-shi.org"
+    ],
+    "image_hosts": [
+      "manga-shi.org"
+    ],
+    "enabled": true,
+    "test_url": "https://manga-shi.org/manga/in-the-dungeon-with-my-childhood-friend/",
+    "adult": false
+  },
+  {
+    "parser": "mangahere",
+    "name": "MangaHere",
+    "language": "en",
+    "html_hosts": [
+      "m.mangahere.cc",
+      "www.mangahere.cc"
+    ],
+    "image_hosts": [
+      "zjcdn.mangahere.org"
+    ],
+    "enabled": true,
+    "test_url": "https://www.mangahere.cc/manga/solo_leveling/",
+    "adult": false
+  },
+  {
+    "parser": "mangakatana",
+    "name": "MangaKatana",
+    "language": "en",
+    "html_hosts": [
+      "mangakatana.com"
+    ],
+    "image_hosts": [
+      "i1.mangakatana.com"
+    ],
+    "enabled": true,
+    "test_url": "https://mangakatana.com/manga/fechippuru-our-innocent-love.21962",
+    "adult": false
+  },
+  {
+    "parser": "mangalib",
+    "name": "MangaLib",
+    "language": "ru",
+    "html_hosts": [
+      "api.cdnlibs.org"
+    ],
+    "image_hosts": [
+      "img3.cdnlibs.org"
+    ],
+    "enabled": true,
+    "test_url": "https://api.cdnlibs.org/api/manga/144736--madara/?&fields[]=genres&fields[]=tags&fields[]=authors&fields[]=summary&",
+    "adult": false
+  },
+  {
+    "parser": "manganelo",
+    "name": "MangaNato",
+    "language": "en",
+    "html_hosts": [
+      "www.manganato.gg"
+    ],
+    "image_hosts": [
+      "img-r1.2xstorage.com"
+    ],
+    "enabled": true,
+    "test_url": "https://www.manganato.gg/manga/martial-peak",
+    "adult": false
+  },
+  {
+    "parser": "mangapoisk",
+    "name": "MangaPoisk",
+    "language": "ru",
+    "html_hosts": [
+      "mangapoisk.me"
+    ],
+    "image_hosts": [
+      "static2.mangapoisk.me"
+    ],
+    "enabled": true,
+    "test_url": "https://mangapoisk.me/manga/the-solo-leveling-ragnarok-abs3boq",
+    "adult": false
+  },
+  {
+    "parser": "mangarawclub",
+    "name": "Manga Geko",
+    "language": "en",
+    "html_hosts": [
+      "www.mgeko.cc"
+    ],
+    "image_hosts": [
+      "imgsrv5.com"
+    ],
+    "enabled": true,
+    "test_url": "https://www.mgeko.cc/manga/miracle-hero/",
+    "adult": false
+  },
+  {
+    "parser": "mangatown",
+    "name": "MangaTown",
+    "language": "en",
+    "html_hosts": [
+      "www.mangatown.com"
+    ],
+    "image_hosts": [
+      "zjcdn.mangahere.org"
+    ],
+    "enabled": true,
+    "test_url": "https://www.mangatown.com/manga/shokugeki_no_soma/",
+    "adult": false
+  },
+  {
+    "parser": "rawkuma",
+    "name": "Rawkuma",
+    "language": "ja",
+    "html_hosts": [
+      "rawkuma.net"
+    ],
+    "image_hosts": [
+      "rcdn.kyut.dev"
+    ],
+    "enabled": true,
+    "test_url": "https://rawkuma.net/manga/destiny-lovers/",
+    "adult": false
+  },
+  {
+    "parser": "seimanga",
+    "name": "SeiManga",
+    "language": "ru",
+    "html_hosts": [
+      "1.seimanga.me"
+    ],
+    "image_hosts": [
+      "sei.one-way.work"
+    ],
+    "enabled": true,
+    "test_url": "https://1.seimanga.me/jelanie_diavola",
+    "adult": false
+  },
+  {
+    "parser": "unicomics",
+    "name": "UniComics",
+    "language": "ru",
+    "html_hosts": [
+      "unicomics.ru"
+    ],
+    "image_hosts": [
+      "ii1.unicomics.ru"
+    ],
+    "enabled": true,
+    "test_url": "https://unicomics.ru/comics/series/100-bullets",
+    "adult": false
+  },
+  {
+    "parser": "wamanga",
+    "name": "WaManga",
+    "language": "ru",
+    "html_hosts": [
+      "wamanga.ru"
+    ],
+    "image_hosts": [
+      "wamanga.ru"
+    ],
+    "enabled": true,
+    "test_url": "https://wamanga.ru/manhwa/malchik-chokbop",
+    "adult": false
+  },
+  {
+    "parser": "weebcentral",
+    "name": "Weeb Central",
+    "language": "en",
+    "html_hosts": [
+      "weebcentral.com"
+    ],
+    "image_hosts": [
+      "hot.planeptune.us"
+    ],
+    "enabled": true,
+    "test_url": "https://weebcentral.com/series/01J76XY7E4JCPK14V53BVQWD9Y/Bleach",
+    "adult": false
+  },
+  {
+    "parser": "yagami",
+    "name": "Yagami",
+    "language": "ru",
+    "html_hosts": [
+      "read.yagami.me"
+    ],
+    "image_hosts": [
+      "read.yagami.me"
+    ],
+    "enabled": true,
+    "test_url": "https://read.yagami.me/series/arachnid/",
+    "adult": false
+  },
+  {
+    "parser": "yaoilib",
+    "name": "YaoiLib",
+    "language": "ru",
+    "html_hosts": [
+      "hapi.hentaicdn.org"
+    ],
+    "image_hosts": [
+      "img3.hentaicdn.org"
+    ],
+    "enabled": true,
+    "test_url": "https://hapi.hentaicdn.org/api/manga/223841--sad-little-fox/?fields[]=genres&fields[]=tags&fields[]=authors&fields[]=summary&",
+    "adult": true
+  },
+  {
+    "parser": "yaoipoisk",
+    "name": "YaoiPoisk",
+    "language": "ru",
+    "html_hosts": [
+      "yaoipoisk.net"
+    ],
+    "image_hosts": [
+      "static2.yaoipoisk.net"
+    ],
+    "enabled": true,
+    "test_url": "https://yaoipoisk.net/manga/slyshno-dazhe-bez-mikrofona-abs36Ac",
+    "adult": true
+  }
+]
