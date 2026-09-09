@@ -4,13 +4,13 @@ import Link from "next/link";
 import { Star } from "lucide-react";
 import type { Title } from "@/types/types";
 import { TYPE_LABELS } from "@/types/types";
-import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
+import { getLocalizedTitle, useTitleDisplayLanguage } from "@/lib/title-language";
 import { localize, useUiLocale } from "@/stores/ui-locale";
 
 interface TitleCardProps { title: Title; featured?: boolean }
 
 export function TitleCard({ title, featured = false }: TitleCardProps) {
-  const language = useTitleLanguage((state) => state.language);
+  const language = useTitleDisplayLanguage();
   const locale = useUiLocale((state) => state.locale);
   const displayTitle = getLocalizedTitle(title, language);
   const cover = title.cover_image || "https://placehold.co/600x840/171917/b8aa93?text=MangaLibre";

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { fetchLibrary, fetchReadProgress, fetchReadingHome, fetchTitleChapters, fetchTitleSources } from "@/lib/api";
-import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
+import { getLocalizedTitle, useTitleDisplayLanguage } from "@/lib/title-language";
 import { descriptionForDisplay } from "@/lib/title-description";
 import { maxChapterCount } from "@/lib/chapter-language";
 import type { Chapter, LibraryEntry, ReadingHomeItem, Title } from "@/types/types";
@@ -14,7 +14,7 @@ import { useTranslations, useUiLocale } from "@/stores/ui-locale";
 type ContinueReading = { entry: LibraryEntry; chapter: Chapter | null; readCount: number; chapterCount: number };
 
 export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Title[] }) {
-  const language = useTitleLanguage((state) => state.language);
+  const language = useTitleDisplayLanguage();
   const uiLocale = useUiLocale((state) => state.locale);
   const { t } = useTranslations();
   const [continuation, setContinuation] = useState<ContinueReading | null>(null);

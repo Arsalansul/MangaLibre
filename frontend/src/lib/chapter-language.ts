@@ -1,6 +1,16 @@
 import type { Chapter, TitleSource } from "@/types/types";
 
-const LANGUAGE_ORDER = ["ru", "en", "ja", "ko", "zh"];
+/** The languages chapters are published in here, for filter menus. */
+export const CHAPTER_LANGUAGE_LABELS: Record<string, string> = {
+  ru: "Русский",
+  en: "English",
+  ja: "日本語",
+  ko: "한국어",
+  zh: "中文",
+};
+
+/** Reading order for those same languages: the menu order is the list order. */
+const LANGUAGE_ORDER = Object.keys(CHAPTER_LANGUAGE_LABELS);
 
 export function chapterLanguageLabel(language: string): string {
   return language.toUpperCase();

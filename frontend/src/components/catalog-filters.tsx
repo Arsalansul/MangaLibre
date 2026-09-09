@@ -3,7 +3,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, useEffect, useState, useTransition } from "react";
 import { ChevronDown, SlidersHorizontal, X } from "lucide-react";
-import { TITLE_LANGUAGE_LABELS } from "@/lib/title-language";
+import { CHAPTER_LANGUAGE_LABELS } from "@/lib/chapter-language";
 import { localize, useUiLocale } from "@/stores/ui-locale";
 
 type GenreOption = { id: number; name: string; slug: string };
@@ -34,7 +34,7 @@ export function CatalogFilters({ values, genres, mobileOnly, desktopOnly }: Cata
   };
   const controls = (
     <form onSubmit={submit} className="space-y-5" aria-busy={isPending}>
-      <FilterGroup title={l("Язык глав", "Chapter language")}><Select value={draft.chapter_language} onChange={(value) => set("chapter_language", value)}><option value="">{l("Любой язык глав", "Any chapter language")}</option>{Object.entries(TITLE_LANGUAGE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></FilterGroup>
+      <FilterGroup title={l("Язык глав", "Chapter language")}><Select value={draft.chapter_language} onChange={(value) => set("chapter_language", value)}><option value="">{l("Любой язык глав", "Any chapter language")}</option>{Object.entries(CHAPTER_LANGUAGE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></FilterGroup>
       <FilterGroup title={l("Сортировка", "Sort")}><Select value={draft.sort} onChange={(value) => set("sort", value)}><option value="rating">{l("По рейтингу", "By rating")}</option><option value="created_at">{l("По дате добавления", "By date added")}</option><option value="title">{l("По названию", "By title")}</option><option value="year">{l("По году", "By year")}</option></Select><Select value={draft.order} onChange={(value) => set("order", value)}><option value="desc">{l("По убыванию", "Descending")}</option><option value="asc">{l("По возрастанию", "Ascending")}</option></Select></FilterGroup>
       <FilterGroup title={l("Жанр", "Genre")}><GenreSelect value={draft.genre} empty={l("Все жанры", "All genres")} genres={genres} onChange={(value) => set("genre", value)} /></FilterGroup>
       <FilterGroup title={l("Тип", "Type")}><Select value={draft.type} onChange={(value) => set("type", value)}><option value="">{l("Все типы", "All types")}</option><option value="manga">Manga</option><option value="manhwa">Manhwa</option><option value="manhua">Manhua</option></Select></FilterGroup>

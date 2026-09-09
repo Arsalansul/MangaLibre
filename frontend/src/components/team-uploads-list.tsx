@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { BookOpen, GripVertical, Languages, Pencil, Trash2 } from "lucide-react";
 import { deleteTeamRelease, fetchTeamReleases, fetchTeamTitles } from "@/lib/api";
 import { chapterLanguageLabel } from "@/lib/chapter-language";
-import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
+import { getLocalizedTitle, useTitleDisplayLanguage } from "@/lib/title-language";
 import type { TeamRelease, Title } from "@/types/types";
 import { TeamUploadsConfirmDialog } from "@/components/team-uploads-confirm-dialog";
 import { TeamTitleNamesDialog } from "@/components/team-title-names-dialog";
@@ -30,7 +30,7 @@ function formatDate(value: string): string {
 
 export function TeamUploadsList({ slug, reloadToken }: { slug: string; reloadToken: number }) {
   const router = useRouter();
-  const titleLanguage = useTitleLanguage((state) => state.language);
+  const titleLanguage = useTitleDisplayLanguage();
 
   const [releases, setReleases] = useState<TeamRelease[]>([]);
   const [total, setTotal] = useState(0);

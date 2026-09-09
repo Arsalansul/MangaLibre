@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "react-query";
 import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, ExternalLink, Languages, Library, List, MessageCircle, PanelLeftClose, PanelRightClose, Users } from "lucide-react";
-import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
+import { getLocalizedTitle, useTitleDisplayLanguage } from "@/lib/title-language";
 import { useUiLocale, type UiLocale } from "@/stores/ui-locale";
 import { fetchReadProgress, markChapterRead } from "@/lib/api";
 import { AddToLibraryButton } from "@/components/add-to-library-button";
@@ -28,7 +28,7 @@ const readerMessages = {
     chooseTranslationSource: "Выбрать перевод", translationHint: "Другая команда или сайт — если этот перевод вам не подходит",
     teamPage: "Страница команды {name}",
     chapterNavigation: "Навигация по главам", collapseChapters: "Свернуть список глав", expandChapters: "Развернуть список глав", chapterRead: "Прочитано",
-    externalChapter: "Внешняя глава", backToTitle: "К странице тайтла", titleLanguage: "Название", translation: "Перевод",
+    externalChapter: "Внешняя глава", backToTitle: "К странице тайтла", translation: "Перевод",
     translatorMissing: "Команда перевода не указана", onlyAvailableLanguages: "Показаны только языки с доступными главами",
     readingInfo: "Информация о чтении", nextChapter: "Следующая глава", lastChapter: "Это последняя глава", collapsePanel: "Свернуть панель",
     chapterAbsent: "нет этой главы", handoffHint: "Этот перевод заканчивается здесь — дальше переводит другая команда",
@@ -46,7 +46,7 @@ const readerMessages = {
     chooseTranslationSource: "Choose translation", translationHint: "Another team or site — if this translation is not for you",
     teamPage: "{name} team page",
     chapterNavigation: "Chapter navigation", collapseChapters: "Collapse chapter list", expandChapters: "Expand chapter list", chapterRead: "Read",
-    externalChapter: "External chapter", backToTitle: "Back to title", titleLanguage: "Title", translation: "Translation",
+    externalChapter: "External chapter", backToTitle: "Back to title", translation: "Translation",
     translatorMissing: "Translation group not specified", onlyAvailableLanguages: "Only languages with available chapters are shown",
     readingInfo: "Reading information", nextChapter: "Next chapter", lastChapter: "This is the latest chapter", collapsePanel: "Collapse panel",
     chapterAbsent: "chapter unavailable", handoffHint: "This translation ends here — another team carries on",
@@ -94,7 +94,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
   const [mobileChaptersOpen, setMobileChaptersOpen] = useState(false);
-  const { language: titleLanguage } = useTitleLanguage();
+  const titleLanguage = useTitleDisplayLanguage();
   const pages = pagesData?.pages ?? [];
   const titleName = title ? getLocalizedTitle(title, titleLanguage) : t("titleFallback");
   const readingLanguage = currentChapter?.language ?? "";
@@ -421,7 +421,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
 
       <aside className={`fixed inset-y-0 right-0 z-40 hidden border-l border-white/10 bg-[#0b0d0c] transition-[width] duration-300 xl:flex xl:flex-col ${rightOpen ? "w-[324px]" : "w-16"}`} aria-label={t("readingInfo")}>
         {rightOpen ? <div className="flex h-full flex-col px-6 py-7">
-          <div className="flex items-start gap-4 border-b border-white/10 pb-6">{title?.cover_image && <img src={title.cover_image} alt="" className="h-32 w-20 object-cover" />}<div className="min-w-0 pt-1"><h1 className="text-2xl font-semibold leading-tight tracking-[-0.03em]">{titleName}</h1><p className="mt-3 text-sm text-[#df473d]">{t("titleLanguage")}: {languageLabel(titleLanguage, locale)}</p></div></div>
+          <div className="flex items-start gap-4 border-b border-white/10 pb-6">{title?.cover_image && <img src={title.cover_image} alt="" className="h-32 w-20 object-cover" />}<div className="min-w-0 pt-1"><h1 className="text-2xl font-semibold leading-tight tracking-[-0.03em]">{titleName}</h1></div></div>
           <div className="border-b border-white/10 py-5 [&_.btn]:h-11 [&_.btn]:w-full [&_.btn]:justify-center [&_.btn]:border-white/20 [&_.btn]:bg-transparent [&_.btn]:text-[#e8e4dc] [&_.btn:hover]:border-white/40 [&_.btn:hover]:bg-white/[0.05] [&_.btn-secondary]:shadow-none">
             <AddToLibraryButton titleId={titleId} />
           </div>

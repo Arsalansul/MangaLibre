@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AlertTriangle, Check, FileArchive, Upload, UploadCloud, X } from "lucide-react";
 import { uploadTeamChapter } from "@/lib/api";
 import { chapterLanguageLabel } from "@/lib/chapter-language";
-import { getLocalizedTitle, useTitleLanguage } from "@/lib/title-language";
+import { getLocalizedTitle, useTitleDisplayLanguage } from "@/lib/title-language";
 import type { Title } from "@/types/types";
 import { SearchAutocomplete } from "@/components/search-autocomplete";
 import { TeamTitleCreate } from "@/components/team-title-create";
@@ -35,7 +35,7 @@ export function TeamUploadsForm({
   verified: boolean;
   onUploaded: () => void;
 }) {
-  const titleLanguage = useTitleLanguage((state) => state.language);
+  const titleLanguage = useTitleDisplayLanguage();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [title, setTitle] = useState<Title | null>(null);
