@@ -116,6 +116,17 @@ class MwxChapterProvider:
         async with self._limit:
             return await asyncio.to_thread(self._run, "manga", url)
 
+    def _catalog(self, max_pages):
+        engine = MwxEngine(self.parser, hosts=self.html_hosts)
+        try:
+            return engine.catalog(max_pages=max_pages)
+        finally:
+            engine.close()
+
+    async def get_catalog(self, max_pages=1):
+        async with self._limit:
+            return await asyncio.to_thread(self._catalog, max_pages)
+
     def chapters_from_metadata(self, metadata):
         chapters = metadata["chapters"]
         items = {}

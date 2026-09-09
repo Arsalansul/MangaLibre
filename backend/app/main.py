@@ -16,6 +16,7 @@ from app.services.sync_service import SyncService
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.redis_lock import redis_lock_manager
 from app.services.mwx_metadata import refresh_mwx_metadata
+from app.services.mwx_catalog import sync_mwx_catalog
 from app.models.models import LogicalChapter, SourceRelease, SourceTitleMapping
 
 settings = get_settings()
@@ -145,6 +146,16 @@ async def sync_extra_chapter_providers_job() -> None:
             )
 
 
+async def sync_mwx_catalog_job() -> None:
+    """Discover a bounded batch of new titles from each MWX catalogue."""
+    async with redis_lock_manager.lock("mwx-catalog-sync", ttl=300) as acquired:
+        if not acquired:
+            return
+        async with async_session() as db:
+            report = await sync_mwx_catalog(db)
+            logger.info("MWX catalogue discovery finished: %s", report)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     scheduler = AsyncIOScheduler(job_defaults={"coalesce": True, "max_instances": 1})
@@ -164,6 +175,13 @@ async def lifespan(app: FastAPI):
         # at boot instead: the job skips every mapping refreshed inside the
         # window anyway, so an early pass costs nothing when nothing is stale.
         next_run_time=datetime.now(timezone.utc),
+    )
+    scheduler.add_job(
+        sync_mwx_catalog_job,
+        "interval",
+        hours=24,
+        id="mwx_catalog_sync",
+        next_run_time=datetime.now(timezone.utc) + timedelta(minutes=5),
     )
     scheduler.start()
 
