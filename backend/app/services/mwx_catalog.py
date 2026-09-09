@@ -25,7 +25,7 @@ def title_names(title: Title) -> set[str]:
     return {normalized_name(value) for value in values if isinstance(value, str) and normalized_name(value)}
 
 
-async def sync_mwx_catalog(db, *, max_pages=1, new_per_source=3) -> dict:
+async def sync_mwx_catalog(db, *, max_pages=1, new_per_source=3, languages: frozenset[str] | None = None) -> dict:
     titles = (await db.execute(select(Title).options(selectinload(Title.genres)))).scalars().all()
     name_index: dict[str, set[int]] = {}
     for title in titles:
@@ -40,6 +40,8 @@ async def sync_mwx_catalog(db, *, max_pages=1, new_per_source=3) -> dict:
         provider = chapter_provider_registry.get(source_key)
         if not isinstance(provider, MwxChapterProvider):
             continue
+        if languages and provider.language not in languages:
+            continue
         created_for_source = 0
         try:
             candidates = await provider.get_catalog(max_pages=max_pages)
@@ -47,10 +49,21 @@ async def sync_mwx_catalog(db, *, max_pages=1, new_per_source=3) -> dict:
             report["failed"].append({"source": source_key, "error": str(exc)})
             continue
         for candidate in candidates:
-            if created_for_source >= new_per_source:
-                break
             url = candidate.get("link")
             if not url or (source_key, url) in mapped:
+                continue
+            # Once the creation budget is spent, catalogue titles can still be
+            # attached to known works. Avoid fetching full metadata for rows
+            # whose catalogue name cannot possibly be an exact match.
+            catalogue_names = {
+                normalized_name(name)
+                for name in re.split(r"\s*[|]\s*|\s+/\s+", candidate.get("title", ""))
+                if normalized_name(name)
+            }
+            catalogue_matches = set().union(
+                *(name_index.get(name, set()) for name in catalogue_names)
+            ) if catalogue_names else set()
+            if created_for_source >= new_per_source and not catalogue_matches:
                 continue
             try:
                 metadata = await provider.get_metadata(url)
@@ -58,6 +71,7 @@ async def sync_mwx_catalog(db, *, max_pages=1, new_per_source=3) -> dict:
                 snapshot = metadata_snapshot(provider, metadata)
                 wanted = {normalized_name(name) for name in snapshot["alt_titles"] if normalized_name(name)}
                 matches = set().union(*(name_index.get(name, set()) for name in wanted)) if wanted else set()
+                matches |= catalogue_matches
                 if len(matches) > 1:
                     report["skipped_ambiguous"] += 1
                     continue

@@ -1,6 +1,7 @@
 """Refresh MWX metadata, then force chapter refresh for every MWX mapping."""
 
 import asyncio
+import argparse
 import json
 
 from sqlalchemy import select
@@ -14,12 +15,16 @@ from app.services.redis_lock import redis_lock_manager
 from app.services.sync_service import SyncService
 
 
-async def run():
+async def run(args):
     async with redis_lock_manager.lock("extra-chapter-provider-sync", ttl=300) as acquired:
         if not acquired:
             raise SystemExit("MWX sync is already running")
         async with async_session() as db:
-            catalog = await sync_mwx_catalog(db)
+            catalog = await sync_mwx_catalog(
+                db, max_pages=args.catalog_pages,
+                new_per_source=args.new_per_source,
+                languages=frozenset({args.language}) if args.language else None,
+            )
             metadata = await refresh_mwx_metadata(db)
             mappings = (await db.execute(select(SourceTitleMapping))).scalars().all()
             chapter_report = {"synced": 0, "failed": []}
@@ -47,7 +52,11 @@ async def run():
 if __name__ == "__main__":
     async def main():
         try:
-            await run()
+            parser = argparse.ArgumentParser(description=__doc__)
+            parser.add_argument("--catalog-pages", type=int, default=1)
+            parser.add_argument("--new-per-source", type=int, default=3)
+            parser.add_argument("--language")
+            await run(parser.parse_args())
         finally:
             await chapter_provider_registry.close_all()
             await redis_lock_manager.close()

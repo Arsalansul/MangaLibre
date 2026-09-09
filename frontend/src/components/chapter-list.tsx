@@ -180,7 +180,7 @@ export function ChapterList({ titleId, initialChapters, initialSources }: Chapte
             onClick={() => changeLanguage(language)}
           >{chapterLanguageLabel(language)} <span className="tabular-nums opacity-75">{count}</span></button>)}
         </div>
-        {translations.length > 1 && (
+        {translations.length > 0 && (
           <>
             {/* The language tabs filter what is already on screen, the translation
                 picks where the list comes from — two different kinds of choice, so
