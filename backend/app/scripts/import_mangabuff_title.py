@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from app.database.session import async_session
 from app.models.models import Genre, SourceTitleMapping, Title, TitleGenre
-from app.services.chapter_providers.mangabuff import MangabuffChapterProvider
+from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
 from app.services.genres import get_or_create_genre
 from app.services.mwx_metadata import metadata_snapshot
 from app.services.sync_service import SyncService
@@ -40,7 +40,7 @@ def matching_titles(rows, names):
 
 
 async def run(args):
-    provider = MangabuffChapterProvider()
+    provider = MwxMangabuffProvider()
     metadata = await provider.get_metadata(args.url)
     names = [name.strip() for name in metadata["title"].split(" / ") if name.strip()]
     names.extend(args.alias or [])

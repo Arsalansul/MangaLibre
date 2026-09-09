@@ -8,13 +8,13 @@ from sqlalchemy.orm import selectinload
 
 from app.models.models import Genre, SourceTitleMapping, Title, TitleGenre, is_local_title
 from app.services.chapter_providers import chapter_provider_registry
-from app.services.chapter_providers.mangabuff import MangabuffChapterProvider
+from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
 from app.services.chapter_providers.mwx import MwxChapterProvider, plain
 from app.services.genres import get_or_create_genre
 
 
 def is_mwx_provider(provider) -> bool:
-    return isinstance(provider, (MwxChapterProvider, MangabuffChapterProvider))
+    return isinstance(provider, (MwxChapterProvider, MwxMangabuffProvider))
 
 
 def metadata_snapshot(provider, metadata: dict) -> dict:
@@ -90,7 +90,7 @@ async def refresh_mwx_metadata(db) -> dict:
             report["skipped_external"] += 1
             continue
         try:
-            metadata = await provider.get_metadata(mapping.source_title_id)
+            metadata = await provider.get_metadata(mapping.source_title_id, include_chapters=False)
             snapshot = metadata_snapshot(provider, metadata)
             apply_snapshot(mapping.title, mapping.metadata_snapshot, snapshot)
             existing_genre_ids = {genre.id for genre in mapping.title.genres}

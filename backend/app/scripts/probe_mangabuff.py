@@ -7,14 +7,14 @@ from urllib.parse import urlsplit
 import httpx
 from PIL import Image
 
-from app.api.mangabuff import mangabuff_image
-from app.services.chapter_providers.mangabuff import MangabuffChapterProvider
+from app.api.mwx import mwx_image
+from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
 
 
 async def run(args):
     async with httpx.AsyncClient(timeout=60) as client:
         if args.title_id:
-            response = await client.get(f"{args.api}/api/catalog/{args.title_id}/chapters", params={"source": "mangabuff"})
+            response = await client.get(f"{args.api}/api/catalog/{args.title_id}/chapters", params={"source": "mwx-mangabuff"})
             response.raise_for_status()
             chapters = response.json()
             assert chapters, "No chapters returned"
@@ -25,17 +25,17 @@ async def run(args):
                 pages = payload["pages"]
                 print("release", chapter["release_id"], "pages", len(pages))
                 for index, url in enumerate(pages, 1):
-                    assert "/api/mangabuff/images/" in url
+                    assert "/api/mwx/images/" in url
                     response = await client.get(args.api + urlsplit(url).path)
                     response.raise_for_status()
                     inspect(index, response.content)
         else:
-            provider = MangabuffChapterProvider()
+            provider = MwxMangabuffProvider()
             chapters = await provider.get_chapters(args.url, languages=frozenset({"ru"}))
             pages = await provider.get_pages(chapters.items[0].source_id)
             print("chapter", chapters.items[0].source_id, "pages", len(pages.pages))
             for index in sorted({0, len(pages.pages) // 2, len(pages.pages) - 1}):
-                response = await mangabuff_image(pages.pages[index].rsplit("/", 1)[1])
+                response = await mwx_image(pages.pages[index].rsplit("/", 1)[1])
                 inspect(index + 1, response.body)
 
 

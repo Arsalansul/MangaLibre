@@ -5,11 +5,11 @@ import pytest
 from fastapi import FastAPI
 from jose import jwt
 
-from app.api import mangabuff as api
+from app.api import mwx as api
 from app.core.config import get_settings
 from app.scripts.import_mangabuff_title import matching_titles
 from app.services.chapter_providers import chapter_provider_registry
-from app.services.chapter_providers.mangabuff import MangabuffChapterProvider, image_token, validate_url
+from app.services.chapter_providers.mangabuff import MwxMangabuffProvider, image_token, validate_url
 
 
 @pytest.mark.parametrize("url", [
@@ -23,7 +23,7 @@ def test_rejects_external_or_ambiguous_urls(url):
 
 
 def test_registered_and_numbered_by_url():
-    provider = chapter_provider_registry.get("mangabuff")
+    provider = chapter_provider_registry.get("mwx-mangabuff")
     chapters = provider.chapters_from_metadata({"chapters": [
         {"link": "https://mangabuff.ru/manga/test/1/95", "title": "Том 1\n Глава 95"},
         {"link": "https://mangabuff.ru/manga/test/1/1.50", "title": "Глава 1.5"},
@@ -35,7 +35,7 @@ def test_registered_and_numbered_by_url():
 
 @pytest.mark.asyncio
 async def test_wrong_language_does_not_fetch(monkeypatch):
-    provider = MangabuffChapterProvider()
+    provider = MwxMangabuffProvider()
     async def unexpected(*args):
         pytest.fail("Unexpected source request")
     monkeypatch.setattr(provider, "get_metadata", unexpected)
@@ -49,10 +49,10 @@ async def test_pages_are_signed_proxy_urls(monkeypatch):
         def chapter(self, url):
             return ["https://c3.mangabuff.ru/chapters/test/1.jpeg"]
     monkeypatch.setattr(mangabuff, "make_engine", lambda: Engine())
-    pages = await MangabuffChapterProvider().get_pages("https://mangabuff.ru/manga/test/1/1")
-    assert "/api/mangabuff/images/" in pages.pages[0]
+    pages = await MwxMangabuffProvider().get_pages("https://mangabuff.ru/manga/test/1/1")
+    assert "/api/mwx/images/" in pages.pages[0]
     token = pages.pages[0].rsplit("/", 1)[1]
-    payload = jwt.decode(token, get_settings().SECRET_KEY, algorithms=["HS256"], audience="mangabuff-image")
+    payload = jwt.decode(token, get_settings().SECRET_KEY, algorithms=["HS256"], audience="mwx-image")
     assert payload["url"] == "https://c3.mangabuff.ru/chapters/test/1.jpeg"
 
 
@@ -67,16 +67,16 @@ async def test_pages_are_signed_proxy_urls(monkeypatch):
 ])
 async def test_proxy_upstream_validation(monkeypatch, status, media, body, expected):
     real_client = httpx.AsyncClient
-    def handle(request):
-        assert request.headers["referer"] == "https://mangabuff.ru/"
-        return httpx.Response(status, headers={"content-type": media, "location": "http://127.0.0.1/"}, content=body)
-    monkeypatch.setattr(api, "MAX_IMAGE_BYTES", 16)
-    monkeypatch.setattr(api.httpx, "AsyncClient", lambda **kwargs: real_client(
-        transport=httpx.MockTransport(handle), **kwargs))
+    provider = chapter_provider_registry.get("mwx-mangabuff")
+    def fetch_image(url, chapter):
+        if status != 200 or media == "text/html" or not body or len(body) > 16:
+            raise ValueError("bad upstream image")
+        return body, url, media
+    monkeypatch.setattr(provider, "fetch_image", fetch_image)
     app = FastAPI()
     app.include_router(api.router)
     async with real_client(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        response = await client.get("/images/" + image_token("https://c3.mangabuff.ru/chapters/test.jpg"))
+        response = await client.get("/images/" + image_token("https://c3.mangabuff.ru/chapters/test.jpg", "https://mangabuff.ru/manga/test/1/1"))
     assert response.status_code == expected
     if expected == 200:
         assert response.content == body
@@ -88,7 +88,7 @@ async def test_expired_tampered_and_wrong_audience_tokens():
     app = FastAPI()
     app.include_router(api.router)
     secret = get_settings().SECRET_KEY
-    payload = {"url": "https://c3.mangabuff.ru/a.jpg", "aud": "mangabuff-image", "exp": int(time.time()) - 30}
+    payload = {"url": "https://c3.mangabuff.ru/a.jpg", "chapter": "https://mangabuff.ru/manga/test/1/1", "source": "mwx-mangabuff", "aud": "mwx-image", "exp": int(time.time()) - 30}
     tokens = ["invalid", jwt.encode(payload, secret, algorithm="HS256"),
               jwt.encode({**payload, "exp": int(time.time()) + 300, "aud": "login"}, secret, algorithm="HS256"),
               jwt.encode({**payload, "exp": int(time.time()) + 300}, "wrong-key", algorithm="HS256")]

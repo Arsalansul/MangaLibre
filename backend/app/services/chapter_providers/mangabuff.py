@@ -49,8 +49,8 @@ class MangabuffEngine(Engine):
                     self.title_html = text
                 return text, str(response.url)
 
-    def manga(self, url):
-        result = super().manga(url)
+    def manga(self, url, *, include_chapters=True):
+        result = super().manga(url, include_chapters=include_chapters)
         text = getattr(self, "title_html", "")
         alt = re.search(r'<h3 class="manga__name-alt">(.*?)</h3>', text, re.S)
         result["alt_titles"] = [html.unescape(name).strip() for name in
@@ -64,32 +64,40 @@ def make_engine():
     return MangabuffEngine(load_source("mangabuff", SOURCE_DIR), allow_sensitive_headers=False)
 
 
-def image_token(url: str) -> str:
+def image_token(url: str, chapter_url: str) -> str:
     validate_url(url, image=True)
-    return jwt.encode({"url": url, "aud": "mangabuff-image", "exp": int(time.time()) + 3600},
+    validate_url(chapter_url)
+    return jwt.encode({"url": url, "chapter": chapter_url, "source": "mwx-mangabuff",
+                       "aud": "mwx-image", "exp": int(time.time()) + 3600},
                       get_settings().SECRET_KEY, algorithm="HS256")
 
 
-def image_url(url: str) -> str:
+def image_url(url: str, chapter_url: str) -> str:
     # Derive the API origin, not the optional uploaded-media/CDN origin.
     parts = urlsplit(get_settings().NYORA_IMAGE_PUBLIC_URL)
     origin = f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""
-    return f"{origin}/api/mangabuff/images/{image_token(url)}"
+    return f"{origin}/api/mwx/images/{image_token(url, chapter_url)}"
 
 
-class MangabuffChapterProvider:
-    key = "mangabuff"
+class MwxMangabuffProvider:
+    key = "mwx-mangabuff"
     name = "MangaBuff"
+    language = "ru"
     capabilities = ProviderCapabilities(
         provides_pages=True, allows_embedding=False, allows_proxying=True,
         supported_languages=frozenset({"ru"}), chapter_page_size=None,
     )
 
-    async def get_metadata(self, url: str) -> dict:
+    async def get_metadata(self, url: str, *, include_chapters=True) -> dict:
         validate_url(url)
         if not re.fullmatch(r"/manga/[^/]+/?", urlsplit(url).path):
             raise ValueError("Expected a Mangabuff title URL")
-        return await asyncio.to_thread(make_engine().manga, url)
+        return await asyncio.to_thread(make_engine().manga, url, include_chapters=include_chapters)
+
+    async def get_catalog(self, max_pages=1, start_page=1):
+        return await asyncio.to_thread(
+            lambda: make_engine().catalog(max_pages=max_pages, start_page=start_page)
+        )
 
     @staticmethod
     def chapters_from_metadata(metadata: dict) -> tuple[SourceChapter, ...]:
@@ -119,7 +127,20 @@ class MangabuffChapterProvider:
         if not _CHAPTER.fullmatch(urlsplit(source_chapter_id).path):
             raise ValueError("Expected a Mangabuff chapter URL")
         pages = await asyncio.to_thread(make_engine().chapter, source_chapter_id)
-        return ChapterPages(source_chapter_id, tuple(image_url(url) for url in pages))
+        return ChapterPages(source_chapter_id, tuple(image_url(url, source_chapter_id) for url in pages))
+
+    def fetch_image(self, url, chapter_url):
+        validate_url(url, image=True)
+        validate_url(chapter_url)
+        with httpx.Client(timeout=30, follow_redirects=False, headers=HEADERS) as client:
+            response = client.get(url)
+            response.raise_for_status()
+            media_type = response.headers.get("content-type", "").split(";", 1)[0].lower()
+            if media_type not in {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"}:
+                raise ValueError("Source did not return an image")
+            if not response.content or len(response.content) > MAX_IMAGE_BYTES:
+                raise ValueError("Invalid image size")
+            return response.content, str(response.url), media_type
 
     async def close(self):
         pass

@@ -328,13 +328,13 @@ class Engine:
         start, stop, step = int(nums.get("from", 0)), int(nums.get("to", 0)), int(nums.get("step", 1))
         return [base + str(i) + str(nums.get("sufix", "")) for i in range(start, stop + (1 if step > 0 else -1), step)]
 
-    def catalog(self, max_pages: int | None = None) -> list[dict[str, str]]:
+    def catalog(self, max_pages: int | None = None, start_page: int = 1) -> list[dict[str, str]]:
         section = self.source.data.get("manga_list_complete")
         if not isinstance(section, dict) or "add_manga" not in section:
             raise ParserError(f"{self.source.name}: нет manga_list_complete/add_manga")
         urls = self.iterator(section)
-        if max_pages is not None:
-            urls = urls[:max_pages]
+        start = max(0, start_page - 1)
+        urls = urls[start:] if max_pages is None else urls[start:start + max_pages]
         items: list[dict[str, str]] = []
         for index, url in enumerate(urls, 1):
             print(f"[{self.source.name}] каталог {index}/{len(urls)}", file=sys.stderr)
@@ -348,7 +348,7 @@ class Engine:
             raise ParserError(f"{self.source.name}: каталог вернул 0 тайтлов; правило устарело или сайт заблокировал запрос")
         return result
 
-    def manga(self, url: str) -> dict[str, Any]:
+    def manga(self, url: str, *, include_chapters: bool = True) -> dict[str, Any]:
         section = self.source.data.get("manga_complete")
         if isinstance(section, list):
             section = section[0]
@@ -373,6 +373,11 @@ class Engine:
         if isinstance(mature, dict):
             needles = mature.get("values", mature.get("patterns", []))
             result["is_mature"] = any(str(value) in page for value in needles)
+        # Catalogue import needs a title card only. Fetching paginated chapter
+        # lists here can involve hundreds of requests and must not prevent a
+        # new title's metadata from being stored.
+        if not include_chapters:
+            return result
         chapter_spec = section.get("add_chapter")
         if not isinstance(chapter_spec, dict):
             raise ParserError(f"{self.source.name}: нестандартный или отсутствующий add_chapter")

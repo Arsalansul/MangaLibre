@@ -105,27 +105,27 @@ class MwxChapterProvider:
             allows_proxying=True, supported_languages=frozenset({self.language}), chapter_page_size=None)
         self._limit = asyncio.Semaphore(2)
 
-    def _run(self, operation, url):
+    def _run(self, operation, url, **kwargs):
         engine = MwxEngine(self.parser, hosts=self.html_hosts)
         try:
-            return getattr(engine, operation)(normalize_public_url(url, self.html_hosts))
+            return getattr(engine, operation)(normalize_public_url(url, self.html_hosts), **kwargs)
         finally:
             engine.close()
 
-    async def get_metadata(self, url):
+    async def get_metadata(self, url, *, include_chapters=True):
         async with self._limit:
-            return await asyncio.to_thread(self._run, "manga", url)
+            return await asyncio.to_thread(self._run, "manga", url, include_chapters=include_chapters)
 
-    def _catalog(self, max_pages):
+    def _catalog(self, max_pages, start_page):
         engine = MwxEngine(self.parser, hosts=self.html_hosts)
         try:
-            return engine.catalog(max_pages=max_pages)
+            return engine.catalog(max_pages=max_pages, start_page=start_page)
         finally:
             engine.close()
 
-    async def get_catalog(self, max_pages=1):
+    async def get_catalog(self, max_pages=1, start_page=1):
         async with self._limit:
-            return await asyncio.to_thread(self._catalog, max_pages)
+            return await asyncio.to_thread(self._catalog, max_pages, start_page)
 
     def chapters_from_metadata(self, metadata):
         chapters = metadata["chapters"]

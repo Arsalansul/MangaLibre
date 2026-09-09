@@ -8,7 +8,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import and_, func, select
 
 from app.core.config import get_settings
-from app.api import mangabuff
 from app.api import mwx
 from app.api import catalog, search, users, library, ratings, social, reviews, admin, recommendations, nyora, teams, uploads
 from app.database.session import async_session
@@ -98,7 +97,10 @@ async def sync_extra_chapter_providers_job() -> None:
                         SourceRelease.source_key == SourceTitleMapping.source_key,
                     ),
                 )
-                .where(SourceTitleMapping.source_key != "mangadex")
+                .where(
+                    SourceTitleMapping.source_key != "mangadex",
+                    ~SourceTitleMapping.source_key.like("mwx-%"),
+                )
                 .group_by(SourceTitleMapping.title_id, SourceTitleMapping.source_key)
             )).all()
             sync = SyncService(db)
@@ -152,8 +154,43 @@ async def sync_mwx_catalog_job() -> None:
         if not acquired:
             return
         async with async_session() as db:
-            report = await sync_mwx_catalog(db)
+            report = await sync_mwx_catalog(db, pages_per_source=3, metadata_budget=300)
             logger.info("MWX catalogue discovery finished: %s", report)
+
+
+async def sync_mwx_chapters_job() -> None:
+    """Hourly refresh for MWX mappings; Nyora and MangaPDF retain daily cadence."""
+    async with redis_lock_manager.lock("mwx-chapter-sync", ttl=300) as acquired:
+        if not acquired:
+            return
+        stale_before = datetime.now(timezone.utc) - timedelta(hours=1)
+        async with async_session() as db:
+            metadata_report = await refresh_mwx_metadata(db)
+            rows = (await db.execute(
+                select(SourceTitleMapping.title_id, SourceTitleMapping.source_key,
+                       func.max(SourceRelease.updated_at).label("last_synced_at"))
+                .outerjoin(LogicalChapter, LogicalChapter.title_id == SourceTitleMapping.title_id)
+                .outerjoin(SourceRelease, and_(SourceRelease.logical_chapter_id == LogicalChapter.id,
+                                                SourceRelease.source_key == SourceTitleMapping.source_key))
+                .where(SourceTitleMapping.source_key.like("mwx-%"))
+                .group_by(SourceTitleMapping.title_id, SourceTitleMapping.source_key)
+            )).all()
+            sync = SyncService(db)
+            synced = failed = 0
+            for title_id, source_key, last_synced_at in rows:
+                if last_synced_at is not None:
+                    if last_synced_at.tzinfo is None:
+                        last_synced_at = last_synced_at.replace(tzinfo=timezone.utc)
+                    if last_synced_at > stale_before:
+                        continue
+                try:
+                    await sync.sync_title_chapters(title_id, source_key)
+                    synced += 1
+                except Exception:
+                    await db.rollback()
+                    failed += 1
+                    logger.warning("MWX chapter sync failed for title_id=%s source=%s", title_id, source_key, exc_info=True)
+            logger.info("MWX refresh finished: metadata=%s chapters=%s failed=%s", metadata_report, synced, failed)
 
 
 @asynccontextmanager
@@ -179,9 +216,16 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(
         sync_mwx_catalog_job,
         "interval",
-        hours=24,
+        hours=1,
         id="mwx_catalog_sync",
         next_run_time=datetime.now(timezone.utc) + timedelta(minutes=5),
+    )
+    scheduler.add_job(
+        sync_mwx_chapters_job,
+        "interval",
+        hours=1,
+        id="mwx_chapter_sync",
+        next_run_time=datetime.now(timezone.utc) + timedelta(minutes=10),
     )
     scheduler.start()
 
@@ -222,7 +266,6 @@ app.include_router(social.router, prefix="/api/social", tags=["social"])
 app.include_router(reviews.router, prefix="/api/social", tags=["reviews"])
 app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
 app.include_router(nyora.router, prefix="/api/nyora", tags=["nyora"])
-app.include_router(mangabuff.router, prefix="/api/mangabuff", tags=["mangabuff"])
 app.include_router(mwx.router, prefix="/api/mwx", tags=["mwx"])
 app.include_router(teams.router, prefix="/api/teams", tags=["teams"])
 app.include_router(uploads.router, prefix="/api/uploads", tags=["uploads"])

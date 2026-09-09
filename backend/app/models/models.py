@@ -103,6 +103,31 @@ class SourceTitleMapping(Base):
     title = relationship("Title", back_populates="source_mappings")
 
 
+class MwxCatalogCursor(Base):
+    __tablename__ = "mwx_catalog_cursors"
+
+    source_key = Column(String, primary_key=True)
+    next_page = Column(Integer, nullable=False, default=1, server_default="1")
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
+class MwxCatalogCandidate(Base):
+    __tablename__ = "mwx_catalog_candidates"
+    __table_args__ = (UniqueConstraint("source_key", "source_title_id", name="uq_mwx_catalog_candidate"),)
+
+    id = Column(Integer, primary_key=True)
+    source_key = Column(String, nullable=False, index=True)
+    source_title_id = Column(String, nullable=False)
+    catalog_title = Column(String, nullable=False)
+    cover_image = Column(String, nullable=True)
+    state = Column(String, nullable=False, default="pending", server_default="pending", index=True)
+    attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    error = Column(Text, nullable=True)
+    title_id = Column(Integer, ForeignKey("titles.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
 class LogicalChapter(Base):
     __tablename__ = "logical_chapters"
     __table_args__ = (

@@ -21,9 +21,8 @@ async def run(args):
             raise SystemExit("MWX sync is already running")
         async with async_session() as db:
             catalog = await sync_mwx_catalog(
-                db, max_pages=args.catalog_pages,
-                new_per_source=args.new_per_source,
-                languages=frozenset({args.language}) if args.language else None,
+                db, pages_per_source=args.catalog_pages,
+                metadata_budget=args.metadata_budget,
             )
             metadata = await refresh_mwx_metadata(db)
             mappings = (await db.execute(select(SourceTitleMapping))).scalars().all()
@@ -54,8 +53,7 @@ if __name__ == "__main__":
         try:
             parser = argparse.ArgumentParser(description=__doc__)
             parser.add_argument("--catalog-pages", type=int, default=1)
-            parser.add_argument("--new-per-source", type=int, default=3)
-            parser.add_argument("--language")
+            parser.add_argument("--metadata-budget", type=int, default=300)
             await run(parser.parse_args())
         finally:
             await chapter_provider_registry.close_all()

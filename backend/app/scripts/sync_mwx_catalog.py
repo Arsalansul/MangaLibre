@@ -1,0 +1,32 @@
+"""Run one bounded MWX catalogue discovery and metadata-enrichment pass.
+
+python -m app.scripts.sync_mwx_catalog [--pages-per-source 3] [--metadata-budget 300]
+"""
+
+import argparse
+import asyncio
+import json
+
+from app.database.session import async_session
+from app.services.mwx_catalog import enrich_mwx_metadata, sync_mwx_catalog
+
+
+async def run(args) -> None:
+    async with async_session() as db:
+        if args.metadata_only:
+            report = {"metadata": await enrich_mwx_metadata(db, budget=args.metadata_budget)}
+        else:
+            report = await sync_mwx_catalog(
+                db,
+                pages_per_source=args.pages_per_source,
+                metadata_budget=args.metadata_budget,
+            )
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pages-per-source", type=int, default=3)
+    parser.add_argument("--metadata-budget", type=int, default=300)
+    parser.add_argument("--metadata-only", action="store_true")
+    asyncio.run(run(parser.parse_args()))

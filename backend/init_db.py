@@ -51,6 +51,14 @@ async def create_tables():
         await conn.execute(text(
             "ALTER TABLE source_title_mappings ADD COLUMN IF NOT EXISTS metadata_refreshed_at TIMESTAMPTZ"
         ))
+        await conn.execute(text("""
+            UPDATE source_title_mappings SET source_key = 'mwx-mangabuff'
+            WHERE source_key = 'mangabuff'
+        """))
+        await conn.execute(text("""
+            UPDATE source_releases SET source_key = 'mwx-mangabuff'
+            WHERE source_key = 'mangabuff'
+        """))
         await conn.execute(text(
             "ALTER TABLE user_library ADD COLUMN IF NOT EXISTS "
             "reading_language VARCHAR NOT NULL DEFAULT 'ru'"

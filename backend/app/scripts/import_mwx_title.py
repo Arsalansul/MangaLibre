@@ -15,9 +15,9 @@ from app.database.session import async_session
 from app.models.models import Title, SourceTitleMapping, Genre, TitleGenre
 from app.scripts.import_mangabuff_title import matching_titles
 from app.services.chapter_providers import chapter_provider_registry
-from app.services.chapter_providers.mwx import MwxChapterProvider, plain
+from app.services.chapter_providers.mwx import plain
 from app.services.genres import get_or_create_genre
-from app.services.mwx_metadata import metadata_snapshot
+from app.services.mwx_metadata import is_mwx_provider, metadata_snapshot
 from app.services.sync_service import SyncService
 
 
@@ -33,7 +33,7 @@ def metadata_names(metadata, aliases=()):
 
 async def run(args):
     provider = chapter_provider_registry.get(args.source)
-    if not isinstance(provider, MwxChapterProvider):
+    if not is_mwx_provider(provider):
         raise SystemExit("Expected an enabled MWX source")
     metadata = await provider.get_metadata(args.url)
     names = metadata_names(metadata, args.alias or [])
@@ -72,7 +72,7 @@ async def run(args):
                 alt_titles=names, description=plain(metadata.get("summary", "")) or None,
                 cover_image=metadata.get("cover") or None, type=args.type,
                 status={"complete": "completed", "single": "completed"}.get(metadata.get("status"), metadata.get("status") or None),
-                is_adult=metadata.get("is_mature", False) or provider.spec.get("adult", False),
+                is_adult=metadata.get("is_mature", False) or getattr(provider, "spec", {}).get("adult", False),
                 available_chapter_languages=[provider.language],
                 chapter_counts_by_language={provider.language: len(chapters)})
             db.add(title)
