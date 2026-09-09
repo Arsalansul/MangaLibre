@@ -1,10 +1,12 @@
 """Создание таблиц и заполнение БД начальными данными"""
 import asyncio
 import logging
+from urllib.parse import urlsplit
 
 from sqlalchemy import select, text
 
 from app.database.session import engine, async_session
+from app.core.config import get_settings
 from app.models.models import Base, Genre
 
 logging.basicConfig(level=logging.INFO)
@@ -59,6 +61,17 @@ async def create_tables():
             UPDATE source_releases SET source_key = 'mwx-mangabuff'
             WHERE source_key = 'mangabuff'
         """))
+        public = urlsplit(get_settings().NYORA_IMAGE_PUBLIC_URL)
+        cover_prefix = f"{public.scheme}://{public.netloc}/api/mwx/covers/"
+        await conn.execute(text("""
+            UPDATE titles AS title
+            SET cover_image = :cover_prefix || title.id
+            FROM source_title_mappings AS mapping
+            WHERE mapping.title_id = title.id
+              AND mapping.source_key LIKE 'mwx-%'
+              AND title.mangadex_id LIKE 'local:%'
+              AND title.cover_image = mapping.metadata_snapshot ->> 'cover_image'
+        """), {"cover_prefix": cover_prefix})
         await conn.execute(text(
             "ALTER TABLE user_library ADD COLUMN IF NOT EXISTS "
             "reading_language VARCHAR NOT NULL DEFAULT 'ru'"

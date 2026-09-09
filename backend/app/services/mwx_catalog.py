@@ -12,7 +12,7 @@ from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
 from app.services.chapter_providers.mwx import MwxChapterProvider
 from app.services.genres import get_or_create_genre
-from app.services.mwx_metadata import metadata_snapshot
+from app.services.mwx_metadata import cover_proxy_url, metadata_snapshot
 
 
 def normalized_name(value: str) -> str:
@@ -92,6 +92,8 @@ async def enrich_mwx_metadata(db, *, budget=300) -> dict:
                     is_adult=snapshot["is_adult"], available_chapter_languages=[snapshot["language"]])
                 db.add(title)
                 await db.flush()
+                if snapshot["cover_image"]:
+                    title.cover_image = cover_proxy_url(title.id)
                 for name in title_names(title):
                     name_index.setdefault(name, set()).add(title.id)
                 report["created"] += 1

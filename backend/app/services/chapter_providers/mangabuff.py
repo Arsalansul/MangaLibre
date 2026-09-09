@@ -142,5 +142,18 @@ class MwxMangabuffProvider:
                 raise ValueError("Invalid image size")
             return response.content, str(response.url), media_type
 
+    def fetch_cover(self, url, title_url):
+        validate_url(url, image=True)
+        validate_url(title_url)
+        with httpx.Client(timeout=30, follow_redirects=False, headers=HEADERS) as client:
+            response = client.get(url)
+            response.raise_for_status()
+            media_type = response.headers.get("content-type", "").split(";", 1)[0].lower()
+            if media_type not in {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"}:
+                raise ValueError("Source did not return an image")
+            if not response.content or len(response.content) > MAX_IMAGE_BYTES:
+                raise ValueError("Invalid image size")
+            return response.content, str(response.url), media_type
+
     async def close(self):
         pass

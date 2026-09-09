@@ -169,6 +169,17 @@ class MwxChapterProvider:
         with httpx.Client(timeout=30, follow_redirects=False) as client:
             return fetch_public(client, url, hosts=self.image_hosts, headers=headers, image=True)
 
+    def fetch_cover(self, url, title_url):
+        normalize_public_url(title_url, self.html_hosts)
+        config = load_source(self.parser, PARSER_DIR).data
+        # Cover CDNs are not always the same hosts as chapter images. The URL
+        # came from the parsed title page; DNS validation still prevents access
+        # to private addresses while the source Referer makes hotlink-protected
+        # covers work.
+        headers = source_headers(config, referer=config["host"])
+        with httpx.Client(timeout=30, follow_redirects=False) as client:
+            return fetch_public(client, url, hosts=None, headers=headers, image=True)
+
     async def close(self):
         pass
 

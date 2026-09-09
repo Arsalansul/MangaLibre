@@ -2,10 +2,12 @@
 
 import re
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from app.core.config import get_settings
 from app.models.models import Genre, SourceTitleMapping, Title, TitleGenre, is_local_title
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
@@ -15,6 +17,12 @@ from app.services.genres import get_or_create_genre
 
 def is_mwx_provider(provider) -> bool:
     return isinstance(provider, (MwxChapterProvider, MwxMangabuffProvider))
+
+
+def cover_proxy_url(title_id: int) -> str:
+    parts = urlsplit(get_settings().NYORA_IMAGE_PUBLIC_URL)
+    origin = f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""
+    return f"{origin}/api/mwx/covers/{title_id}"
 
 
 def metadata_snapshot(provider, metadata: dict) -> dict:

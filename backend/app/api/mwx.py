@@ -5,8 +5,13 @@ import httpx
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from jose import JWTError, jwt
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import Depends
 
 from app.core.config import get_settings
+from app.database.session import get_db
+from app.models.models import SourceTitleMapping
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.mwx import MwxChapterProvider
 from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
@@ -41,3 +46,29 @@ async def mwx_image(token: str):
         raise HTTPException(502, "Source image is unavailable") from exc
     return Response(content, media_type=media_type,
                     headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/covers/{title_id}")
+async def mwx_cover(title_id: int, db: AsyncSession = Depends(get_db)):
+    mappings = (await db.execute(select(SourceTitleMapping).where(
+        SourceTitleMapping.title_id == title_id,
+        SourceTitleMapping.source_key.like("mwx-%"),
+    ))).scalars().all()
+    mapping = next((row for row in mappings if (row.metadata_snapshot or {}).get("cover_image")), None)
+    if mapping is None:
+        raise HTTPException(404, "Cover is unavailable")
+    try:
+        provider = chapter_provider_registry.get(mapping.source_key)
+        if not isinstance(provider, (MwxChapterProvider, MwxMangabuffProvider)):
+            raise ValueError("Not an enabled MWX provider")
+        cover_url = mapping.metadata_snapshot["cover_image"]
+        async with _image_slots:
+            content, _, media_type = await asyncio.to_thread(
+                provider.fetch_cover, cover_url, mapping.source_title_id
+            )
+    except (httpx.HTTPError, ValueError, OSError, KeyError, LookupError) as exc:
+        raise HTTPException(502, "Source cover is unavailable") from exc
+    return Response(content, media_type=media_type, headers={
+        "Cache-Control": "public, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+    })
