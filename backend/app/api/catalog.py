@@ -126,16 +126,18 @@ async def _refresh_chapters_in_background(title_id: int) -> None:
 
 
 async def _refresh_mwx_chapters(title_id: int, db: AsyncSession) -> None:
-    if not await redis_lock_manager.claim(
-        f"mwx-chapter-refresh:{title_id}", ttl=MWX_CHAPTER_REFRESH_INTERVAL
-    ):
-        return
     source_keys = (await db.execute(
         select(SourceTitleMapping.source_key).where(
             SourceTitleMapping.title_id == title_id,
             SourceTitleMapping.source_key.like("mwx-%"),
         )
     )).scalars().all()
+    if not source_keys:
+        return
+    if not await redis_lock_manager.claim(
+        f"mwx-chapter-refresh:{title_id}", ttl=MWX_CHAPTER_REFRESH_INTERVAL
+    ):
+        return
     for source_key in source_keys:
         try:
             await SyncService(db).sync_title_chapters(title_id, source_key)

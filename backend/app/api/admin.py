@@ -1,9 +1,11 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database.session import get_db
+from app.database.session import async_session, get_db
 from app.core.auth import get_current_admin, get_current_user
 from app.models.models import MwxCatalogCandidate, SourceTitleMapping, Team, TeamMember, Title, User
 from app.core.team_auth import load_team
@@ -15,6 +17,22 @@ from app.services.mwx_catalog import import_mwx_title, normalized_name
 
 router = APIRouter()
 settings = get_settings()
+logger = logging.getLogger(__name__)
+
+
+async def _sync_resolved_mwx_title(title_id: int, source_key: str) -> None:
+    """Fetch chapters immediately after an administrator confirms a mapping."""
+    async with async_session() as db:
+        try:
+            await SyncService(db).sync_title_chapters(title_id, source_key)
+        except Exception:
+            await db.rollback()
+            logger.warning(
+                "Chapter sync after MWX ambiguity resolution failed for title_id=%s source=%s",
+                title_id,
+                source_key,
+                exc_info=True,
+            )
 
 
 class AmbiguousResolutionRequest(BaseModel):
@@ -66,6 +84,7 @@ async def list_ambiguous_mwx(
 async def resolve_ambiguous_mwx(
     candidate_id: int,
     payload: AmbiguousResolutionRequest,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ):
@@ -87,6 +106,7 @@ async def resolve_ambiguous_mwx(
         candidate = await db.get(MwxCatalogCandidate, candidate_id)
         candidate.state, candidate.title_id, candidate.error = "imported", title.id, None
         await db.commit()
+        background_tasks.add_task(_sync_resolved_mwx_title, title.id, candidate.source_key)
         return {"state": "imported", "title_id": title.id}
     if payload.title_id is None:
         raise HTTPException(status_code=422, detail="Укажите локальный ID тайтла")
@@ -115,6 +135,7 @@ async def resolve_ambiguous_mwx(
     mapping.confirmed = True
     candidate.state, candidate.title_id, candidate.error = "imported", title.id, None
     await db.commit()
+    background_tasks.add_task(_sync_resolved_mwx_title, title.id, candidate.source_key)
     return {"state": "imported", "title_id": title.id}
 
 
