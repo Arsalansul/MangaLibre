@@ -9,6 +9,7 @@ from app.api.library import add_favorite, remove_favorite
 from app.api.ratings import rate_title
 from app.api.social import (
     add_chapter_comment,
+    get_chapter_comments,
     add_title_comment,
     delete_comment,
     edit_comment,
@@ -16,7 +17,18 @@ from app.api.social import (
     set_reaction,
 )
 from app.main import app
-from app.models.models import Base, Chapter, Comment, CommentReaction, Title, User, UserFavorite, UserRating
+from app.models.models import (
+    Base,
+    Chapter,
+    Comment,
+    CommentReaction,
+    LogicalChapter,
+    SourceRelease,
+    Title,
+    User,
+    UserFavorite,
+    UserRating,
+)
 from app.schemas.schemas import CommentCreate, CommentReactionUpdate, CommentUpdate
 
 
@@ -35,10 +47,22 @@ async def _social_session():
     title = Title(mangadex_id="title-1", title="Title")
     db.add_all([owner, other, title])
     await db.flush()
-    chapter = Chapter(mangadex_id="chapter-1", title_id=title.id, chapter_number="1")
+    # One chapter, two translations of it: a legacy row the reader addresses by
+    # its own id, and a release-only one it addresses by minus the release id.
+    logical = LogicalChapter(title_id=title.id, chapter_number="1")
+    db.add(logical)
+    await db.flush()
+    chapter = Chapter(mangadex_id="chapter-1", title_id=title.id, chapter_number="1",
+                      logical_chapter_id=logical.id)
     db.add(chapter)
+    await db.flush()
+    db.add(SourceRelease(logical_chapter_id=logical.id, source_key="legacy",
+                         source_chapter_id="c1", legacy_chapter_id=chapter.id))
+    release_only = SourceRelease(logical_chapter_id=logical.id, source_key="team",
+                                 source_chapter_id="c1-team")
+    db.add(release_only)
     await db.commit()
-    return engine, db, owner, other, title, chapter
+    return engine, db, owner, other, title, chapter, release_only
 
 
 @pytest.mark.asyncio
@@ -63,7 +87,7 @@ async def test_social_mutations_require_authentication() -> None:
 
 @pytest.mark.asyncio
 async def test_favorites_are_scoped_to_user_and_idempotent() -> None:
-    engine, db, owner, other, title, _ = await _social_session()
+    engine, db, owner, other, title, _, _release = await _social_session()
     try:
         assert (await add_favorite(title.id, owner, db))["is_favorite"] is True
         assert (await add_favorite(title.id, owner, db))["is_favorite"] is True
@@ -84,7 +108,7 @@ async def test_favorites_are_scoped_to_user_and_idempotent() -> None:
 
 @pytest.mark.asyncio
 async def test_rating_enforces_range_and_upserts_per_user() -> None:
-    engine, db, owner, other, title, _ = await _social_session()
+    engine, db, owner, other, title, _, _release = await _social_session()
     try:
         for invalid in (0, 11):
             with pytest.raises(HTTPException) as error:
@@ -104,8 +128,35 @@ async def test_rating_enforces_range_and_upserts_per_user() -> None:
 
 
 @pytest.mark.asyncio
+async def test_chapter_comments_are_shared_by_every_release_of_the_chapter() -> None:
+    """The reader addresses whichever translation it is showing; the discussion
+    belongs to the chapter. A release with no legacy row used to 404 on POST."""
+    engine, db, owner, _, _title, chapter, release_only = await _social_session()
+    try:
+        from_release = await add_chapter_comment(
+            -release_only.id, CommentCreate(text="read the team's version"), owner, db)
+        from_legacy = await add_chapter_comment(
+            chapter.id, CommentCreate(text="read the other one"), owner, db)
+        assert from_release.logical_chapter_id == from_legacy.logical_chapter_id
+
+        # Either address reaches the same thread.
+        for chapter_id in (chapter.id, -release_only.id):
+            thread = await get_chapter_comments(chapter_id, "newest", owner.id, db)
+            assert {c.text for c in thread} == {"read the team's version", "read the other one"}
+
+        # A chapter nobody has, rather than an exception.
+        assert await get_chapter_comments(-999999, "newest", None, db) == []
+        with pytest.raises(HTTPException) as missing:
+            await add_chapter_comment(-999999, CommentCreate(text="nowhere"), owner, db)
+        assert missing.value.status_code == 404
+    finally:
+        await db.close()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_comment_replies_must_be_one_level_and_match_target() -> None:
-    engine, db, owner, _, title, chapter = await _social_session()
+    engine, db, owner, _, title, chapter, _release = await _social_session()
     try:
         root = await add_title_comment(title.id, CommentCreate(text=" root "), owner, db)
         reply = await add_title_comment(title.id, CommentCreate(text="reply", parent_id=root.id), owner, db)
@@ -125,7 +176,7 @@ async def test_comment_replies_must_be_one_level_and_match_target() -> None:
 
 @pytest.mark.asyncio
 async def test_comment_ownership_soft_delete_and_reactions() -> None:
-    engine, db, owner, other, title, _ = await _social_session()
+    engine, db, owner, other, title, _, _release = await _social_session()
     try:
         created = await add_title_comment(title.id, CommentCreate(text="hello"), owner, db)
         with pytest.raises(HTTPException) as forbidden_edit:

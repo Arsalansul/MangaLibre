@@ -321,7 +321,7 @@ export interface UserRating {
 export interface Comment {
   id: number;
   title_id: number | null;
-  chapter_id: number | null;
+  logical_chapter_id: number | null;
   user_id: number;
   text: string;
   parent_id: number | null;

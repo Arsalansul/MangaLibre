@@ -121,7 +121,39 @@ async def create_tables():
             "target_unavailable BOOLEAN NOT NULL DEFAULT false"
         ))
         await conn.execute(text("ALTER TABLE comments ALTER COLUMN title_id DROP NOT NULL"))
-        await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS chapter_id INTEGER REFERENCES chapters(id) ON DELETE CASCADE"))
+        # A chapter comment now hangs off the logical chapter rather than off a
+        # `chapters` row. Only a fraction of the catalogue has one: every other
+        # chapter reaches the reader as a `source_releases` row, addressed by
+        # minus its release id, which no foreign key to `chapters` can accept --
+        # so posting on those failed outright. The logical chapter is also the
+        # identity read progress already uses, and the one readers mean: one
+        # chapter is one discussion however many teams have translated it.
+        await conn.execute(text(
+            "ALTER TABLE comments ADD COLUMN IF NOT EXISTS "
+            "logical_chapter_id INTEGER REFERENCES logical_chapters(id) ON DELETE CASCADE"
+        ))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_comments_logical_chapter_id ON comments (logical_chapter_id)"
+        ))
+        # Dropping the old column takes the old check constraint with it.
+        await conn.execute(text("""
+            DO $$ BEGIN
+                IF EXISTS (SELECT 1 FROM information_schema.columns
+                           WHERE table_name = 'comments' AND column_name = 'chapter_id') THEN
+                    UPDATE comments AS target SET logical_chapter_id = chapter.logical_chapter_id
+                    FROM chapters AS chapter
+                    WHERE chapter.id = target.chapter_id AND target.logical_chapter_id IS NULL;
+                    ALTER TABLE comments DROP COLUMN chapter_id;
+                END IF;
+            END $$
+        """))
+        # Left by a chapter whose logical identity was deleted out from under it
+        # (chapters.logical_chapter_id is ON DELETE SET NULL). No query can reach
+        # such a row -- both targets are null -- and the cascade would have taken
+        # it had the comment been attached to the logical chapter already.
+        await conn.execute(text(
+            "DELETE FROM comments WHERE title_id IS NULL AND logical_chapter_id IS NULL"
+        ))
         await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS dislikes_count INTEGER NOT NULL DEFAULT 0"))
         await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS is_spoiler BOOLEAN NOT NULL DEFAULT false"))
         await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false"))
@@ -241,13 +273,14 @@ async def create_tables():
             WHERE chapter.logical_chapter_id IS NOT NULL
             ON CONFLICT (source_key, source_chapter_id) DO NOTHING
         """))
+        # Dropped rather than guarded against duplication: a database carrying the
+        # old constraint has to lose it, and the definition below is the only one
+        # that holds either way.
+        await conn.execute(text("ALTER TABLE comments DROP CONSTRAINT IF EXISTS ck_comment_exactly_one_target"))
         await conn.execute(text("""
-            DO $$ BEGIN
-                ALTER TABLE comments ADD CONSTRAINT ck_comment_exactly_one_target
-                CHECK ((title_id IS NOT NULL AND chapter_id IS NULL)
-                    OR (title_id IS NULL AND chapter_id IS NOT NULL));
-            EXCEPTION WHEN duplicate_object THEN NULL;
-            END $$
+            ALTER TABLE comments ADD CONSTRAINT ck_comment_exactly_one_target
+            CHECK ((title_id IS NOT NULL AND logical_chapter_id IS NULL)
+                OR (title_id IS NULL AND logical_chapter_id IS NOT NULL))
         """))
         await conn.execute(text("""
             DO $$ BEGIN

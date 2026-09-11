@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import get_current_user
 from app.core.security import decode_token
 from app.database.session import get_db
-from app.models.models import Chapter, Comment, CommentReaction, Title, User, UserReadProgress
+from app.models.models import Chapter, Comment, CommentReaction, LogicalChapter, SourceRelease, Title, User, UserReadProgress
 from app.schemas.schemas import CommentCreate, CommentReactionUpdate, CommentResponse, CommentUpdate
 from app.services.cover_urls import public_cover_url
 
@@ -31,7 +31,7 @@ async def optional_user_id(token: Optional[str] = Depends(optional_oauth2)) -> O
 
 def _response(comment: Comment, username: str, my_reaction: Optional[int] = None, replies=None):
     return CommentResponse(
-        id=comment.id, title_id=comment.title_id, chapter_id=comment.chapter_id,
+        id=comment.id, title_id=comment.title_id, logical_chapter_id=comment.logical_chapter_id,
         user_id=comment.user_id, username=username,
         text="" if comment.is_deleted else comment.text, parent_id=comment.parent_id,
         likes_count=comment.likes_count or 0, dislikes_count=comment.dislikes_count or 0,
@@ -69,24 +69,39 @@ async def get_title_comments(title_id: int, sort: Literal["newest", "popular"] =
     return await _list_comments(db, Comment.title_id == title_id, sort, user_id)
 
 
+# The reader addresses a chapter the way the catalogue handed it over: a legacy
+# `chapters` row by its own id, and every other release by minus its release id.
+# Only a fraction of the catalogue has a legacy row, so resolving both to the
+# logical chapter is what lets the other 98% be discussed at all -- and it is
+# also the answer readers expect, since a chapter is one discussion no matter
+# whose translation of it they happen to be reading.
+async def _logical_chapter_id(db: AsyncSession, chapter_id: int) -> Optional[int]:
+    if chapter_id > 0:
+        return await db.scalar(select(Chapter.logical_chapter_id).where(Chapter.id == chapter_id))
+    return await db.scalar(select(SourceRelease.logical_chapter_id).where(SourceRelease.id == -chapter_id))
+
+
 @router.get("/chapters/{chapter_id}/comments", response_model=list[CommentResponse])
 async def get_chapter_comments(chapter_id: int, sort: Literal["newest", "popular"] = "newest",
                                user_id: Optional[int] = Depends(optional_user_id), db: AsyncSession = Depends(get_db)):
-    return await _list_comments(db, Comment.chapter_id == chapter_id, sort, user_id)
+    logical_id = await _logical_chapter_id(db, chapter_id)
+    if logical_id is None:
+        return []
+    return await _list_comments(db, Comment.logical_chapter_id == logical_id, sort, user_id)
 
 
-async def _create_comment(db, user, data, title_id=None, chapter_id=None):
+async def _create_comment(db, user, data, title_id=None, logical_chapter_id=None):
     text = data.text.strip()
     if not text:
         raise HTTPException(422, "Комментарий не может быть пустым")
-    target_model, target_id = (Title, title_id) if title_id is not None else (Chapter, chapter_id)
-    if not await db.scalar(select(target_model.id).where(target_model.id == target_id)):
+    target_model, target_id = (Title, title_id) if title_id is not None else (LogicalChapter, logical_chapter_id)
+    if target_id is None or not await db.scalar(select(target_model.id).where(target_model.id == target_id)):
         raise HTTPException(404, "Объект обсуждения не найден")
     if data.parent_id is not None:
         parent = await db.get(Comment, data.parent_id)
-        if not parent or parent.is_deleted or parent.parent_id is not None or parent.title_id != title_id or parent.chapter_id != chapter_id:
+        if not parent or parent.is_deleted or parent.parent_id is not None or parent.title_id != title_id or parent.logical_chapter_id != logical_chapter_id:
             raise HTTPException(400, "Ответ разрешён только на корневой комментарий этого обсуждения")
-    comment = Comment(title_id=title_id, chapter_id=chapter_id, user_id=user.id,
+    comment = Comment(title_id=title_id, logical_chapter_id=logical_chapter_id, user_id=user.id,
                       text=text, parent_id=data.parent_id, is_spoiler=data.is_spoiler)
     db.add(comment)
     await db.commit()
@@ -101,7 +116,7 @@ async def add_title_comment(title_id: int, data: CommentCreate, user: User = Dep
 
 @router.post("/chapters/{chapter_id}/comments", response_model=CommentResponse, status_code=201)
 async def add_chapter_comment(chapter_id: int, data: CommentCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    return await _create_comment(db, user, data, chapter_id=chapter_id)
+    return await _create_comment(db, user, data, logical_chapter_id=await _logical_chapter_id(db, chapter_id))
 
 
 @router.patch("/comments/{comment_id}", response_model=CommentResponse)

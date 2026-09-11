@@ -150,6 +150,7 @@ class LogicalChapter(Base):
     releases = relationship("SourceRelease", back_populates="logical_chapter", cascade="all, delete-orphan")
     legacy_releases = relationship("Chapter", back_populates="logical_chapter")
     read_progress = relationship("UserReadProgress", back_populates="logical_chapter", cascade="all, delete-orphan")
+    comments = relationship("Comment", back_populates="logical_chapter", cascade="all, delete-orphan")
 
 
 class SourceRelease(Base):
@@ -337,15 +338,18 @@ class Comment(Base):
     __tablename__ = "comments"
     __table_args__ = (
         CheckConstraint(
-            "(title_id IS NOT NULL AND chapter_id IS NULL) OR "
-            "(title_id IS NULL AND chapter_id IS NOT NULL)",
+            "(title_id IS NOT NULL AND logical_chapter_id IS NULL) OR "
+            "(title_id IS NULL AND logical_chapter_id IS NOT NULL)",
             name="ck_comment_exactly_one_target",
         ),
     )
 
     id = Column(Integer, primary_key=True)
     title_id = Column(Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=True)
-    chapter_id = Column(Integer, ForeignKey("chapters.id", ondelete="CASCADE"), nullable=True)
+    # The logical chapter, not a release: one chapter is one discussion however
+    # many teams have translated it, and most releases have no `chapters` row to
+    # point at in the first place.
+    logical_chapter_id = Column(Integer, ForeignKey("logical_chapters.id", ondelete="CASCADE"), nullable=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     text = Column(Text, nullable=False)
     parent_id = Column(Integer, ForeignKey("comments.id"), nullable=True)
@@ -357,6 +361,7 @@ class Comment(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     title = relationship("Title", back_populates="comments")
+    logical_chapter = relationship("LogicalChapter", back_populates="comments")
     user = relationship("User", back_populates="comments")
     replies = relationship("Comment", back_populates="parent", cascade="all, delete-orphan")
     parent = relationship("Comment", back_populates="replies", remote_side=[id])

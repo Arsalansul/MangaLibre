@@ -357,7 +357,7 @@ class CommentReactionUpdate(BaseModel):
 class CommentResponse(BaseModel):
     id: int
     title_id: Optional[int]
-    chapter_id: Optional[int]
+    logical_chapter_id: Optional[int]
     user_id: int
     text: str
     parent_id: Optional[int]
