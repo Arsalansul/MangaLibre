@@ -40,6 +40,14 @@ RELATED_PRIORITY = {name: index for index, name in enumerate((
 ))}
 
 
+def upstream_source_family(source_key: str) -> str | None:
+    """Identify the same public site reached through Nyora and MWX."""
+    for prefix in ("mwx-", "nyora-"):
+        if source_key.startswith(prefix):
+            return source_key.removeprefix(prefix)
+    return None
+
+
 async def _refresh_and_import_relations(title_id: int, mangadex_id: str) -> None:
     """Refresh relation metadata and import a bounded set of missing targets."""
     # A title a team brought in has no upstream row to read: asking MangaDex for
@@ -857,7 +865,32 @@ async def get_title_sources(
             team_avatar_url=absolute_media_url(team.avatar_url, storage) if team is not None else None,
             team_is_verified=bool(team.is_verified) if team is not None else False,
         ))
-    return sorted(sources, key=lambda source: (source.language, -source.chapters_count, source.source_name.casefold()))
+    # During the Nyora -> MWX transition the same public site can be mapped by
+    # both transports (for example nyora-weebcentral and mwx-weebcentral). It is
+    # one reader-facing source. Prefer a populated MWX row; until its first sync
+    # succeeds, retain the populated legacy row rather than showing an empty
+    # duplicate that says "updating".
+    collapsed: dict[tuple[str, str], TitleSourceResponse] = {}
+    passthrough = []
+    for source in sources:
+        family = upstream_source_family(source.source_key)
+        if family is None or source.team_slug is not None:
+            passthrough.append(source)
+            continue
+        key = (source.language, family)
+        previous = collapsed.get(key)
+        rank = (source.chapters_count > 0, source.source_key.startswith("mwx-"), source.chapters_count)
+        previous_rank = (
+            previous.chapters_count > 0,
+            previous.source_key.startswith("mwx-"),
+            previous.chapters_count,
+        ) if previous is not None else None
+        if previous is None or rank > previous_rank:
+            collapsed[key] = source
+    visible_sources = [*passthrough, *collapsed.values()]
+    return sorted(visible_sources, key=lambda source: (
+        source.language, -source.chapters_count, source.source_name.casefold()
+    ))
 
 
 @router.get("/{title_id}/teams", response_model=List[TitleTeamResponse])
