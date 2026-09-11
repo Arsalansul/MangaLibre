@@ -89,6 +89,25 @@ def test_mangahere_requests_pass_the_adult_gate_cookie(monkeypatch):
     assert captured["headers"]["cookie"] == "isAdult=1"
 
 
+def test_mangapoisk_reads_embedded_page_json(monkeypatch):
+    engine = MwxEngine("mangapoisk", hosts=frozenset({"mangapoisk.me"}))
+    fixture = (
+        "&quot;pages&quot;:["
+        "{&quot;link&quot;:&quot;https://static2.mangapoisk.me/pages/1/2/first.jpg&quot;},"
+        "{&quot;link&quot;:&quot;https://static2.mangapoisk.me/pages/1/2/second.jpg&quot;}"
+        "]"
+    )
+    monkeypatch.setattr(engine, "fetch", lambda url, section=None: (fixture, url))
+    try:
+        pages = engine.chapter("https://mangapoisk.me/manga/test/chapter/1-1")
+    finally:
+        engine.close()
+    assert pages == [
+        "https://static2.mangapoisk.me/pages/1/2/first.jpg",
+        "https://static2.mangapoisk.me/pages/1/2/second.jpg",
+    ]
+
+
 def test_unknown_number_and_duplicate_numbers_fail_closed():
     with pytest.raises(ParserError):
         chapter_number({"title": "Extra", "link": "https://example.org/opaque"})

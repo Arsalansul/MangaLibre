@@ -93,6 +93,16 @@ class MwxEngine(Engine):
         return data.decode(self.source.data.get("encoding") or "utf-8", errors="replace"), final
 
     def chapter(self, url):
+        if self.parser == "mangapoisk":
+            text, _ = self.fetch(url, self.source.data["chapter_complete"])
+            decoded = html.unescape(text)
+            pages = list(dict.fromkeys(re.findall(
+                r'"link":"(https://static2\.mangapoisk\.me/pages/[^"\\]+)"',
+                decoded,
+            )))
+            if not 1 <= len(pages) <= 500:
+                raise ParserError("MangaPoisk chapter has no valid embedded page list")
+            return pages
         if self.parser != "unicomics":
             return super().chapter(url)
         text, final = self.fetch(url, self.source.data["chapter_complete"])
