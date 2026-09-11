@@ -4,9 +4,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "react-query";
-import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, ExternalLink, Languages, Library, List, MessageCircle, PanelLeftClose, PanelRightClose, Users } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, ExternalLink, GalleryVertical, Languages, Library, List, MessageCircle, PanelLeftClose, PanelRightClose, Rows3, Scroll, Users } from "lucide-react";
 import { getLocalizedTitle, useTitleDisplayLanguage } from "@/lib/title-language";
 import { useUiLocale, type UiLocale } from "@/stores/ui-locale";
+import { useReaderPageView, type PageView } from "@/stores/page-view";
 import { fetchReadProgress, markChapterRead } from "@/lib/api";
 import { AddToLibraryButton } from "@/components/add-to-library-button";
 import { CommentsSection } from "@/components/comments-section";
@@ -34,6 +35,7 @@ const readerMessages = {
     chapterAbsent: "нет этой главы", handoffHint: "Этот перевод заканчивается здесь — дальше переводит другая команда",
     expandInfo: "Развернуть информацию", previousChapter: "Предыдущая глава", pageAlt: "Страница {page} из {total}",
     pageShort: "Стр.", goToPage: "Перейти к странице",
+    pageView: "Вид страниц", pageViewPages: "Страницами", pageViewStrip: "Лентой",
     externalTitle: "Эта глава опубликована вне MangaDex", externalBody: "У главы нет страниц в читалке. Откройте официальный источник в новой вкладке — список глав останется здесь.",
     openExternal: "Открыть внешнюю главу", pagesUnavailableTitle: "Страницы сейчас недоступны", pagesUnavailable: "MangaDex не вернул страницы этой главы. Попробуйте обновить её позже.",
     chapterMissing: "Эта глава не найдена в сохранённом списке.", backToChapters: "Вернуться к главам", emptyTitle: "В этой главе нет страниц",
@@ -52,6 +54,7 @@ const readerMessages = {
     chapterAbsent: "chapter unavailable", handoffHint: "This translation ends here — another team carries on",
     expandInfo: "Expand information", previousChapter: "Previous chapter", pageAlt: "Page {page} of {total}",
     pageShort: "Page", goToPage: "Go to page",
+    pageView: "Page view", pageViewPages: "Pages", pageViewStrip: "Strip",
     externalTitle: "This chapter is published outside MangaDex", externalBody: "This chapter has no pages in the reader. Open the official source in a new tab — the chapter list will remain here.",
     openExternal: "Open external chapter", pagesUnavailableTitle: "Pages are currently unavailable", pagesUnavailable: "MangaDex did not return pages for this chapter. Try refreshing it later.",
     chapterMissing: "This chapter was not found in the saved list.", backToChapters: "Back to chapters", emptyTitle: "This chapter has no pages",
@@ -95,7 +98,12 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   const [rightOpen, setRightOpen] = useState(true);
   const [mobileChaptersOpen, setMobileChaptersOpen] = useState(false);
   const titleLanguage = useTitleDisplayLanguage();
+  const { kind: pageKind, view: pageView, setView: setPageView, load: loadPageView } = useReaderPageView(title?.type);
   const pages = pagesData?.pages ?? [];
+  // The strip replaces the paper table wholesale -- mat, margins, cards and
+  // all -- so everything from the container down has to know which of the two
+  // is about to be drawn, not merely which one the reader asked for.
+  const showStrip = pageView === "strip" && pages.length > 0 && !pagesError && !currentChapter?.external_url;
   const titleName = title ? getLocalizedTitle(title, titleLanguage) : t("titleFallback");
   const readingLanguage = currentChapter?.language ?? "";
   const availableLanguages = useMemo(
@@ -207,7 +215,8 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
 
   useEffect(() => {
     loadUiLocale();
-  }, [loadUiLocale]);
+    loadPageView();
+  }, [loadPageView, loadUiLocale]);
 
   useEffect(() => {
     try {
@@ -347,13 +356,51 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       // direction the thing being moved through actually runs.
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
-        scrollToPage(page + (event.key === "ArrowDown" ? 1 : -1));
+        // In the strip a page boundary is a file boundary nobody can see, and
+        // its height is arbitrary: one slice is a title band, the next is eight
+        // screens of artwork. A screenful is the move a continuous strip
+        // implies; a slice is the move a stack of sheets implies.
+        if (showStrip) window.scrollBy({ top: window.innerHeight * 0.9 * (event.key === "ArrowDown" ? 1 : -1) });
+        else scrollToPage(page + (event.key === "ArrowDown" ? 1 : -1));
       }
       if (event.key === "Home") { event.preventDefault(); scrollToPage(1); }
       if (event.key === "End") { event.preventDefault(); scrollToPage(pages.length); }
     };
     window.addEventListener("keydown", navigate); return () => window.removeEventListener("keydown", navigate);
-  }, [nextHref, page, pages.length, previousHref, router, scrollToPage, titleId]);
+  }, [nextHref, page, pages.length, previousHref, router, scrollToPage, showStrip, titleId]);
+
+  // Switching the view relays every image on the screen, so the page the reader
+  // was on has to be found again afterwards. Without that a mid-chapter switch
+  // drops them at the top of the chapter, which reads as having lost their place
+  // rather than as having changed a setting.
+  const choosePageView = (value: PageView) => {
+    if (value === pageView) return;
+    const anchor = page;
+    setPageView(pageKind, value);
+    setMobileChaptersOpen(false);
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => scrollToPage(anchor)));
+  };
+  // Two buttons rather than a select, because there are exactly two ways to read
+  // and both belong on screen: a select hides the alternative behind a click, so
+  // a reader never told the other one exists has no way to find it. Neither is
+  // drawn in the accent -- the one red thing in this panel is the next chapter,
+  // and a second would split its single call to action in two.
+  const pageViewControl = (
+    <>
+      <dt className="flex items-center gap-2 text-[#89867f]"><GalleryVertical className="h-4 w-4" />{t("pageView")}</dt>
+      <dd className="mt-3">
+        <div className="flex border border-white/15" role="group" aria-label={t("pageView")}>
+          {(["pages", "strip"] as const).map((value) => (
+            <button key={value} type="button" onClick={() => choosePageView(value)} aria-pressed={pageView === value}
+              className={`flex h-11 flex-1 items-center justify-center gap-2 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31] ${pageView === value ? "bg-white/[0.12] font-medium text-[#e8e4dc]" : "text-[#89867f] hover:bg-white/[0.05] hover:text-[#c9c4bb]"}`}>
+              {value === "pages" ? <Rows3 className="h-4 w-4" /> : <Scroll className="h-4 w-4" />}
+              {t(value === "pages" ? "pageViewPages" : "pageViewStrip")}
+            </button>
+          ))}
+        </div>
+      </dd>
+    </>
+  );
 
   const chapterLink = (chapter: Chapter) => chapter.external_url || `/read/${titleId}/${chapter.id}`;
 
@@ -374,9 +421,10 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
 
       {mobileChaptersOpen && <nav className="fixed inset-x-0 top-14 z-[49] max-h-[60vh] overflow-y-auto border-b border-white/10 bg-[#0b0d0c] p-3 shadow-[0_18px_36px_rgba(0,0,0,.45)] xl:hidden" aria-label={t("chaptersAria", { language: chapterLanguage })}>
         {/* The 375px header has a language select and a chapter button and no
-            room for a third control, so the translation lives one tap in — in the
-            sheet the reader already opens to change what they are reading. */}
-        <dl className="sticky top-0 z-10 -mx-3 -mt-3 mb-2 border-b border-white/10 bg-[#0b0d0c] p-3 text-sm">{translationBlock}</dl>
+            room for a third control, so the translation and the page view live
+            one tap in — in the sheet the reader already opens to change what
+            they are reading. */}
+        <dl className="sticky top-0 z-10 -mx-3 -mt-3 mb-2 border-b border-white/10 bg-[#0b0d0c] p-3 text-sm"><div>{translationBlock}</div><div className="mt-5">{pageViewControl}</div></dl>
         {chaptersInLanguage.map((chapter) => {
         const active = chapter.id === currentChapter?.id;
         const read = isRead(chapter);
@@ -410,10 +458,26 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       </aside>
 
       <main id="reader-pages" className={`min-h-screen pb-28 transition-[margin] duration-300 ${leftOpen ? "xl:ml-[310px]" : "xl:ml-16"} ${rightOpen ? "xl:mr-[324px]" : "xl:mr-16"}`}>
-        <div className="mx-auto w-full max-w-[900px] bg-[#d8c4a3] sm:px-5 sm:py-5 lg:px-8 lg:py-8">
+        {/* Two backdrops, because these are two different objects. Manga pages
+            are sheets and get the paper table: a cream mat, margins, and a card
+            each. A webtoon is one drawing cut into files only because files have
+            to end somewhere, so it gets no mat, no margins and no seams -- and a
+            white ground, which is both what the artwork's own gutters are and
+            what any sub-pixel rounding between two slices leaks, so the leak has
+            nothing to show against. 800px is the width webtoons are drawn at;
+            past it the strip is upscaled and goes soft. */}
+        <div className={`mx-auto w-full ${showStrip ? "max-w-[800px] bg-white" : "max-w-[900px] bg-[#d8c4a3] sm:px-5 sm:py-5 lg:px-8 lg:py-8"}`}>
           {currentChapter?.external_url ? <ReaderState icon={<ExternalLink className="h-9 w-9" />} title={t("externalTitle")} body={t("externalBody")}><a href={currentChapter.external_url} target="_blank" rel="noopener noreferrer" className="mt-8 inline-flex h-12 items-center gap-3 bg-[#b7352d] px-6 text-sm font-medium text-white hover:bg-[#c83c33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8e271f]">{t("openExternal")}<ExternalLink className="h-4 w-4" /></a></ReaderState>
           : pagesError ? <ReaderState icon={<BookOpen className="h-9 w-9" />} title={t("pagesUnavailableTitle")} body={t(pagesError)}><Link href={`/title/${titleId}`} className="mt-7 inline-flex h-11 items-center border border-[#6b5e4e] px-5 text-sm font-medium hover:bg-black/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8e271f]">{t("backToChapters")}</Link></ReaderState>
-          : pages.length ? <div className="flex flex-col gap-4 sm:gap-5">{pages.map((src, index) => <figure key={src} id={`page-${index + 1}`} data-page={index + 1} ref={(node) => { pageRefs.current[index] = node; }} className="min-h-[35vh] scroll-mt-14 overflow-hidden bg-[#eadfc8] xl:scroll-mt-0 sm:rounded-[10px] sm:border sm:border-[#b69c76] sm:p-3 sm:shadow-[0_10px_28px_rgba(63,43,23,.18)]"><img src={src} alt={t("pageAlt", { page: index + 1, total: pages.length })} className="block h-auto w-full" loading={index === 0 ? "eager" : "lazy"} decoding={index ? "async" : "sync"} /></figure>)}</div>
+          // Nothing between two slices of the strip: no gap, no card, and flex
+          // rather than inline boxes so there is no whitespace to collapse either.
+          // The images stay `block` and auto-height, which is what holds a slice at
+          // its own aspect ratio -- an `aspect-ratio` box would round the other way
+          // and crop the art. The reserved minimum height stays: without it the
+          // unloaded strip has no height at all, every slice crosses the observer
+          // band at once and the counter jumps to the end. On white it reads as
+          // paper still arriving, not as a hole.
+          : pages.length ? <div className={`flex flex-col ${showStrip ? "" : "gap-4 sm:gap-5"}`}>{pages.map((src, index) => <figure key={src} id={`page-${index + 1}`} data-page={index + 1} ref={(node) => { pageRefs.current[index] = node; }} className={`min-h-[35vh] scroll-mt-14 xl:scroll-mt-0 ${showStrip ? "" : "overflow-hidden bg-[#eadfc8] sm:rounded-[10px] sm:border sm:border-[#b69c76] sm:p-3 sm:shadow-[0_10px_28px_rgba(63,43,23,.18)]"}`}><img src={src} alt={t("pageAlt", { page: index + 1, total: pages.length })} className="block h-auto w-full" loading={index === 0 ? "eager" : "lazy"} decoding={index ? "async" : "sync"} /></figure>)}</div>
           : <ReaderState icon={<BookOpen className="h-9 w-9" />} title={t("emptyTitle")} body={t("emptyBody")}><Link href={`/title/${titleId}`} className="mt-7 inline-flex h-11 items-center border border-[#6b5e4e] px-5 text-sm font-medium hover:bg-black/5">{t("chaptersList")}</Link></ReaderState>}
         </div>
         {currentChapter && !currentChapter.external_url && <CommentsSection target={{ type: "chapter", id: currentChapter.id }} lazy tone="reader" />}
@@ -425,14 +489,17 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
           <div className="border-b border-white/10 py-5 [&_.btn]:h-11 [&_.btn]:w-full [&_.btn]:justify-center [&_.btn]:border-white/20 [&_.btn]:bg-transparent [&_.btn]:text-[#e8e4dc] [&_.btn:hover]:border-white/40 [&_.btn:hover]:bg-white/[0.05] [&_.btn-secondary]:shadow-none">
             <AddToLibraryButton titleId={titleId} />
           </div>
-          <dl className="space-y-6 border-b border-white/10 py-7 text-sm"><div><dt className="flex items-center gap-2 text-[#89867f]"><Languages className="h-4 w-4" />{t("readingLanguage")}</dt><dd className="mt-3"><select value={readingLanguage} onChange={(event) => changeReadingLanguage(event.target.value)} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseTranslation")}>{availableLanguages.map((language) => <option key={language} value={language}>{languageLabel(language, locale)}</option>)}</select></dd><dd className="mt-2 text-xs leading-5 text-[#77746f]">{t("onlyAvailableLanguages")}</dd></div><div>{translationBlock}</div><div><a href="#chapter-comments" className="flex h-11 items-center gap-2 border border-white/15 px-3 text-[#d7d1c8] hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("jumpToComments")}><MessageCircle className="h-4 w-4" />{t("comments")}</a></div></dl>
+          <dl className="space-y-6 border-b border-white/10 py-7 text-sm"><div><dt className="flex items-center gap-2 text-[#89867f]"><Languages className="h-4 w-4" />{t("readingLanguage")}</dt><dd className="mt-3"><select value={readingLanguage} onChange={(event) => changeReadingLanguage(event.target.value)} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseTranslation")}>{availableLanguages.map((language) => <option key={language} value={language}>{languageLabel(language, locale)}</option>)}</select></dd><dd className="mt-2 text-xs leading-5 text-[#77746f]">{t("onlyAvailableLanguages")}</dd></div><div>{translationBlock}</div><div>{pageViewControl}</div><div><a href="#chapter-comments" className="flex h-11 items-center gap-2 border border-white/15 px-3 text-[#d7d1c8] hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("jumpToComments")}><MessageCircle className="h-4 w-4" />{t("comments")}</a></div></dl>
           <div className="mt-auto border-t border-white/10 pt-6"><p className="text-sm text-[#89867f]">{t("nextChapter")}</p><p className="mt-2 text-xl font-semibold">{continuation ? `${t("chapter")} ${continuation.chapter_number}` : t("lastChapter")}{handoffName && <span className="font-normal text-[#89867f]"> · {handoffName}</span>}</p>{handoff && <p className="mt-2 text-xs leading-5 text-[#89867f]">{t("handoffHint")}</p>}{nextHref && <Link href={nextHref} className="mt-5 flex h-12 items-center justify-between bg-[#b7352d] px-5 text-sm font-medium hover:bg-[#c83c33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]">{t("nextChapter")}<ChevronRight className="h-4 w-4" /></Link>}</div>
           <button onClick={() => setRightOpen(false)} className="mt-6 flex h-11 items-center justify-center gap-2 border border-white/15 text-sm text-[#b8b3aa] hover:border-white/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]"><PanelRightClose className="h-4 w-4" />{t("collapsePanel")}</button>
         </div> : <button onClick={() => setRightOpen(true)} className="m-auto grid h-11 w-11 place-items-center border border-white/15 text-[#aaa69f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("expandInfo")}><Languages className="h-4 w-4" /></button>}
       </aside>
 
       <footer className={`fixed inset-x-0 bottom-0 z-50 h-[76px] border-t border-white/10 bg-[#090b0a]/95 px-4 transition-[left,right] xl:px-6 ${leftOpen ? "xl:left-[310px]" : "xl:left-16"} ${rightOpen ? "xl:right-[324px]" : "xl:right-16"}`}>
-        <div className="mx-auto flex h-full max-w-[900px] items-center gap-4"><NavButton href={previousHref} label={t("previousChapter")}><ArrowLeft className="h-4 w-4" /></NavButton><div className="min-w-0 flex-1"><div className="mb-2 flex items-center gap-2 text-xs text-[#9b978f]"><span className="truncate">{chapterLabel}<span className={sourcesInLanguage.length > 1 ? "hidden xl:inline" : undefined}> · {chapterLanguage}</span>{currentSource ? <span className="hidden xl:inline"> · {sourceLabel(currentSource)}</span> : null}</span>{pages.length
+        <div className="mx-auto flex h-full max-w-[900px] items-center gap-4"><NavButton href={previousHref} label={t("previousChapter")}><ArrowLeft className="h-4 w-4" /></NavButton><div className="min-w-0 flex-1"><div className="mb-2 flex items-center gap-2 text-xs text-[#9b978f]"><span className="truncate">{chapterLabel}<span className={sourcesInLanguage.length > 1 ? "hidden xl:inline" : undefined}> · {chapterLanguage}</span>{currentSource ? <span className="hidden xl:inline"> · {sourceLabel(currentSource)}</span> : null}</span>
+          {/* A page number in the strip names a boundary the reader cannot see and
+              cannot check. The percentage names the one thing they can. */}
+          {pages.length > 0 && !showStrip
           ? <span className="ml-auto flex shrink-0 items-center gap-1 tabular-nums text-[#d8d3ca]">{t("pageShort")} {page}<span className="text-[#77746f]">/ {pages.length}</span></span>
           : <span className="ml-auto shrink-0 tabular-nums">{progress}%</span>}</div>
           {/* Two readings of one bar, and they agree: the fill is how far the strip
