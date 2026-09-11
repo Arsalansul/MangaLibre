@@ -40,7 +40,9 @@ const readerMessages = {
     openExternal: "Открыть внешнюю главу", pagesUnavailableTitle: "Страницы сейчас недоступны", pagesUnavailable: "MangaDex не вернул страницы этой главы. Попробуйте обновить её позже.",
     chapterMissing: "Эта глава не найдена в сохранённом списке.", backToChapters: "Вернуться к главам", emptyTitle: "В этой главе нет страниц",
     emptyBody: "MangaDex вернул пустую главу. Вернитесь к списку и выберите другую или попробуйте обновить данные позже.", chaptersList: "К списку глав",
-    comments: "Комментарии", jumpToComments: "Перейти к комментариям главы",
+    comments: "Комментарии", openComments: "Открыть комментарии главы", backToInfo: "Назад к информации",
+    chapterDiscussion: "Обсуждение главы", openCommentsShort: "Открыть комментарии",
+    chapterDiscussionHint: "Откроются в боковой панели — место в главе не потеряется",
   },
   en: {
     titleFallback: "Title", chapter: "Chapter", unavailableChapter: "Chapter unavailable", skipToPages: "Skip to chapter pages",
@@ -59,7 +61,9 @@ const readerMessages = {
     openExternal: "Open external chapter", pagesUnavailableTitle: "Pages are currently unavailable", pagesUnavailable: "MangaDex did not return pages for this chapter. Try refreshing it later.",
     chapterMissing: "This chapter was not found in the saved list.", backToChapters: "Back to chapters", emptyTitle: "This chapter has no pages",
     emptyBody: "MangaDex returned an empty chapter. Choose another chapter or try refreshing the data later.", chaptersList: "Chapter list",
-    comments: "Comments", jumpToComments: "Jump to chapter comments",
+    comments: "Comments", openComments: "Open chapter comments", backToInfo: "Back to reading information",
+    chapterDiscussion: "Chapter discussion", openCommentsShort: "Open comments",
+    chapterDiscussionHint: "They open in the side panel — you keep your place in the chapter",
   },
 } as const;
 
@@ -81,6 +85,21 @@ function chapterDistance(left: Chapter, right: Chapter) {
     : Number.POSITIVE_INFINITY;
 }
 
+// Which of the two panels the reader wants open is a reading preference and not
+// a property of the chapter, and the reader subtree remounts on every chapter
+// route.
+const CHAPTERS_PANEL_KEY = "webmanga:reader-chapters-open";
+const INFO_PANEL_KEY = "webmanga:reader-info-open";
+
+// Long enough to cover a browser's own smooth scroll of about a screen, short
+// enough that a reader who takes the wheel back is not left with a stale aim.
+const GLIDE_MS = 700;
+
+/** A glide everywhere except where the reader has asked for less movement. */
+function scrollBehavior(): ScrollBehavior {
+  return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+}
+
 export function ReaderPages({ title, titleId, chapters, chapterSources, currentChapter, previousChapter, nextChapter, handoffChapter, pagesData, pagesError }: Props) {
   const router = useRouter();
   const locale = useUiLocale((state) => state.locale);
@@ -96,6 +115,14 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   const [signedIn, setSignedIn] = useState(false);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
+  // The panel has two jobs and shows one at a time. It always opens on the
+  // first: a chapter the reader has just opened is a chapter they have not
+  // read, and a discussion of it is a page of spoilers they did not ask for.
+  const [panelView, setPanelView] = useState<"info" | "comments">("info");
+  const [commentCount, setCommentCount] = useState<number | null>(null);
+  const [chromeRestored, setChromeRestored] = useState(false);
+  const commentsRowRef = useRef<HTMLButtonElement | null>(null);
+  const backToInfoRef = useRef<HTMLButtonElement | null>(null);
   const [mobileChaptersOpen, setMobileChaptersOpen] = useState(false);
   const titleLanguage = useTitleDisplayLanguage();
   const { kind: pageKind, view: pageView, setView: setPageView, load: loadPageView } = useReaderPageView(title?.type);
@@ -218,6 +245,50 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     loadPageView();
   }, [loadPageView, loadUiLocale]);
 
+  // The server renders both panels open, which is the right first answer for
+  // anyone who has never said otherwise; what the reader did say is read back
+  // on the first client frame. Without this a reader who wanted the artwork
+  // wide got both panels back at every turn of the page.
+  useEffect(() => {
+    try {
+      const chaptersOpen = window.localStorage.getItem(CHAPTERS_PANEL_KEY);
+      const infoOpen = window.localStorage.getItem(INFO_PANEL_KEY);
+      if (chaptersOpen !== null) setLeftOpen(chaptersOpen === "1");
+      if (infoOpen !== null) setRightOpen(infoOpen === "1");
+    } catch {
+      // Storage can be unavailable; both panels simply stay open.
+    }
+    setChromeRestored(true);
+  }, []);
+
+  // `#chapter-comments` is the address the login flow returns to, and from xl up
+  // the thread no longer sits at the foot of the page. The anchor is spent once
+  // it has been read: left in place it would fight the page number the reader
+  // writes back into the address bar on the next scroll, and a reload would
+  // reopen a discussion they had closed. Clearing it waits a turn because the
+  // router writes the address once more of its own accord after hydration.
+  useEffect(() => {
+    if (window.location.hash !== "#chapter-comments") return;
+    if (!window.matchMedia("(min-width: 1280px)").matches) return;
+    setInfoOpen(true);
+    setPanelView("comments");
+    const spend = window.setTimeout(() => {
+      if (window.location.hash !== "#chapter-comments") return;
+      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+    }, 0);
+    return () => window.clearTimeout(spend);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const setChaptersOpen = (open: boolean) => {
+    setLeftOpen(open);
+    try { window.localStorage.setItem(CHAPTERS_PANEL_KEY, open ? "1" : "0"); } catch { /* storage can be unavailable */ }
+  };
+  const setInfoOpen = (open: boolean) => {
+    setRightOpen(open);
+    try { window.localStorage.setItem(INFO_PANEL_KEY, open ? "1" : "0"); } catch { /* storage can be unavailable */ }
+  };
+
   useEffect(() => {
     try {
       setSignedIn(Boolean(window.localStorage.getItem("access_token")));
@@ -270,15 +341,38 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     router.push(`/read/${titleId}/${chapterId}`);
   };
 
+  // A keyboard move is a scroll the reader asked for, so it glides the way the
+  // wheel does rather than cutting. Two things have to be told that one is
+  // running: the observer, which would otherwise answer with every page crossed
+  // on the way and walk the counter backwards, and the next keypress, which has
+  // to aim from where the glide is going rather than from where it has got to --
+  // a held arrow key repeats several times per animation.
+  const glidingUntil = useRef(0);
+  const glideTop = useRef<number | null>(null);
+
+  const glideBy = useCallback((delta: number) => {
+    const behavior = scrollBehavior();
+    const aim = performance.now() < glidingUntil.current && glideTop.current !== null ? glideTop.current : window.scrollY;
+    const max = Math.max(document.documentElement.scrollHeight - window.innerHeight, 0);
+    const top = Math.min(Math.max(aim + delta, 0), max);
+    glideTop.current = top;
+    if (behavior === "smooth") glidingUntil.current = performance.now() + GLIDE_MS;
+    window.scrollTo({ top, behavior });
+  }, []);
+
   // Scrolling to a page rather than to an offset: the figure carries `scroll-mt`
   // for the mobile header, so one rule decides where a page lands whether it was
-  // reached by the slider, by the keyboard or by a plain `#page-7` link.
-  const scrollToPage = useCallback((value: number) => {
+  // reached by the slider, by the keyboard or by a plain `#page-7` link. The
+  // slider and that link arrive instantly; only the keyboard asks to glide.
+  const scrollToPage = useCallback((value: number, glide = false) => {
     const index = Math.min(Math.max(value, 1), pages.length) - 1;
     const node = pageRefs.current[index];
     if (!node) return;
     setPage(index + 1);
-    node.scrollIntoView({ block: "start" });
+    const behavior = glide ? scrollBehavior() : "auto";
+    glideTop.current = null;
+    glidingUntil.current = behavior === "smooth" ? performance.now() + GLIDE_MS : 0;
+    node.scrollIntoView({ block: "start", behavior });
   }, [pages.length]);
 
   // Which page the reader is on is decided by the middle band of the screen, not
@@ -293,7 +387,9 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
         if (entry.isIntersecting) visible.add(value); else visible.delete(value);
       }
       // Two short pages can share the band; the upper one is the one being read.
-      if (visible.size) setPage(Math.min(...visible));
+      // A glide is left to name its own destination: the pages it crosses on the
+      // way are not pages anyone is reading.
+      if (visible.size && performance.now() >= glidingUntil.current) setPage(Math.min(...visible));
     }, { rootMargin: "-45% 0px -45% 0px" });
     for (const node of pageRefs.current.slice(0, pages.length)) if (node) observer.observe(node);
     return () => observer.disconnect();
@@ -346,6 +442,11 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
 
   useEffect(() => {
     const navigate = (event: KeyboardEvent) => {
+      // Escape closes the comments before it closes the reader: they are the
+      // nearer of the two things open, and this is the key the composer's own
+      // get-me-out-of-here reflex reaches for, so it is answered before the
+      // guard below hands the key back to whatever field has focus.
+      if (event.key === "Escape" && panelView === "comments") { closeComments(); return; }
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, select, textarea, button, a, [contenteditable='true']")) return;
       if (event.key === "ArrowLeft" && previousHref) router.push(previousHref);
@@ -360,14 +461,24 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
         // its height is arbitrary: one slice is a title band, the next is eight
         // screens of artwork. A screenful is the move a continuous strip
         // implies; a slice is the move a stack of sheets implies.
-        if (showStrip) window.scrollBy({ top: window.innerHeight * 0.9 * (event.key === "ArrowDown" ? 1 : -1) });
-        else scrollToPage(page + (event.key === "ArrowDown" ? 1 : -1));
+        if (showStrip) glideBy(window.innerHeight * 0.9 * (event.key === "ArrowDown" ? 1 : -1));
+        else scrollToPage(page + (event.key === "ArrowDown" ? 1 : -1), true);
       }
       if (event.key === "Home") { event.preventDefault(); scrollToPage(1); }
       if (event.key === "End") { event.preventDefault(); scrollToPage(pages.length); }
     };
-    window.addEventListener("keydown", navigate); return () => window.removeEventListener("keydown", navigate);
-  }, [nextHref, page, pages.length, previousHref, router, scrollToPage, showStrip, titleId]);
+    // The moment the reader takes the scroll back by hand, the glide stops being
+    // the authority on where the page is going.
+    const release = () => { glidingUntil.current = 0; glideTop.current = null; };
+    window.addEventListener("keydown", navigate);
+    window.addEventListener("wheel", release, { passive: true });
+    window.addEventListener("touchstart", release, { passive: true });
+    return () => {
+      window.removeEventListener("keydown", navigate);
+      window.removeEventListener("wheel", release);
+      window.removeEventListener("touchstart", release);
+    };
+  }, [glideBy, nextHref, page, pages.length, panelView, previousHref, router, scrollToPage, showStrip, titleId]);
 
   // Switching the view relays every image on the screen, so the page the reader
   // was on has to be found again afterwards. Without that a mid-chapter switch
@@ -402,6 +513,30 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     </>
   );
 
+  const openComments = () => {
+    setInfoOpen(true);
+    setPanelView("comments");
+    window.requestAnimationFrame(() => backToInfoRef.current?.focus());
+  };
+  const closeComments = () => {
+    setPanelView("info");
+    window.requestAnimationFrame(() => commentsRowRef.current?.focus());
+  };
+  // The row the discussion now hides behind, and the only place in the reader
+  // that opens it. The count appears once the thread has been fetched and then
+  // stays: counting without fetching would need an endpoint that does not exist,
+  // and the reader is the last page on the site that should spend a request on a
+  // number nobody has asked to see.
+  const commentsRow = (
+    <button type="button" ref={commentsRowRef} onClick={openComments} className="flex h-11 w-full items-center gap-2 border border-white/15 px-3 text-left text-[#d7d1c8] hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("openComments")}>
+      <MessageCircle className="h-4 w-4 shrink-0" />{t("comments")}
+      <span className="ml-auto flex shrink-0 items-center gap-2 text-[#89867f]">
+        {commentCount !== null && <span className="tabular-nums text-xs">{commentCount}</span>}
+        <ChevronRight className="h-4 w-4" aria-hidden />
+      </span>
+    </button>
+  );
+
   const chapterLink = (chapter: Chapter) => chapter.external_url || `/read/${titleId}/${chapter.id}`;
 
   return (
@@ -431,7 +566,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
         return <Link key={chapter.id} href={chapterLink(chapter)} target={chapter.external_url ? "_blank" : undefined} rel={chapter.external_url ? "noopener noreferrer" : undefined} onClick={() => setMobileChaptersOpen(false)} className={`flex min-h-11 items-center justify-between gap-2 border-b border-white/[0.06] px-3 text-sm ${active ? "text-[#f05a50]" : read ? "text-[#8a867f]" : "text-[#bbb6ad]"}`}><span>{t("chapter")} {chapter.chapter_number}</span><span className="flex shrink-0 items-center gap-2">{read && !active && <Check className="h-3.5 w-3.5" role="img" aria-label={t("chapterRead")} />}{chapter.external_url && <ExternalLink className="h-3.5 w-3.5" />}</span></Link>;
       })}</nav>}
 
-      <aside className={`fixed inset-y-0 left-0 z-40 hidden border-r border-white/10 bg-[#0a0c0b] transition-[width] duration-300 xl:flex xl:flex-col ${leftOpen ? "w-[310px]" : "w-16"}`} aria-label={t("chapterNavigation")}>
+      <aside className={`fixed inset-y-0 left-0 z-40 hidden border-r border-white/10 bg-[#0a0c0b] xl:flex xl:flex-col ${chromeRestored ? "transition-[width] duration-300" : ""} ${leftOpen ? "w-[310px]" : "w-16"}`} aria-label={t("chapterNavigation")}>
         <div className="flex h-20 items-center justify-between border-b border-white/10 px-5">
           {/* The site wordmark, not a second one: `brand-mark` is the same rule the
               header uses, so the name is defined in one place. Only the accent is
@@ -439,7 +574,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
               `--primary` sits at 3:1 against it where the header's ground gives it
               enough contrast. */}
           {leftOpen && <Link href="/" className="brand-mark [&>span]:text-[#d33b31]">Manga<span>Libre</span></Link>}
-          <button onClick={() => setLeftOpen(!leftOpen)} className="ml-auto grid h-10 w-10 place-items-center border border-white/10 text-[#aaa69f] hover:border-white/30 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={leftOpen ? t("collapseChapters") : t("expandChapters")}>{leftOpen ? <PanelLeftClose className="h-4 w-4" /> : <List className="h-4 w-4" />}</button>
+          <button onClick={() => setChaptersOpen(!leftOpen)} className="ml-auto grid h-10 w-10 place-items-center border border-white/10 text-[#aaa69f] hover:border-white/30 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={leftOpen ? t("collapseChapters") : t("expandChapters")}>{leftOpen ? <PanelLeftClose className="h-4 w-4" /> : <List className="h-4 w-4" />}</button>
         </div>
         {leftOpen && <>
           <div className="px-5 py-5"><p className="text-sm font-medium text-[#e64a40]">{chapterLabel}</p><p className="mt-1 truncate text-xs text-[#77746f]">{titleName}</p></div>
@@ -457,7 +592,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
         </>}
       </aside>
 
-      <main id="reader-pages" className={`min-h-screen pb-28 transition-[margin] duration-300 ${leftOpen ? "xl:ml-[310px]" : "xl:ml-16"} ${rightOpen ? "xl:mr-[324px]" : "xl:mr-16"}`}>
+      <main id="reader-pages" className={`min-h-screen pb-28 ${chromeRestored ? "transition-[margin] duration-300" : ""} ${leftOpen ? "xl:ml-[310px]" : "xl:ml-16"} ${rightOpen ? "xl:mr-[324px]" : "xl:mr-16"}`}>
         {/* Two backdrops, because these are two different objects. Manga pages
             are sheets and get the paper table: a cream mat, margins, and a card
             each. A webtoon is one drawing cut into files only because files have
@@ -480,29 +615,66 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
           : pages.length ? <div className={`flex flex-col ${showStrip ? "" : "gap-4 sm:gap-5"}`}>{pages.map((src, index) => <figure key={src} id={`page-${index + 1}`} data-page={index + 1} ref={(node) => { pageRefs.current[index] = node; }} className={`min-h-[35vh] scroll-mt-14 xl:scroll-mt-0 ${showStrip ? "" : "overflow-hidden bg-[#eadfc8] sm:rounded-[10px] sm:border sm:border-[#b69c76] sm:p-3 sm:shadow-[0_10px_28px_rgba(63,43,23,.18)]"}`}><img src={src} alt={t("pageAlt", { page: index + 1, total: pages.length })} className="block h-auto w-full" loading={index === 0 ? "eager" : "lazy"} decoding={index ? "async" : "sync"} /></figure>)}</div>
           : <ReaderState icon={<BookOpen className="h-9 w-9" />} title={t("emptyTitle")} body={t("emptyBody")}><Link href={`/title/${titleId}`} className="mt-7 inline-flex h-11 items-center border border-[#6b5e4e] px-5 text-sm font-medium hover:bg-black/5">{t("chaptersList")}</Link></ReaderState>}
         </div>
-        {currentChapter && !currentChapter.external_url && <CommentsSection target={{ type: "chapter", id: currentChapter.id }} lazy tone="reader" />}
+        {/* Below xl there is no panel, so the foot of the chapter is where the
+            discussion lives and reaching it is simply finishing the chapter.
+            From xl up the panel holds the thread and this is a door to it
+            rather than a second copy: two live threads on one screen means two
+            composers, two sort orders, and a comment posted in one of them that
+            never appears in the other. Whichever of the two is hidden costs
+            nothing -- a display:none element never crosses the lazy observer, so
+            it never asks for the thread at all. */}
+        {currentChapter && !currentChapter.external_url && <>
+          <div className="hidden border-t border-white/10 px-8 py-9 xl:block">
+            <div className="flex max-w-[900px] flex-wrap items-center gap-x-6 gap-y-4">
+              <div className="min-w-0">
+                <p className="text-lg font-semibold">{t("chapterDiscussion")}</p>
+                <p className="mt-1 text-sm leading-6 text-[#89867f]">{t("chapterDiscussionHint")}</p>
+              </div>
+              <button type="button" onClick={openComments} className="ml-auto flex h-11 shrink-0 items-center gap-2 border border-white/15 px-5 text-sm text-[#d7d1c8] hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]"><MessageCircle className="h-4 w-4" />{t("openCommentsShort")}</button>
+            </div>
+          </div>
+          <div className="xl:hidden"><CommentsSection target={{ type: "chapter", id: currentChapter.id }} lazy tone="reader" /></div>
+        </>}
       </main>
 
-      <aside className={`fixed inset-y-0 right-0 z-40 hidden border-l border-white/10 bg-[#0b0d0c] transition-[width] duration-300 xl:flex xl:flex-col ${rightOpen ? "w-[324px]" : "w-16"}`} aria-label={t("readingInfo")}>
-        {rightOpen ? <div className="flex h-full flex-col px-6 py-7">
-          {/* Everything the reader only reads or sets scrolls; the two controls
-              they act on -- the next chapter and the collapse -- stay pinned to
-              the foot of the panel. The panel used to be short enough to fit a
-              900px screen, so it simply stacked and the collapse button went
-              off the bottom the moment another row was added. */}
-          <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-color:#494641_transparent] [scrollbar-width:thin]">
-          <div className="flex items-start gap-4 border-b border-white/10 pb-6">{title?.cover_image && <img src={title.cover_image} alt="" className="h-32 w-20 object-cover" />}<div className="min-w-0 pt-1"><h1 className="text-2xl font-semibold leading-tight tracking-[-0.03em]">{titleName}</h1></div></div>
-          <div className="border-b border-white/10 py-5 [&_.btn]:h-11 [&_.btn]:w-full [&_.btn]:justify-center [&_.btn]:border-white/20 [&_.btn]:bg-transparent [&_.btn]:text-[#e8e4dc] [&_.btn:hover]:border-white/40 [&_.btn:hover]:bg-white/[0.05] [&_.btn-secondary]:shadow-none">
-            <AddToLibraryButton titleId={titleId} />
+      <aside className={`fixed inset-y-0 right-0 z-40 hidden border-l border-white/10 bg-[#0b0d0c] xl:flex xl:flex-col ${chromeRestored ? "transition-[width] duration-300" : ""} ${rightOpen ? "w-[324px]" : "w-16"}`} aria-label={panelView === "comments" ? t("comments") : t("readingInfo")}>
+        {rightOpen ? <div className="flex h-full min-h-0 flex-col">
+          {/* Both views stay mounted. A reader who steps back to check which team
+              they are reading must not lose a half-typed comment, and the thread
+              they had scrolled through should still be where they left it. */}
+          <div className={`${panelView === "comments" ? "hidden" : "flex"} min-h-0 flex-1 flex-col px-6 py-7`}>
+            {/* Everything the reader only reads or sets scrolls; the two controls
+                they act on -- the next chapter and the collapse -- stay pinned to
+                the foot of the panel. The panel used to be short enough to fit a
+                900px screen, so it simply stacked and the collapse button went
+                off the bottom the moment another row was added. */}
+            <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-color:#494641_transparent] [scrollbar-width:thin]">
+            <div className="flex items-start gap-4 border-b border-white/10 pb-6">{title?.cover_image && <img src={title.cover_image} alt="" className="h-32 w-20 object-cover" />}<div className="min-w-0 pt-1"><h1 className="text-2xl font-semibold leading-tight tracking-[-0.03em]">{titleName}</h1></div></div>
+            <div className="border-b border-white/10 py-5 [&_.btn]:h-11 [&_.btn]:w-full [&_.btn]:justify-center [&_.btn]:border-white/20 [&_.btn]:bg-transparent [&_.btn]:text-[#e8e4dc] [&_.btn:hover]:border-white/40 [&_.btn:hover]:bg-white/[0.05] [&_.btn-secondary]:shadow-none">
+              <AddToLibraryButton titleId={titleId} />
+            </div>
+            <dl className="space-y-6 border-b border-white/10 py-7 text-sm"><div><dt className="flex items-center gap-2 text-[#89867f]"><Languages className="h-4 w-4" />{t("readingLanguage")}</dt><dd className="mt-3"><select value={readingLanguage} onChange={(event) => changeReadingLanguage(event.target.value)} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseTranslation")}>{availableLanguages.map((language) => <option key={language} value={language}>{languageLabel(language, locale)}</option>)}</select></dd><dd className="mt-2 text-xs leading-5 text-[#77746f]">{t("onlyAvailableLanguages")}</dd></div><div>{translationBlock}</div><div>{pageViewControl}</div><div>{commentsRow}</div></dl>
+            </div>
+            <div className="mt-6 border-t border-white/10 pt-6"><p className="text-sm text-[#89867f]">{t("nextChapter")}</p><p className="mt-2 text-xl font-semibold">{continuation ? `${t("chapter")} ${continuation.chapter_number}` : t("lastChapter")}{handoffName && <span className="font-normal text-[#89867f]"> · {handoffName}</span>}</p>{handoff && <p className="mt-2 text-xs leading-5 text-[#89867f]">{t("handoffHint")}</p>}{nextHref && <Link href={nextHref} className="mt-5 flex h-12 items-center justify-between bg-[#b7352d] px-5 text-sm font-medium hover:bg-[#c83c33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]">{t("nextChapter")}<ChevronRight className="h-4 w-4" /></Link>}</div>
+            <button onClick={() => setInfoOpen(false)} className="mt-6 flex h-11 items-center justify-center gap-2 border border-white/15 text-sm text-[#b8b3aa] hover:border-white/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]"><PanelRightClose className="h-4 w-4" />{t("collapsePanel")}</button>
           </div>
-          <dl className="space-y-6 border-b border-white/10 py-7 text-sm"><div><dt className="flex items-center gap-2 text-[#89867f]"><Languages className="h-4 w-4" />{t("readingLanguage")}</dt><dd className="mt-3"><select value={readingLanguage} onChange={(event) => changeReadingLanguage(event.target.value)} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseTranslation")}>{availableLanguages.map((language) => <option key={language} value={language}>{languageLabel(language, locale)}</option>)}</select></dd><dd className="mt-2 text-xs leading-5 text-[#77746f]">{t("onlyAvailableLanguages")}</dd></div><div>{translationBlock}</div><div>{pageViewControl}</div><div><a href="#chapter-comments" className="flex h-11 items-center gap-2 border border-white/15 px-3 text-[#d7d1c8] hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("jumpToComments")}><MessageCircle className="h-4 w-4" />{t("comments")}</a></div></dl>
+          <div className={`${panelView === "comments" ? "flex" : "hidden"} min-h-0 flex-1 flex-col`}>
+            {/* The way back sits at the top and never scrolls away: this view has
+                no other exit, and the next chapter it gives up room for is still
+                one arrow away in the bar along the bottom. */}
+            <div className="flex h-14 shrink-0 items-center gap-3 border-b border-white/10 px-4">
+              <button ref={backToInfoRef} onClick={closeComments} className="grid h-10 w-10 shrink-0 place-items-center border border-white/15 text-[#aaa69f] hover:border-white/35 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("backToInfo")}><ArrowLeft className="h-4 w-4" /></button>
+              <span className="text-sm font-medium text-[#e8e4dc]">{t("comments")}</span>
+              {commentCount !== null && <span className="ml-auto shrink-0 tabular-nums text-xs text-[#89867f]">{commentCount}</span>}
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 [scrollbar-color:#494641_transparent] [scrollbar-width:thin]">
+              {currentChapter && !currentChapter.external_url && <CommentsSection target={{ type: "chapter", id: currentChapter.id }} lazy tone="panel" onCount={setCommentCount} />}
+            </div>
           </div>
-          <div className="mt-6 border-t border-white/10 pt-6"><p className="text-sm text-[#89867f]">{t("nextChapter")}</p><p className="mt-2 text-xl font-semibold">{continuation ? `${t("chapter")} ${continuation.chapter_number}` : t("lastChapter")}{handoffName && <span className="font-normal text-[#89867f]"> · {handoffName}</span>}</p>{handoff && <p className="mt-2 text-xs leading-5 text-[#89867f]">{t("handoffHint")}</p>}{nextHref && <Link href={nextHref} className="mt-5 flex h-12 items-center justify-between bg-[#b7352d] px-5 text-sm font-medium hover:bg-[#c83c33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]">{t("nextChapter")}<ChevronRight className="h-4 w-4" /></Link>}</div>
-          <button onClick={() => setRightOpen(false)} className="mt-6 flex h-11 items-center justify-center gap-2 border border-white/15 text-sm text-[#b8b3aa] hover:border-white/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]"><PanelRightClose className="h-4 w-4" />{t("collapsePanel")}</button>
-        </div> : <button onClick={() => setRightOpen(true)} className="m-auto grid h-11 w-11 place-items-center border border-white/15 text-[#aaa69f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("expandInfo")}><Languages className="h-4 w-4" /></button>}
+        </div> : <button onClick={() => setInfoOpen(true)} className="m-auto grid h-11 w-11 place-items-center border border-white/15 text-[#aaa69f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("expandInfo")}><Languages className="h-4 w-4" /></button>}
       </aside>
 
-      <footer className={`fixed inset-x-0 bottom-0 z-50 h-[76px] border-t border-white/10 bg-[#090b0a]/95 px-4 transition-[left,right] xl:px-6 ${leftOpen ? "xl:left-[310px]" : "xl:left-16"} ${rightOpen ? "xl:right-[324px]" : "xl:right-16"}`}>
+      <footer className={`fixed inset-x-0 bottom-0 z-50 h-[76px] border-t border-white/10 bg-[#090b0a]/95 px-4 xl:px-6 ${chromeRestored ? "transition-[left,right]" : ""} ${leftOpen ? "xl:left-[310px]" : "xl:left-16"} ${rightOpen ? "xl:right-[324px]" : "xl:right-16"}`}>
         <div className="mx-auto flex h-full max-w-[900px] items-center gap-4"><NavButton href={previousHref} label={t("previousChapter")}><ArrowLeft className="h-4 w-4" /></NavButton><div className="min-w-0 flex-1"><div className="mb-2 flex items-center gap-2 text-xs text-[#9b978f]"><span className="truncate">{chapterLabel}<span className={sourcesInLanguage.length > 1 ? "hidden xl:inline" : undefined}> · {chapterLanguage}</span>{currentSource ? <span className="hidden xl:inline"> · {sourceLabel(currentSource)}</span> : null}</span>
           {/* A page number in the strip names a boundary the reader cannot see and
               cannot check. The percentage names the one thing they can. */}

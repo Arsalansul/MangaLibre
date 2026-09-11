@@ -58,6 +58,26 @@
 .close svg { width:1rem; }
 .reader { --surface:#0b0d0c; background:#090b0a; padding:3rem clamp(1rem,4vw,3rem) 8rem; }
 .reader.section { max-width:none; }
+/* 276px of panel, with the view's own "← Комментарии" row already serving as
+   the heading. Every 3rem indent here was buying air this column does not
+   have: at this width an avatar-sized gutter costs more of the sentence than
+   the alignment it buys is worth. */
+.panel.section { max-width:none; padding:0; }
+.panel .headingRow { margin-bottom:1rem; }
+.panel .headingRow>div:first-child { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+.panel .sort { width:100%; }
+.panel .sort button { flex:1; padding:.6rem .3rem; }
+.panel .composerBar { align-items:stretch; flex-direction:column; gap:.6rem; padding:.55rem .7rem; }
+.panel .composerBar button { justify-content:center; }
+.panel .thread { margin-top:1.4rem; }
+.panel .comment { padding:1.1rem 0; }
+.panel .avatar { width:2rem; height:2rem; font-size:.8rem; }
+.panel .body,.panel .deleted { width:100%; margin-left:0; font-size:.85rem; line-height:1.6; }
+.panel .spoiler,.panel .replyComposer,.panel .editor { width:100%; margin-left:0; }
+.panel .actions { margin-left:-.45rem; }
+.panel .replies { margin-left:.4rem; padding-left:.75rem; }
+.panel .empty { padding:2.5rem .5rem; }
+.panel .loading { padding:2.5rem; }
 @keyframes pulse{0%,100%{opacity:.25;transform:translateY(0)}50%{opacity:1;transform:translateY(-3px)}}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 @media (max-width:640px){.headingRow{align-items:start;flex-direction:column}.sort{width:100%}.sort button{flex:1}.composerBar{align-items:stretch;flex-direction:column}.composerBar button{justify-content:center}.body,.deleted,.spoiler,.replyComposer,.editor{margin-left:0;width:100%}.actions{margin-left:-.35rem}.replies{margin-left:.5rem;padding-left:.8rem}.dialog>div{flex-direction:column}}

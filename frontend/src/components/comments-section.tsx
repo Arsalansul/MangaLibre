@@ -15,10 +15,12 @@ interface Props {
   target: CommentTarget;
   initialComments?: Comment[];
   lazy?: boolean;
-  tone?: "default" | "reader";
+  tone?: "default" | "reader" | "panel";
+  /** Told the size of the thread once it has actually been fetched. */
+  onCount?: (count: number) => void;
 }
 
-export function CommentsSection({ target, initialComments, lazy = false, tone = "default" }: Props) {
+export function CommentsSection({ target, initialComments, lazy = false, tone = "default", onCount }: Props) {
   const locale = useUiLocale((state) => state.locale);
   const l = (ru: string, en: string) => localize(locale, ru, en);
   const { isAuthenticated, user } = useAuth();
@@ -66,6 +68,14 @@ export function CommentsSection({ target, initialComments, lazy = false, tone = 
     return () => { active = false; };
   }, [enabled, target.id, target.type, sort]);
 
+  // Only once the thread is in hand. A zero reported while it is still being
+  // fetched would tell the reader "no comments" about a discussion nobody has
+  // opened yet, and there is no endpoint that counts without fetching.
+  useEffect(() => {
+    if (!enabled || loading || error) return;
+    onCount?.(count);
+  }, [count, enabled, error, loading, onCount]);
+
   const requireAuth = () => {
     if (isAuthenticated) return true;
     setAuthOpen(true);
@@ -87,10 +97,15 @@ export function CommentsSection({ target, initialComments, lazy = false, tone = 
     finally { setSubmitting(false); }
   };
 
+  const headingId = `comments-${target.type}-${target.id}${tone === "panel" ? "-panel" : ""}`;
+
   return (
-    <section ref={sectionRef} id={target.type === "chapter" ? "chapter-comments" : undefined} className={`${styles.section} ${tone === "reader" ? styles.reader : ""}`} aria-labelledby={`comments-${target.type}-${target.id}`}>
+    // The panel instance is a second copy of the same thread on the same
+    // screen, so the anchor and the heading id stay with the one in the page:
+    // `#chapter-comments` is a real address readers and the login flow use.
+    <section ref={sectionRef} id={target.type === "chapter" && tone !== "panel" ? "chapter-comments" : undefined} className={`${styles.section} ${tone === "reader" ? styles.reader : ""} ${tone === "panel" ? styles.panel : ""}`} aria-labelledby={headingId}>
       <div className={styles.headingRow}>
-        <div><h2 id={`comments-${target.type}-${target.id}`}>{l("Комментарии", "Comments")}</h2><p>{count ? l(`${count} сообщений в обсуждении`, `${count} messages in this discussion`) : l("Начните обсуждение", "Start the discussion")}</p></div>
+        <div><h2 id={headingId}>{l("Комментарии", "Comments")}</h2><p>{count ? l(`${count} сообщений в обсуждении`, `${count} messages in this discussion`) : l("Начните обсуждение", "Start the discussion")}</p></div>
         <div className={styles.sort} role="group" aria-label={l("Сортировка комментариев", "Comment sorting")}>
           {(["newest", "popular"] as const).map((value) => <button key={value} type="button" aria-pressed={sort === value} onClick={() => setSort(value)}>{value === "newest" ? l("Новые", "Newest") : l("Популярные", "Popular")}</button>)}
         </div>
