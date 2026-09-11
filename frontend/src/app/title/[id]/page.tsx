@@ -10,6 +10,7 @@ import { UiText } from "@/components/ui-text";
 import { UiMetadataValue } from "@/components/ui-metadata-value";
 import { TitleTabs } from "@/components/title-tabs";
 import { TitleTeams } from "@/components/title-teams";
+import { TitleReadCta } from "@/components/title-read-cta";
 import { descriptionForDisplay } from "@/lib/title-description";
 import { maxChapterCount } from "@/lib/chapter-language";
 import styles from "./title-page.module.css";
@@ -91,16 +92,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
 
             {/* Actions */}
             <div className="flex flex-wrap gap-3 mb-6">
-              {chapters.length > 0 && (
-                <Link
-                  href={chapters[0].external_url || `/read/${title.id}/${chapters[0].id}`}
-                  target={chapters[0].external_url ? "_blank" : undefined}
-                  rel={chapters[0].external_url ? "noopener noreferrer" : undefined}
-                  className="btn btn-primary"
-                >
-                  📖 <UiText ru="Читать с начала" en="Read from the beginning" />
-                </Link>
-              )}
+              <TitleReadCta titleId={title.id} chapters={chapters} sources={sources} />
               <AddToLibraryButton titleId={title.id} />
               <FavoriteButton titleId={title.id} />
             </div>
