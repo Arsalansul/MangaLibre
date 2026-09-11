@@ -10,7 +10,7 @@ from app.services.chapter_providers.base import (
 )
 from app.services.chapter_providers.local import LocalChapterProvider
 from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
-from app.services.chapter_providers.mwx import build_mwx_providers
+from app.services.chapter_providers.mwx import MwxSearchProvider, build_mwx_providers
 from app.services.chapter_providers.mangadex import MangaDexChapterProvider
 from app.services.chapter_providers.mangapdf import MangaPdfChapterProvider
 from app.services.chapter_providers.nyora import (
@@ -27,9 +27,12 @@ chapter_provider_registry.register(MangaDexChapterProvider())
 # Always registered, credentials or not: without it every already uploaded
 # chapter would quietly stop being served (see registered_capabilities).
 chapter_provider_registry.register(LocalChapterProvider())
-chapter_provider_registry.register(MwxMangabuffProvider())
-for mwx_provider in build_mwx_providers():
+mangabuff_provider = MwxMangabuffProvider()
+chapter_provider_registry.register(mangabuff_provider)
+_mwx_providers = build_mwx_providers()
+for mwx_provider in _mwx_providers:
     chapter_provider_registry.register(mwx_provider)
+mwx_search_provider = MwxSearchProvider((mangabuff_provider, *_mwx_providers))
 chapter_provider_registry.register(MangaPdfChapterProvider(
     base_url=settings.MANGAPDF_API_URL,
     timeout=settings.MANGAPDF_TIMEOUT_SECONDS,
@@ -56,6 +59,8 @@ __all__ = [
     "SourceChapter",
     "SourceTitleCandidate",
     "TitleSearchProvider",
+    "MwxSearchProvider",
+    "mwx_search_provider",
     "build_nyora_providers",
     "chapter_provider_registry",
 ]

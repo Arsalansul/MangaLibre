@@ -43,7 +43,20 @@ class Settings(BaseSettings):
 
     # MangaDex
     MANGADEX_BASE_URL: str = "https://api.mangadex.org"
+    MANGADEX_UPLOADS_URL: str = "https://uploads.mangadex.org"
+    # Whether covers borrowed from MangaDex are fetched by the visitor's browser
+    # from this site (True) or straight from uploads.mangadex.org (False).
+    # Proxying costs egress -- a 256px cover is tens of kilobytes and nginx
+    # caches it -- and buys two things: the catalogue still shows covers where
+    # MangaDex itself is unreachable, and a visitor is not exposed to a host
+    # this site does not control. Off makes covers somebody else's traffic.
+    PROXY_MANGADEX_COVERS: bool = True
     MANGADEX_CACHE_TTL: int = 3600  # 1 hour
+    # How long the page list of one chapter is reused (app/services/page_cache.py).
+    # Bounded from above by the shortest-lived link a source puts in that list --
+    # a MangaDex At-Home base URL, good for about fifteen minutes -- so a cached
+    # list cannot outlive the URLs it holds.
+    PAGE_LIST_CACHE_TTL: int = 600  # 10 minutes
     CHAPTER_PROVIDER: str = "mangadex"
     MANGAPDF_API_URL: str = "https://api.mangapdf.org"
     MANGAPDF_TIMEOUT_SECONDS: float = 20.0
@@ -60,6 +73,8 @@ class Settings(BaseSettings):
     # trusted to number chapters the way the rest of the catalogue does.
     NYORA_SOURCES: list[str] = []
     EXTRA_PROVIDER_SYNC_INTERVAL_HOURS: int = 24
+    # Temporary maintenance mode: keep only the MWX catalogue importer alive.
+    PAUSE_BACKGROUND_SYNC: bool = False
 
     # Where a team looks up a title this catalogue has never carried. Metadata
     # and covers only -- no chapter is ever read from it. See
@@ -107,19 +122,31 @@ class Settings(BaseSettings):
         return self.UPLOAD_STORAGE.strip().lower() == "s3"
 
     @property
-    def upload_public_origin(self) -> str:
-        """Origin serving stored page images, without a trailing slash.
+    def site_origin(self) -> str:
+        """This site's own origin, without a trailing slash.
 
-        Falls back to the origin of NYORA_IMAGE_PUBLIC_URL rather than to that
-        value itself: that setting carries the Nyora proxy's path, and stored
-        pages live under a different one.
+        Derived from NYORA_IMAGE_PUBLIC_URL because that is the one setting a
+        deploy is already forced to get right -- the boot check below rejects a
+        localhost value -- and it is an address a visitor has to be able to
+        reach. Anything served by this API rather than out of a bucket belongs
+        under this origin.
         """
-        if self.UPLOAD_PUBLIC_URL.strip():
-            return self.UPLOAD_PUBLIC_URL.strip().rstrip("/")
         parts = urlsplit(self.NYORA_IMAGE_PUBLIC_URL.strip())
         if parts.scheme and parts.netloc:
             return f"{parts.scheme}://{parts.netloc}"
         return ""
+
+    @property
+    def upload_public_origin(self) -> str:
+        """Origin serving stored page images, without a trailing slash.
+
+        Falls back to the site's own origin rather than to NYORA_IMAGE_PUBLIC_URL
+        itself: that setting carries the Nyora proxy's path, and stored pages
+        live under a different one.
+        """
+        if self.UPLOAD_PUBLIC_URL.strip():
+            return self.UPLOAD_PUBLIC_URL.strip().rstrip("/")
+        return self.site_origin
 
     @model_validator(mode="after")
     def _reject_development_defaults(self) -> "Settings":

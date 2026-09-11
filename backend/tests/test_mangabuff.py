@@ -104,3 +104,17 @@ def test_duplicate_detection_checks_localized_and_alternative_names():
     assert matching_titles([row], ["Unlimited Germancer"])
     assert matching_titles([row], ["Название"])
     assert not matching_titles([row], ["Unrelated title"])
+
+
+@pytest.mark.asyncio
+async def test_mangabuff_search_uses_its_mwx_recipe(monkeypatch):
+    class Engine:
+        def search(self, query):
+            assert query == "Бог смерти"
+            return [{"title": "Бог смерти", "link": "https://mangabuff.ru/manga/bog-smerti"}]
+
+    monkeypatch.setattr("app.services.chapter_providers.mangabuff.make_engine", lambda: Engine())
+    provider = MwxMangabuffProvider()
+
+    assert (await provider.search_titles("Бог смерти"))[0].title == "Бог смерти"
+    assert await provider.search_titles("Бог смерти", page=2) == ()

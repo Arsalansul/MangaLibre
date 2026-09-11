@@ -1,18 +1,22 @@
+import asyncio
 import logging
 import re
 import unicodedata
+import uuid
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app.database.session import get_db
-from app.models.models import Title, Genre
+from app.models.models import Title, Genre, SourceTitleMapping
 from app.schemas.schemas import TitleListResponse
 from app.services.mangadex_service import mangadex_service
+from app.services.chapter_providers import TitleSearchProvider, chapter_provider_registry, mwx_search_provider
+from app.services.mwx_catalog import import_mwx_title, normalized_name, title_names
 from app.services.sync_service import SyncService
 
 router = APIRouter()
@@ -57,28 +61,6 @@ def _name_matches(word: str):
     that answers now and one that scans 85 000 rows first.
     """
     return Title.search_text.like(f"%{word}%")
-
-
-async def _import_external_results(db: AsyncSession, manga: list[dict]) -> None:
-    """Import search candidates independently so one concurrent duplicate cannot
-    roll back every useful result.
-    """
-    sync = SyncService(db)
-    for item in manga:
-        try:
-            await sync.sync_manga(item)
-            await db.commit()
-        except IntegrityError:
-            # A catalog sync may have inserted the same MangaDex id between our
-            # SELECT and INSERT. It is already available for the local retry.
-            await db.rollback()
-        except Exception:
-            await db.rollback()
-            logger.warning(
-                "Could not import MangaDex search result %s",
-                item.get("id"),
-                exc_info=True,
-            )
 
 
 def _relevance(q: str):
@@ -145,23 +127,159 @@ async def search(
         db, normalized_q, type, year, genre, page, page_size
     )
 
-    # A partial catalog should not make a known MangaDex title undiscoverable.
-    # Import only on the first empty result page, then return normal local models
-    # with stable IDs so title cards and library links keep working.
-    if total == 0 and page == 1:
-        try:
-            external = await mangadex_service.search_manga(normalized_q)
-            manga = external.get("data", [])
-            if manga:
-                await _import_external_results(db, manga)
-                total, titles = await _search_local(
-                    db, normalized_q, type, year, genre, page, page_size
-                )
-        except Exception:
-            # Local search remains available when MangaDex is unavailable.
-            logger.warning("MangaDex search fallback failed", exc_info=True)
-
     return TitleListResponse(total=total, items=titles)
+
+
+@router.get("/sources")
+async def external_search_sources():
+    """Resources readers may explicitly ask to search.
+
+    MWX owns its child list, so adding a compatible parser automatically makes
+    it discoverable here without another API or frontend change.
+    """
+    direct = []
+    for key in chapter_provider_registry.keys():
+        provider = chapter_provider_registry.get(key)
+        if key == "mangadex" or key.startswith("mwx-") or not isinstance(provider, TitleSearchProvider):
+            continue
+        languages = sorted(provider.capabilities.supported_languages)
+        direct.append({
+            "key": key, "provider": key, "name": provider.name,
+            "language": languages[0] if len(languages) == 1 else "multi", "importable": True,
+        })
+    return {"items": [
+        {"key": "mangadex", "provider": "mangadex", "name": "MangaDex", "language": "multi", "importable": True},
+        *[
+            {**item, "key": f"mwx:{item['key']}", "provider": "mwx", "importable": True}
+            for item in mwx_search_provider.sources()
+        ],
+        *direct,
+    ]}
+
+
+def _mangadex_title(item: dict) -> str:
+    attributes = item.get("attributes") or {}
+    names = attributes.get("title") or {}
+    return names.get("ru") or names.get("en") or next(iter(names.values()), "")
+
+
+@router.get("/external")
+async def search_external(
+    source: str = Query(..., min_length=1, max_length=100),
+    q: str = Query(..., min_length=1, max_length=200),
+    page: int = Query(1, ge=1, le=100),
+):
+    """Run one user-selected external search with a bounded wait."""
+    query = _normalize_search_text(q)
+    try:
+        if source == "mangadex":
+            payload = await asyncio.wait_for(mangadex_service.search_manga(query), timeout=12)
+            items = [
+                {"source_id": item.get("id"), "title": _mangadex_title(item), "cover_url": None}
+                for item in payload.get("data", [])
+                if item.get("id") and _mangadex_title(item)
+            ]
+        elif source.startswith("mwx:"):
+            parser = source.partition(":")[2]
+            candidates = await asyncio.wait_for(
+                mwx_search_provider.search_titles(query, source=parser, page=page), timeout=12
+            )
+            items = [
+                {"source_id": item.source_id, "title": item.title, "cover_url": item.cover_url}
+                for item in candidates
+            ]
+        else:
+            provider = chapter_provider_registry.get(source)
+            if not isinstance(provider, TitleSearchProvider):
+                raise LookupError("Источник не поддерживает поиск тайтлов")
+            candidates = await asyncio.wait_for(provider.search_titles(query, page=page), timeout=12)
+            items = [
+                {"source_id": item.source_id, "title": item.title, "cover_url": item.cover_url}
+                for item in candidates
+            ]
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(504, "Источник не ответил вовремя") from exc
+    except HTTPException:
+        raise
+    except (LookupError, ValueError) as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, "Источник поиска временно недоступен") from exc
+    return {"source": source, "items": items[:30]}
+
+
+class ExternalImportRequest(BaseModel):
+    source: str = Field(min_length=1, max_length=100)
+    source_id: str = Field(min_length=1, max_length=2000)
+    title: str | None = Field(default=None, max_length=500)
+    cover_url: str | None = Field(default=None, max_length=2000)
+
+
+@router.post("/external/import")
+async def import_external_title(payload: ExternalImportRequest, db: AsyncSession = Depends(get_db)):
+    """Import the result the reader explicitly selected and return its local ID."""
+    try:
+        if payload.source == "mangadex":
+            detail = await asyncio.wait_for(mangadex_service.get_manga_detail(payload.source_id), timeout=12)
+            title = await SyncService(db).sync_manga(detail["data"])
+            await db.commit()
+        elif payload.source.startswith("mwx:"):
+            parser = payload.source.partition(":")[2]
+            mwx_search_provider.get_source(parser)  # reject hidden/disabled parsers
+            title = await asyncio.wait_for(import_mwx_title(
+                db, source_key=f"mwx-{parser}", source_title_id=payload.source_id,
+                searched_title=payload.title,
+            ), timeout=45)
+        else:
+            provider = chapter_provider_registry.get(payload.source)
+            if not isinstance(provider, TitleSearchProvider) or not payload.title:
+                raise HTTPException(404, "Источник импорта не найден")
+            mapping = await db.scalar(select(SourceTitleMapping).where(
+                SourceTitleMapping.source_key == payload.source,
+                SourceTitleMapping.source_title_id == payload.source_id,
+            ))
+            title = await db.get(Title, mapping.title_id) if mapping else None
+            if title is None:
+                candidates = (await db.scalars(
+                    select(Title).where(Title.search_text.like(f"%{_normalize_search_text(payload.title)}%"))
+                    .limit(30)
+                )).all()
+                matches = [item for item in candidates if normalized_name(payload.title) in title_names(item)]
+                if len(matches) > 1:
+                    raise ValueError("Найдено несколько тайтлов с таким названием; требуется ручное объединение")
+                title = matches[0] if matches else Title(
+                    mangadex_id="local:" + str(uuid.uuid4()), title=payload.title,
+                    localized_titles={}, alt_titles=[payload.title], cover_image=payload.cover_url,
+                    available_chapter_languages=sorted(provider.capabilities.supported_languages),
+                )
+                if not matches:
+                    db.add(title)
+                    await db.flush()
+                mapping = await db.scalar(select(SourceTitleMapping).where(
+                    SourceTitleMapping.title_id == title.id,
+                    SourceTitleMapping.source_key == payload.source,
+                ))
+                if mapping is None:
+                    db.add(SourceTitleMapping(
+                        title_id=title.id, source_key=payload.source,
+                        source_title_id=payload.source_id, confirmed=True,
+                    ))
+                else:
+                    mapping.source_title_id, mapping.confirmed = payload.source_id, True
+                await db.commit()
+    except asyncio.TimeoutError as exc:
+        await db.rollback()
+        raise HTTPException(504, "Источник не ответил вовремя") from exc
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        await db.rollback()
+        raise HTTPException(409, str(exc)) from exc
+    except Exception as exc:
+        await db.rollback()
+        logger.warning("Explicit external title import failed", exc_info=True)
+        raise HTTPException(502, "Не удалось добавить тайтл из источника") from exc
+    return {"title_id": title.id}
 
 
 @router.get("/mangadex")

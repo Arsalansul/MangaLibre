@@ -12,7 +12,9 @@ import httpx
 from jose import jwt
 
 from app.core.config import get_settings
-from app.services.chapter_providers.base import ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter
+from app.services.chapter_providers.base import (
+    ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter, SourceTitleCandidate,
+)
 from app.vendor.mwx.engine import Engine, ParserError, load_source
 
 SOURCE_DIR = Path(__file__).resolve().parents[2] / "vendor" / "mwx"
@@ -80,6 +82,7 @@ def image_url(url: str, chapter_url: str) -> str:
 
 
 class MwxMangabuffProvider:
+    parser = "mangabuff"
     key = "mwx-mangabuff"
     name = "MangaBuff"
     language = "ru"
@@ -87,6 +90,17 @@ class MwxMangabuffProvider:
         provides_pages=True, allows_embedding=False, allows_proxying=True,
         supported_languages=frozenset({"ru"}), chapter_page_size=None,
     )
+    supports_title_search = True
+
+    async def search_titles(self, query: str, *, page: int = 1):
+        # MangaBuff's MWX recipe has a single search result page. Keep the
+        # common facade pagination contract without repeating the same rows.
+        if page != 1:
+            return ()
+        items = await asyncio.to_thread(make_engine().search, query)
+        return tuple(SourceTitleCandidate(
+            source_id=item["link"], title=item["title"], cover_url=item.get("cover") or None,
+        ) for item in items)
 
     async def get_metadata(self, url: str, *, include_chapters=True) -> dict:
         validate_url(url)

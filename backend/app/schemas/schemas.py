@@ -2,7 +2,7 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional, List
 from datetime import datetime
 
-from app.services.storage import absolute_media_url
+from app.services.cover_urls import public_cover_url
 
 
 # --- Title Schemas ---
@@ -90,11 +90,12 @@ class TitleResponse(BaseModel):
     @field_validator("cover_image")
     @classmethod
     def absolute_cover(cls, value):
-        """A cover a team brought in is stored as a bare path, the way page images
-        and team avatars are, and gets its origin here rather than in the
-        database. MangaDex covers are absolute URLs and pass straight through.
+        """A cover gets the address a browser should fetch it from here rather
+        than in the database, so changing the domain -- or deciding to stop
+        borrowing MangaDex's bandwidth -- does not rewrite 89 000 rows. See
+        services/cover_urls.py for the three shapes this has to handle.
         """
-        return absolute_media_url(value)
+        return public_cover_url(value)
 
     class Config:
         from_attributes = True
@@ -195,6 +196,7 @@ class TitleSourceResponse(BaseModel):
     source_name: str
     language: str
     chapters_count: int
+    refresh_pending: bool = False
     translation_key: str = ""
     team_slug: Optional[str] = None
     team_avatar_url: Optional[str] = None
@@ -485,7 +487,7 @@ class TeamReleaseResponse(BaseModel):
     title_name: str
     title_cover: Optional[str] = None
 
-    _absolute_cover = field_validator("title_cover")(classmethod(lambda cls, value: absolute_media_url(value)))
+    _absolute_cover = field_validator("title_cover")(classmethod(lambda cls, value: public_cover_url(value)))
     chapter_number: str
     # Read-only here: whichever catalogue source knows the volume fills it in,
     # and the team screens show it without being able to change it.

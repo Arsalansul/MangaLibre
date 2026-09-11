@@ -14,6 +14,33 @@ from app.vendor.mwx.engine import ParserError, apply_replace
 from app.services.mwx_catalog import title_names
 
 
+def test_mwx_search_uses_parser_recipe_and_encodes_query(tmp_path):
+    from app.vendor.mwx.engine import Engine, Source
+
+    source = Source(tmp_path / "search.json", {
+        "name": "Search fixture",
+        "manga_search_complete": {
+            "search_link": "https://example.test/search?q=$query$",
+            "query_type": "GET",
+            "add_manga": {
+                "next": "<article>",
+                "link": {"token1": "href=\"", "token2": "\""},
+                "title": {"token1": "title=\"", "token2": "\""},
+            },
+        },
+    })
+    engine = Engine(source)
+    requested = []
+    engine.fetch = lambda url, section=None: (
+        '<article>href="/manga/one" title="Первый тайтл"', url
+    ) if not requested.append(url) else ("", url)
+
+    assert engine.search("кот и пёс") == [{
+        "link": "https://example.test/manga/one", "title": "Первый тайтл", "uniq": "one",
+    }]
+    assert requested == ["https://example.test/search?q=%D0%BA%D0%BE%D1%82+%D0%B8+%D0%BF%D1%91%D1%81"]
+
+
 SPEC = {"parser": "yagami", "name": "Yagami", "language": "ru", "html_hosts": ["read.yagami.me"],
         "image_hosts": ["read.yagami.me"], "enabled": True}
 
@@ -28,6 +55,14 @@ SPEC = {"parser": "yagami", "name": "Yagami", "language": "ru", "html_hosts": ["
 ])
 def test_actual_chapter_numbers(label, url, number, volume):
     assert chapter_number({"title": label, "link": url}) == (number, volume)
+
+
+def test_mangarawclub_decimal_chapter_comes_from_the_slug():
+    chapter = chapter_number({
+        "title": "Chapters 7 5 eng li",
+        "link": "https://www.mgeko.cc/reader/en/work-chapter-7-5-eng-li/",
+    }, parser="mangarawclub")
+    assert chapter == ("7.5", None)
 
 
 def test_unknown_number_and_duplicate_numbers_fail_closed():

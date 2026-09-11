@@ -16,13 +16,13 @@ from app.services.sync_service import SyncService
 
 
 async def run(args):
-    async with redis_lock_manager.lock("mwx-catalog-sync", ttl=300) as acquired:
+    async with redis_lock_manager.lock("mwx-catalog-sync", ttl=900) as acquired:
         if not acquired:
             raise SystemExit("MWX sync is already running")
         async with async_session() as db:
             catalog = await sync_mwx_catalog(
                 db, pages_per_source=args.catalog_pages,
-                metadata_budget=args.metadata_budget,
+                metadata_budget_per_source=args.metadata_budget_per_source,
             )
             metadata = await refresh_mwx_metadata(db)
             mappings = (await db.execute(select(SourceTitleMapping))).scalars().all()
@@ -53,7 +53,7 @@ if __name__ == "__main__":
         try:
             parser = argparse.ArgumentParser(description=__doc__)
             parser.add_argument("--catalog-pages", type=int, default=1)
-            parser.add_argument("--metadata-budget", type=int, default=300)
+            parser.add_argument("--metadata-budget-per-source", type=int, default=200)
             await run(parser.parse_args())
         finally:
             await chapter_provider_registry.close_all()

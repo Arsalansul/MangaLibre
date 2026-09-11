@@ -16,7 +16,7 @@ from app.models.models import Title, SourceTitleMapping, Genre, TitleGenre
 from app.scripts.import_mangabuff_title import matching_titles
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.mwx import plain
-from app.services.genres import get_or_create_genre
+from app.services.genres import get_or_create_genre, normalize_genre_name
 from app.services.mwx_metadata import is_mwx_provider, metadata_snapshot
 from app.services.sync_service import SyncService
 
@@ -78,7 +78,10 @@ async def run(args):
             db.add(title)
             await db.flush()
             genre_ids = set()
-            for name in dict.fromkeys(plain(g) for g in metadata.get("genres", []) if plain(g)):
+            for name in dict.fromkeys(
+                normalized for raw in metadata.get("genres", [])
+                if (normalized := normalize_genre_name(plain(raw)))
+            ):
                 genre = await db.scalar(select(Genre).where(Genre.name == name))
                 genre_id = genre.id if genre else await get_or_create_genre(db, name)
                 # Different source labels can normalize to the same genre slug.

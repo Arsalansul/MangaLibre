@@ -22,8 +22,11 @@ import type {
   Review,
   AdminTeamMember,
   AdminUser,
+  AmbiguousMwxCandidate,
   ChapterProviderInfo,
   SourceTitleCandidate,
+  ExternalSearchSource,
+  PublicExternalTitleCandidate,
   ExternalTitleCandidate,
   ExternalTitleDraft,
   Team,
@@ -247,6 +250,37 @@ export async function searchTitles(params: {
   const { data } = await api.get<PaginatedResponse<Title>>("/api/search/", {
     params: queryParams,
     signal,
+  });
+  return data;
+}
+
+export async function fetchAmbiguousMwx(page = 1): Promise<{items: AmbiguousMwxCandidate[]; total: number; page: number; limit: number}> {
+  const { data } = await api.get("/api/admin/mwx/ambiguous", { params: { page } });
+  return data;
+}
+
+export async function resolveAmbiguousMwx(candidateId: number, action: "link" | "create" | "skip", titleId?: number) {
+  const { data } = await api.post(`/api/admin/mwx/ambiguous/${candidateId}/resolve`, {
+    action, ...(titleId ? { title_id: titleId } : {}),
+  });
+  return data as { state: string; title_id?: number };
+}
+
+export async function fetchExternalSearchSources(): Promise<ExternalSearchSource[]> {
+  const { data } = await api.get<{ items: ExternalSearchSource[] }>("/api/search/sources");
+  return data.items;
+}
+
+export async function searchExternalTitles(source: string, q: string, signal?: AbortSignal): Promise<PublicExternalTitleCandidate[]> {
+  const { data } = await api.get<{ items: PublicExternalTitleCandidate[] }>("/api/search/external", {
+    params: { source, q }, signal,
+  });
+  return data.items;
+}
+
+export async function importExternalTitle(source: string, candidate: PublicExternalTitleCandidate): Promise<{ title_id: number }> {
+  const { data } = await api.post<{ title_id: number }>("/api/search/external/import", {
+    source, source_id: candidate.source_id, title: candidate.title, cover_url: candidate.cover_url,
   });
   return data;
 }

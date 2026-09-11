@@ -348,6 +348,27 @@ class Engine:
             raise ParserError(f"{self.source.name}: каталог вернул 0 тайтлов; правило устарело или сайт заблокировал запрос")
         return result
 
+    def search(self, query: str) -> list[dict[str, str]]:
+        """Search a source using its own MWX search recipe.
+
+        Search recipes are deliberately interpreted here rather than copied
+        into every application adapter. New parsers become searchable as soon
+        as they provide a conventional GET `manga_search_complete` section.
+        """
+        section = self.source.data.get("manga_search_complete")
+        if not isinstance(section, dict) or "add_manga" not in section:
+            raise ParserError(f"{self.source.name}: нет manga_search_complete/add_manga")
+        if str(section.get("query_type", "GET")).upper() != "GET":
+            raise ParserError(f"{self.source.name}: тип поискового запроса пока не поддерживается")
+        template = str(section.get("search_link", ""))
+        if not template or "$query$" not in template:
+            raise ParserError(f"{self.source.name}: некорректный search_link")
+        url = template.replace("$query$", urllib.parse.quote_plus(query.strip()))
+        page, final_url = self.fetch(url, section)
+        items = parse_items(page, section["add_manga"], final_url)
+        unique = {item["link"]: item for item in items if item.get("link") and item.get("title")}
+        return list(unique.values())
+
     def manga(self, url: str, *, include_chapters: bool = True) -> dict[str, Any]:
         section = self.source.data.get("manga_complete")
         if isinstance(section, list):

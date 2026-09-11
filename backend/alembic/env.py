@@ -1,43 +1,25 @@
-from logging.config import fileConfig
-from sqlalchemy import engine_from_config, pool
-from alembic import context
+"""Retired. The schema of this application is created by backend/init_db.py.
 
-from app.models.models import Base
-from app.core.config import get_settings
+Migrations were used up to `d47b1c9e3f28` and then abandoned: from that point on
+every schema change was written as idempotent DDL in `init_db.py`, which the
+backend container runs on every start. The revision files under `versions/` are
+kept as the record of how the schema got there, and are no longer replayable --
+the two revisions after `d47b1c9e3f28` describe changes the live database
+already has, so `alembic upgrade head` would try to add columns that exist.
 
-config = context.config
+That failure would be the good case. The bad one is a half-applied revision on a
+database holding the whole catalogue, which is why this file refuses to run at
+all rather than leaving the outcome to whoever types the command.
 
-# Подменяем async-драйвер на sync для Alembic
-db_url = get_settings().DATABASE_URL
-sync_url = db_url.replace("+asyncpg", "+psycopg2").replace("+aiosqlite", "")
-config.set_main_option("sqlalchemy.url", sync_url)
+To change the schema, add the DDL to `init_db.py`: it must be safe to run again
+on a database that already has the change, because it runs on every boot.
 
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
-
-target_metadata = Base.metadata
-
-
-def run_migrations_offline():
-    url = config.get_main_option("sqlalchemy.url")
-    context.configure(url=url, target_metadata=target_metadata, literal_binds=True)
-    with context.begin_transaction():
-        context.run_migrations()
-
-
-def run_migrations_online():
-    connectable = engine_from_config(
-        config.get_section(config.config_ini_section),
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
-    )
-    with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
-        with context.begin_transaction():
-            context.run_migrations()
-
-
-if context.is_offline_mode():
-    run_migrations_offline()
-else:
-    run_migrations_online()
+The `alembic_version` row left in the database is not read by anything; it
+records where migrations stopped.
+"""
+raise SystemExit(
+    "alembic is retired in this project: the schema comes from backend/init_db.py, "
+    "which runs on every backend start. Add your DDL there instead -- see the "
+    "comment at the top of this file. Running a revision against a database this "
+    "application created would fail at best and half-apply at worst."
+)

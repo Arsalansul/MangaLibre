@@ -9,10 +9,11 @@ from sqlalchemy import and_, func, select
 
 from app.core.config import get_settings
 from app.api import mwx
-from app.api import catalog, search, users, library, ratings, social, reviews, admin, recommendations, nyora, teams, uploads
+from app.api import catalog, covers, search, users, library, ratings, social, reviews, admin, recommendations, nyora, teams, uploads
 from app.database.session import async_session
 from app.services.sync_service import SyncService
 from app.services.chapter_providers import chapter_provider_registry
+from app.services.page_cache import page_list_cache
 from app.services.redis_lock import redis_lock_manager
 from app.services.mwx_metadata import refresh_mwx_metadata
 from app.services.mwx_catalog import sync_mwx_catalog
@@ -150,11 +151,11 @@ async def sync_extra_chapter_providers_job() -> None:
 
 async def sync_mwx_catalog_job() -> None:
     """Discover a bounded batch of new titles from each MWX catalogue."""
-    async with redis_lock_manager.lock("mwx-catalog-sync", ttl=300) as acquired:
+    async with redis_lock_manager.lock("mwx-catalog-sync", ttl=900) as acquired:
         if not acquired:
             return
         async with async_session() as db:
-            report = await sync_mwx_catalog(db, pages_per_source=3, metadata_budget=300)
+            report = await sync_mwx_catalog(db, pages_per_source=3, metadata_budget_per_source=200)
             logger.info("MWX catalogue discovery finished: %s", report)
 
 
@@ -171,37 +172,38 @@ async def sync_mwx_metadata_job() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     scheduler = AsyncIOScheduler(job_defaults={"coalesce": True, "max_instances": 1})
-    # Seeding runs once in the scheduler so application startup remains ready to
-    # serve health/API requests while the initial catalog is being populated.
-    scheduler.add_job(sync_catalog_on_startup, "date", id="initial_catalog_sync")
-    scheduler.add_job(sync_full_catalog_job, "interval", hours=12, id="full_catalog_sync")
-    scheduler.add_job(sync_popular_job, "interval", hours=3, id="popular_sync")
-    scheduler.add_job(sync_recent_job, "interval", hours=3, id="recent_sync")
-    scheduler.add_job(
-        sync_extra_chapter_providers_job,
-        "interval",
-        hours=settings.EXTRA_PROVIDER_SYNC_INTERVAL_HOURS,
-        id="extra_chapter_provider_sync",
-        # An interval job first fires one whole interval after startup, so a
-        # daily one never ran on a box restarted more often than daily. Start it
-        # at boot instead: the job skips every mapping refreshed inside the
-        # window anyway, so an early pass costs nothing when nothing is stale.
-        next_run_time=datetime.now(timezone.utc),
-    )
+    if not settings.PAUSE_BACKGROUND_SYNC:
+        # Seeding runs once in the scheduler so application startup remains
+        # ready to serve health/API requests while the initial catalog is
+        # being populated.
+        scheduler.add_job(sync_catalog_on_startup, "date", id="initial_catalog_sync")
+        scheduler.add_job(sync_full_catalog_job, "interval", hours=12, id="full_catalog_sync")
+        scheduler.add_job(sync_popular_job, "interval", hours=3, id="popular_sync")
+        scheduler.add_job(sync_recent_job, "interval", hours=3, id="recent_sync")
+        scheduler.add_job(
+            sync_extra_chapter_providers_job,
+            "interval",
+            hours=settings.EXTRA_PROVIDER_SYNC_INTERVAL_HOURS,
+            id="extra_chapter_provider_sync",
+            # An interval job first fires one whole interval after startup, so
+            # a daily one never ran on a box restarted more often than daily.
+            next_run_time=datetime.now(timezone.utc),
+        )
     scheduler.add_job(
         sync_mwx_catalog_job,
         "interval",
-        hours=1,
+        minutes=30,
         id="mwx_catalog_sync",
         next_run_time=datetime.now(timezone.utc) + timedelta(minutes=5),
     )
-    scheduler.add_job(
-        sync_mwx_metadata_job,
-        "interval",
-        hours=1,
-        id="mwx_metadata_sync",
-        next_run_time=datetime.now(timezone.utc) + timedelta(minutes=10),
-    )
+    if not settings.PAUSE_BACKGROUND_SYNC:
+        scheduler.add_job(
+            sync_mwx_metadata_job,
+            "interval",
+            hours=1,
+            id="mwx_metadata_sync",
+            next_run_time=datetime.now(timezone.utc) + timedelta(minutes=10),
+        )
     scheduler.start()
 
     try:
@@ -210,6 +212,8 @@ async def lifespan(app: FastAPI):
         scheduler.shutdown(wait=False)
         await chapter_provider_registry.close_all()
         await redis_lock_manager.close()
+        await page_list_cache.close()
+        await covers.close_client()
 
 
 # The schema is closed on a public server: it is a browsable index of every
@@ -241,6 +245,7 @@ app.include_router(social.router, prefix="/api/social", tags=["social"])
 app.include_router(reviews.router, prefix="/api/social", tags=["reviews"])
 app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
 app.include_router(nyora.router, prefix="/api/nyora", tags=["nyora"])
+app.include_router(covers.router, prefix="/api/covers", tags=["covers"])
 app.include_router(mwx.router, prefix="/api/mwx", tags=["mwx"])
 app.include_router(teams.router, prefix="/api/teams", tags=["teams"])
 app.include_router(uploads.router, prefix="/api/uploads", tags=["uploads"])

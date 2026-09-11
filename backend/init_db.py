@@ -1,12 +1,21 @@
-"""Создание таблиц и заполнение БД начальными данными"""
+"""Создание таблиц и заполнение БД начальными данными.
+
+This is the schema authority for the project, not alembic. The backend
+container runs it on every start (see the CMD in backend/Dockerfile and the
+production command in docker-compose.prod.yml), so everything here has to be
+safe to run again on a database that already has the change: `create_all()`
+skips tables that exist, and each statement below is written with
+`IF NOT EXISTS`, a `WHERE` that matches only unconverted rows, or both.
+
+Migrations stopped at revision d47b1c9e3f28 and the revision files are kept as
+history only; backend/alembic/env.py refuses to run and explains why.
+"""
 import asyncio
 import logging
-from urllib.parse import urlsplit
 
 from sqlalchemy import select, text
 
 from app.database.session import engine, async_session
-from app.core.config import get_settings
 from app.models.models import Base, Genre
 
 logging.basicConfig(level=logging.INFO)
@@ -61,17 +70,30 @@ async def create_tables():
             UPDATE source_releases SET source_key = 'mwx-mangabuff'
             WHERE source_key = 'mangabuff'
         """))
-        public = urlsplit(get_settings().NYORA_IMAGE_PUBLIC_URL)
-        cover_prefix = f"{public.scheme}://{public.netloc}/api/mwx/covers/"
+        # An imported title's cover is served by this API, not by the source
+        # that was scraped: the source refuses a request that does not come
+        # from its own pages. Rows still pointing at the source get the proxy
+        # path instead.
         await conn.execute(text("""
             UPDATE titles AS title
-            SET cover_image = :cover_prefix || title.id
+            SET cover_image = '/api/mwx/covers/' || title.id
             FROM source_title_mappings AS mapping
             WHERE mapping.title_id = title.id
               AND mapping.source_key LIKE 'mwx-%'
               AND title.mangadex_id LIKE 'local:%'
               AND title.cover_image = mapping.metadata_snapshot ->> 'cover_image'
-        """), {"cover_prefix": cover_prefix})
+        """))
+        # Those proxy paths were first written with an origin in front, so a
+        # database filled in on a developer's machine hands out
+        # http://localhost:8000/... to every visitor. Same fix as the team
+        # images below: keep the path, drop the origin, apply it at read time
+        # (app/services/cover_urls.py).
+        await conn.execute(text("""
+            UPDATE titles SET cover_image =
+                substring(cover_image from position('/api/mwx/covers/' in cover_image))
+            WHERE cover_image LIKE '%/api/mwx/covers/%'
+              AND cover_image NOT LIKE '/api/mwx/covers/%'
+        """))
         await conn.execute(text(
             "ALTER TABLE user_library ADD COLUMN IF NOT EXISTS "
             "reading_language VARCHAR NOT NULL DEFAULT 'ru'"

@@ -66,7 +66,10 @@ export function ChapterList({ titleId, initialChapters, initialSources }: Chapte
   const { data: sources = initialSources } = useQuery(
     ["title-sources", titleId],
     () => fetchTitleSources(titleId),
-    { initialData: initialSources },
+    {
+      initialData: initialSources,
+      refetchInterval: (data) => data?.some((source) => source.refresh_pending) ? 2000 : false,
+    },
   );
   // Always refetched on mount: the reader marks chapters read under the same key,
   // and coming back to a list that still calls the last chapter unread is worse
@@ -160,8 +163,8 @@ export function ChapterList({ titleId, initialChapters, initialSources }: Chapte
   };
 
   const translationOption = (source: TitleSource) => (
-    <option key={source.translation_key} value={source.translation_key}>
-      {source.source_name} — {source.chapters_count} {l("гл.", "ch.")}
+    <option key={source.translation_key} value={source.translation_key} disabled={source.refresh_pending}>
+      {source.source_name} — {source.refresh_pending ? l("обновляется…", "updating…") : `${source.chapters_count} ${l("гл.", "ch.")}`}
     </option>
   );
 

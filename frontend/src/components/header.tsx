@@ -79,6 +79,7 @@ export function Header() {
             onChange={setQuery}
             onSubmit={(value) => router.push(`/search?q=${encodeURIComponent(value)}`)}
             onSelect={(title) => router.push(`/title/${title.id}`)}
+            onAdvancedSearch={(value) => router.push(`/search?q=${encodeURIComponent(value)}&external=1`)}
             inputClassName="input w-full pl-9 pr-3 py-2 text-sm"
           />
         </form>
@@ -114,6 +115,7 @@ export function Header() {
                     >
                       {[
                         { href: "/admin/sources", label: "Источники глав" },
+                        { href: "/admin/ambiguous", label: "Спорные тайтлы MWX" },
                         { href: "/admin/teams", label: "Команды переводчиков" },
                       ].map((item) => (
                         <DropdownMenu.Item key={item.href} asChild>

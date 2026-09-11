@@ -144,11 +144,12 @@ h1 {
 
 .tally {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 1px;
   background: var(--rule);
   border: 1px solid var(--rule);
 }
+@media (max-width: 900px) { .tally { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 620px) { .tally { grid-template-columns: 1fr; } }
 
 .tally div {
@@ -176,6 +177,7 @@ h1 {
 .tally .stop .n { color: var(--stop); }
 .tally .warn .n { color: var(--warn); }
 .tally .ok .n { color: var(--ok); }
+.tally .done .n { color: var(--ok); }
 
 /* ---------- sections ---------- */
 
@@ -227,6 +229,7 @@ section { display: flex; flex-direction: column; gap: 20px; }
 .item.stop { border-left-color: var(--stop); }
 .item.warn { border-left-color: var(--warn); }
 .item.later { border-left-color: var(--faint); }
+.item.done { border-left-color: var(--ok); }
 
 @media (max-width: 620px) {
   .item { grid-template-columns: 1fr; gap: 6px; }
@@ -277,6 +280,7 @@ section { display: flex; flex-direction: column; gap: 20px; }
 .chip.stop { background: var(--stop-soft); color: var(--stop); }
 .chip.warn { background: var(--warn-soft); color: var(--warn); }
 .chip.later { background: var(--rule-soft); color: var(--muted); }
+.chip.done { background: var(--ok-soft); color: var(--ok); }
 
 .item p { margin: 0; color: var(--text-2); max-width: 66ch; }
 .item p + p { margin-top: -2px; }
@@ -388,12 +392,17 @@ a:focus-visible, :focus-visible { outline: 2px solid var(--accent); outline-offs
       <span class="d">Без них сайт либо не работает, либо открыт наружу.</span>
     </div>
     <div class="warn">
-      <span class="n">10</span>
+      <span class="n">7</span>
       <span class="k">Важно в первую неделю</span>
       <span class="d">Запустится, но развалится под нагрузкой или при первом сбое.</span>
     </div>
+    <div class="done">
+      <span class="n">4</span>
+      <span class="k">Уже сделано</span>
+      <span class="d">Обложки через свой хост, кеш списка страниц, схема БД. Пункты 5.1, 5.3, 5.4, 6.1.</span>
+    </div>
     <div class="ok">
-      <span class="n">5</span>
+      <span class="n">6</span>
       <span class="k">Можно потом</span>
       <span class="d">Уже в порядке: <code>DEBUG=False</code>, порт моста на loopback, тестовые зависимости вне prod-образа.</span>
     </div>
@@ -505,11 +514,12 @@ RUN npm run build</pre>
         </div>
       </div>
 
-      <div class="item warn">
+      <div class="item later">
         <span class="id">2.3</span>
         <div class="body">
-          <h3>remotePatterns для обложек <span class="chip warn">важно</span></h3>
-          <p>В <code>next.config.js</code> разрешены <code>uploads.mangadex.org</code> и <code>placehold.co</code>. Обложки живут на MangaDex — 85 555 тайтлов из 85 589, — так что этого хватает. Добавлять хост придётся только если появится свой источник обложек.</p>
+          <h3><code>remotePatterns</code> ни на что не влияет <span class="chip later">к сведению</span></h3>
+          <p>В <code>next.config.js</code> разрешены <code>uploads.mangadex.org</code> и <code>placehold.co</code>, но проверять этот список нечему: <code>next/image</code> в проекте не импортируется ни разу, все картинки — обычные <code>&lt;img&gt;</code>. Так что менять здесь перед деплоем нечего, и то, что обложки теперь идут через ваш домен (см. 5.3), тоже ничего не ломает.</p>
+          <p>Пригодится, если кто-то позже переведёт обложки на <code>next/image</code>: тогда в список нужно будет добавить собственный хост, а не MangaDex.</p>
         </div>
       </div>
 
@@ -632,7 +642,8 @@ server {
         <span class="id">4.3</span>
         <div class="body">
           <h3>Считайте egress, а не «нужен ли CDN» <span class="chip warn">важно</span></h3>
-          <p>Обложки и страницы MangaDex с MangaPDF грузятся у посетителя напрямую с чужих CDN — вашего трафика там нет. Платите вы только за Nyora: глава ≈ 50 страниц × 200–400 КБ ≈ 10–20 МБ. Тысяча глав в день — 300–600 ГБ исходящего в месяц. Вот это и есть счёт.</p>
+          <p>Страницы MangaDex и MangaPDF грузятся у посетителя напрямую с чужих CDN — вашего трафика там нет. Основной счёт — Nyora: глава ≈ 50 страниц × 200–400 КБ ≈ 10–20 МБ. Тысяча глав в день — 300–600 ГБ исходящего в месяц.</p>
+          <p>Обложки теперь тоже ваш трафик, и это сознательный обмен (см. 5.3), но он дешёвый: обложка 256px — десятки килобайт, страница каталога — 24 обложки, то есть меньше мегабайта, и почти всё отдаётся из кеша nginx и браузера. На фоне глав это единицы процентов. Если понадобится вернуть их MangaDex — <code>PROXY_MANGADEX_COVERS=False</code>, без переписывания базы.</p>
         </div>
       </div>
 
@@ -677,10 +688,10 @@ server {
             <td>Страницы рендерятся на сервере под конкретного посетителя.</td>
           </tr>
           <tr>
-            <td class="m">uploads.mangadex.org</td>
-            <td>—</td>
-            <td class="m">—</td>
-            <td>Не ваш хост и не ваш трафик.</td>
+            <td class="m">/api/covers/mangadex/*</td>
+            <td><span class="yes">да</span></td>
+            <td class="m">30 дней + кеш nginx</td>
+            <td>Имя файла обложки — её собственный UUID, так что тело никогда не устаревает. Кеширует и браузер, и nginx. См. 5.3.</td>
           </tr>
         </tbody>
       </table>
@@ -688,13 +699,15 @@ server {
 
     <div class="items">
 
-      <div class="item warn">
+      <div class="item done">
         <span class="id">5.1</span>
         <div class="body">
-          <h3>Кеш списка страниц — сделать до всякого CDN <span class="chip warn">важно</span></h3>
-          <p><code>GET /api/catalog/release/{id}/pages</code> вызывает <code>provider.get_pages()</code> живьём на каждый запрос: открытие главы — это каждый раз новый парсинг сайта-источника. Ничего не сохраняется. Кеш этого списка в Redis на 10–30 минут не хранит ни байта картинок и убирает самый долгий шаг открытия главы.</p>
-          <p>Осторожность одна: токены страниц живут 6 часов, так что TTL кеша должен быть заметно меньше, иначе отдадите ссылки, которые уже протухли.</p>
-          <p class="src">backend/app/api/catalog.py:380</p>
+          <h3>Кеш списка страниц в Redis <span class="chip done">сделано</span></h3>
+          <p><code>provider.get_pages()</code> больше не вызывается живьём на каждое открытие главы: список идёт через <code>PageListCache</code>, который держит его в Redis. Список — это несколько сотен байт URL, картинок в кеше нет.</p>
+          <p>TTL — 10 минут (<code>PAGE_LIST_CACHE_TTL</code>), и это не круглое число. Ограничение задаёт самая короткоживущая ссылка внутри списка: токен MWX подписан на 6 часов, а базовый URL MangaDex At-Home живёт около 15 минут. Кеш обязан протухать раньше своего содержимого, иначе читатель получит мёртвые ссылки.</p>
+          <p>Оба эндпоинта страниц идут через кеш. Пустой ответ источника не кешируется — иначе один неудачный парсинг закрыл бы главу на весь TTL. Redis недоступен — выглядит как промах, как и остальной Redis в проекте.</p>
+          <p>Проверка: <code>docker compose exec redis redis-cli KEYS 'webmanga:pages:*'</code> после открытия главы.</p>
+          <p class="src">backend/app/services/page_cache.py · backend/app/api/catalog.py · backend/tests/test_page_cache.py</p>
         </div>
       </div>
 
@@ -706,6 +719,30 @@ server {
           <p>Второе, и оно важнее: токен подписывает payload <code>int(time.time()) + 6h : путь</code>. URL одной и той же картинки меняется каждую секунду и различается у разных читателей. Даже если сменить <code>private</code> на <code>public</code>, ключ кеша никогда не совпадёт — попаданий будет ноль.</p>
           <p>Чтобы кеш заработал, нужно округлять срок жизни токена до часа или суток, то есть переделывать схему подписи.</p>
           <p class="src">nyora-bridge/app.py · backend/app/api/nyora.py:56</p>
+        </div>
+      </div>
+
+      <div class="item done">
+        <span class="id">5.3</span>
+        <div class="body">
+          <h3>Обложки MangaDex идут через свой хост <span class="chip done">сделано</span></h3>
+          <p>Каталог без обложек — не каталог, а список названий. Раньше <code>&lt;img src&gt;</code> вёл прямо на <code>uploads.mangadex.org</code>: если посетитель не достаёт до MangaDex, он видит 89 тысяч битых картинок, и проверить это заранее нельзя — доступность зависит от его провайдера, а не от вашего сервера. Теперь обложка отдаётся с вашего домена через <code>/api/covers/mangadex/{id}/{file}</code>.</p>
+          <p>Это узкий прокси, а не открытый: <code>manga_id</code> обязан парситься как UUID, имя файла — совпадать с тем, что выдаёт MangaDex API (<code>&lt;uuid&gt;.jpg</code>, <code>&lt;uuid&gt;.png.256.jpg</code>), хост зашит в настройку. Всё остальное — 404, включая обход каталогов. Плюс потолок 8 МБ на ответ, ограничение параллельных запросов к MangaDex и проверка, что пришла действительно картинка.</p>
+          <p>nginx кеширует результат: <code>proxy_cache</code> на 2 ГиБ, 30 дней, <code>proxy_cache_lock on</code> — холодная страница каталога даёт один запрос наверх, а не тридцать, и уже полученные обложки продолжают отдаваться сквозь падение MangaDex (<code>proxy_cache_use_stale</code>).</p>
+          <p>Главное: в базе ничего не переписывалось. 85 595 строк остались абсолютными URL MangaDex, подмена происходит на чтении в <code>public_cover_url()</code>. Поэтому <code>PROXY_MANGADEX_COVERS=False</code> мгновенно возвращает прежнее поведение, а смена домена не превращается в UPDATE по всей таблице.</p>
+          <p>Проверка: <code>curl -sI https://example.org/api/covers/mangadex/&lt;id&gt;/&lt;file&gt; | grep -i x-cache-status</code> — второй запрос должен дать <code>HIT</code>.</p>
+          <p class="src">backend/app/api/covers.py · backend/app/services/cover_urls.py · nginx/includes/app.conf</p>
+        </div>
+      </div>
+
+      <div class="item done">
+        <span class="id">5.4</span>
+        <div class="body">
+          <h3>4107 обложек были записаны с <code>http://localhost:8000</code> <span class="chip done">исправлено</span></h3>
+          <p>Найдено при подготовке к выкату, в чек-листе этого не было. У импортированных тайтлов обложка отдаётся вашим API, и <code>cover_proxy_url()</code> складывал адрес вместе с origin — на машине разработчика это <code>http://localhost:8000/api/mwx/covers/{id}</code>, и именно эта строка уезжала в базу. После переноса базы на сервер 4107 тайтлов отправляли бы браузер посетителя на его собственный компьютер.</p>
+          <p>Смоук-тест это не поймал бы: остальные 85 595 обложек — абсолютные URL MangaDex и работают, так что каталог выглядит целым.</p>
+          <p>Исправлено по тому же правилу, что уже действует для аватаров команд: <code>cover_proxy_url()</code> возвращает путь без origin, origin подставляется на чтении, а <code>init_db.py</code> при старте срезает origin у уже записанных строк. Проверено на живой базе — строк с зашитым origin осталось 0.</p>
+          <p class="src">backend/app/services/mwx_metadata.py · backend/init_db.py</p>
         </div>
       </div>
 
@@ -725,13 +762,15 @@ server {
 
     <div class="items">
 
-      <div class="item warn">
+      <div class="item done">
         <span class="id">6.1</span>
         <div class="body">
-          <h3>Схема базы приходит из init_db.py, а не из alembic <span class="chip warn">важно</span></h3>
-          <p><code>CMD</code> backend-образа запускает <code>python init_db.py</code>, то есть <code>Base.metadata.create_all()</code> плюс несколько точечных <code>ALTER TABLE ... IF NOT EXISTS</code>. При этом в репозитории лежат 19 ревизий alembic, которые никогда не применяются.</p>
-          <p>Для чистой базы это работает. Проблема начнётся с первым изменением модели после релиза: <code>create_all</code> не меняет существующие таблицы, и правку придётся дописывать руками рядом с остальными ALTER. Выбрать один механизм лучше до того, как появится боевая база с данными.</p>
-          <p class="src">backend/Dockerfile · backend/init_db.py · backend/alembic/versions/ (19 файлов)</p>
+          <h3>Схему держит init_db.py; alembic выведен из эксплуатации <span class="chip done">решено</span></h3>
+          <p>Состояние было такое: в базе <code>alembic_version = d47b1c9e3f28</code>, а в репозитории 21 ревизия, причём последние две описывают изменения, которые в живой базе уже есть — их наложил <code>init_db.py</code> своими <code>ALTER TABLE ... IF NOT EXISTS</code>. То есть <code>alembic upgrade head</code> на продакшене в лучшем случае упал бы на добавлении существующего столбца, в худшем — применился бы наполовину на базе с полным каталогом.</p>
+          <p>Проверено, а не предположено: <code>compare_metadata()</code> живой базы против моделей даёт одно расхождение — GIN-индекс <code>ix_titles_search_text_trgm</code>, который есть в базе и не выражен в моделях (его создаёт <code>init_db.py</code>). Схема соответствует коду; врало именно состояние alembic.</p>
+          <p>Решение: <code>init_db.py</code> объявлен единственным владельцем схемы, а <code>alembic/env.py</code> теперь намеренно завершается с объяснением вместо запуска — ловушка превращена в сообщение об ошибке. Файлы ревизий остались историей. Строка <code>alembic_version</code> в базе никем не читается и фиксирует, где миграции остановились.</p>
+          <p>Новое изменение схемы добавляется в <code>init_db.py</code> и обязано быть безопасным при повторном запуске: он выполняется при каждом старте backend.</p>
+          <p class="src">backend/init_db.py · backend/alembic/env.py · README.md</p>
         </div>
       </div>
 
@@ -795,12 +834,15 @@ NYORA_SOURCES=["parser:WEEBCENTRAL@en","parser:MANGAFREAK@en","parser:MANGABALL_
     <div class="note">
       <div class="t">Проверка после деплоя, в этом порядке</div>
       <p><b>1.</b> Открыть главную по https — значит, живы nginx, TLS и SSR. <b>2.</b> Войти в аккаунт — значит, браузерный бандл нашёл API, то есть шаг 2.1 сделан правильно. <b>3.</b> Открыть главу из источника Nyora — значит, <code>NYORA_IMAGE_PUBLIC_URL</code> указывает куда надо. Третий пункт ловит ошибку, которую первые два не видят.</p>
+      <p><b>4.</b> Открыть страницу импортированного тайтла — того, у которого <code>mangadex_id</code> начинается с <code>local:</code>. Таких 4107, и их обложки идут не через MangaDex, а через ваш API. Главная этого не проверяет: там почти всё — обложки MangaDex, и каталог выглядит целым, даже если эти 4107 сломаны (см. 5.4). Быстрый способ найти такой тайтл:</p>
+      <pre><span class="c"># вернёт id, который можно открыть как /title/&lt;id&gt;</span>
+docker compose exec db psql -U webmanga -d webmanga -c   "SELECT id FROM titles WHERE mangadex_id LIKE 'local:%' LIMIT 1"</pre>
     </div>
   </section>
 
   <div class="foot">
-    Составлено по состоянию репозитория на коммите 1871eab. Пути и номера строк проверены в коде, а не по памяти;<br>
-    факт с зашитым localhost:8000 — из грепа по собранному образу frontend, а не из чтения конфига.
+    Составлено по состоянию репозитория на коммите 1871eab, пункты с отметкой «сделано» дописаны позже, поверх 076416a.<br>
+    Пути и номера строк проверены в коде, а не по памяти; всё помеченное как сделанное проверено на запущенном стеке.
   </div>
 
 </div>

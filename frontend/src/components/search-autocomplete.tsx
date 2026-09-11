@@ -16,6 +16,7 @@ interface SearchAutocompleteProps {
   onChange: (value: string) => void;
   onSubmit: (value: string) => void;
   onSelect: (title: Title) => void;
+  onAdvancedSearch?: (value: string) => void;
   className?: string;
   inputClassName?: string;
   placeholder?: string;
@@ -26,6 +27,7 @@ export function SearchAutocomplete({
   onChange,
   onSubmit,
   onSelect,
+  onAdvancedSearch,
   className = "",
   inputClassName = "",
   placeholder,
@@ -42,9 +44,7 @@ export function SearchAutocomplete({
   const [settledQuery, setSettledQuery] = useState("");
   const normalizedQuery = value.trim();
   const eligible = normalizedQuery.length >= MIN_QUERY_LENGTH;
-  const open = focused && eligible && (
-    loading || error || suggestions.length > 0 || settledQuery === normalizedQuery
-  );
+  const open = focused && eligible;
 
   useEffect(() => {
     setActiveIndex(-1);
@@ -119,18 +119,22 @@ export function SearchAutocomplete({
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         onKeyDown={(event) => {
-          if (event.key === "ArrowDown" && suggestions.length) {
+          const optionCount = suggestions.length + (onAdvancedSearch ? 1 : 0);
+          if (event.key === "ArrowDown" && optionCount) {
             event.preventDefault();
-            setActiveIndex((index) => (index + 1) % suggestions.length);
-          } else if (event.key === "ArrowUp" && suggestions.length) {
+            setActiveIndex((index) => (index + 1) % optionCount);
+          } else if (event.key === "ArrowUp" && optionCount) {
             event.preventDefault();
-            setActiveIndex((index) => (index <= 0 ? suggestions.length - 1 : index - 1));
+            setActiveIndex((index) => (index <= 0 ? optionCount - 1 : index - 1));
           } else if (event.key === "Escape") {
             setFocused(false);
             setActiveIndex(-1);
           } else if (event.key === "Enter") {
             event.preventDefault();
-            if (activeIndex >= 0 && suggestions[activeIndex]) choose(suggestions[activeIndex]);
+            if (activeIndex === suggestions.length && onAdvancedSearch) {
+              setFocused(false);
+              onAdvancedSearch(normalizedQuery);
+            } else if (activeIndex >= 0 && suggestions[activeIndex]) choose(suggestions[activeIndex]);
             else if (normalizedQuery) onSubmit(normalizedQuery);
           }
         }}
@@ -169,9 +173,18 @@ export function SearchAutocomplete({
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : settledQuery === normalizedQuery ? (
             <p className="px-3 py-3 text-sm text-muted-foreground" role="status">{t("searchEmpty")}</p>
-          )}
+          ) : null}
+          {onAdvancedSearch ? <button
+            type="button"
+            role="option"
+            aria-selected={activeIndex === suggestions.length}
+            className={`w-full border-t border-border px-3 py-3 text-start text-sm font-medium ${activeIndex === suggestions.length ? "bg-muted text-[var(--link)]" : "text-foreground hover:bg-muted"}`}
+            onMouseDown={(event) => event.preventDefault()}
+            onMouseEnter={() => setActiveIndex(suggestions.length)}
+            onClick={() => { setFocused(false); onAdvancedSearch(normalizedQuery); }}
+          >{t("advancedSearch")}</button> : null}
         </div>
       )}
     </div>

@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 from app.services.mwx_metadata import apply_snapshot
+from app.services.mwx_catalog import _remember_searched_title
 
 
 def title(**overrides):
@@ -54,3 +55,15 @@ def test_first_refresh_only_fills_empty_fields():
     assert item.title == "Old source title"
     assert item.description == "New description"
     assert item.cover_image == "new.jpg"
+
+def test_explicit_search_title_is_kept_as_a_localized_alias():
+    title = SimpleNamespace(alt_titles=["English name"], localized_titles={"en": "English name"})
+
+    _remember_searched_title(
+        title,
+        "Переродился третьим сыном герцога | Reincarnated as the Grand Duke's Third Son",
+        "ru",
+    )
+
+    assert title.localized_titles["ru"] == "Переродился третьим сыном герцога"
+    assert "Переродился третьим сыном герцога" in title.alt_titles

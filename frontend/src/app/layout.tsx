@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { QueryProvider } from "@/lib/query-provider";
+import { SiteFooter } from "@/components/site-footer";
 
 export const metadata: Metadata = {
   title: "MangaLibre — Манга онлайн",
@@ -15,7 +16,10 @@ export default function RootLayout({
   return (
     <html lang="ru">
       <body className="min-h-screen bg-background text-foreground">
-        <QueryProvider>{children}</QueryProvider>
+        <QueryProvider>
+          {children}
+          <SiteFooter />
+        </QueryProvider>
       </body>
     </html>
   );

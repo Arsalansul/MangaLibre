@@ -7,7 +7,11 @@ from fastapi import BackgroundTasks
 from app.services.sync_service import SyncService
 from app.services.chapter_providers import SourceChapter
 from app.services.chapter_providers.base import ChapterBatch, ProviderCapabilities
-from app.api.catalog import _refresh_chapters_in_background, get_title_chapters
+from app.api.catalog import (
+    _refresh_chapters_in_background,
+    _refresh_mwx_chapters_in_background,
+    get_title_chapters,
+)
 
 
 class _Result:
@@ -159,7 +163,12 @@ async def test_saved_chapters_are_served_without_waiting_for_the_provider():
 
     assert result == [saved]
     service_cls.return_value.sync_title_chapters.assert_not_awaited()
-    assert [task.func for task in tasks.tasks] == [_refresh_chapters_in_background]
+    # Both refreshes are queued: the active provider's, and the MWX sources',
+    # which are synced per source and so cannot share the first one's call.
+    assert [task.func for task in tasks.tasks] == [
+        _refresh_chapters_in_background,
+        _refresh_mwx_chapters_in_background,
+    ]
 
 
 @pytest.mark.asyncio
@@ -171,6 +180,8 @@ async def test_an_empty_list_is_the_one_answer_worth_waiting_for():
     db.execute.side_effect = [
         _Result(scalar=title),
         _Result(rows=[]), _Result(rows=[]),
+        # The MWX refresh looks up which of those sources carry this title.
+        _Result(rows=[]),
         _Result(rows=[]), _Result(rows=[fetched]),
     ]
     tasks = BackgroundTasks()
@@ -193,6 +204,7 @@ async def test_a_failed_refresh_still_answers_with_what_is_stored():
     db.execute.side_effect = [
         _Result(scalar=title),
         _Result(rows=[]), _Result(rows=[]),
+        _Result(rows=[]),
         _Result(rows=[]), _Result(rows=[]),
     ]
 

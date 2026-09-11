@@ -2,17 +2,15 @@
 
 import re
 from datetime import datetime, timezone
-from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app.core.config import get_settings
 from app.models.models import Genre, SourceTitleMapping, Title, TitleGenre, is_local_title
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
 from app.services.chapter_providers.mwx import MwxChapterProvider, plain
-from app.services.genres import get_or_create_genre
+from app.services.genres import get_or_create_genre, normalize_genre_name
 
 
 def is_mwx_provider(provider) -> bool:
@@ -20,9 +18,13 @@ def is_mwx_provider(provider) -> bool:
 
 
 def cover_proxy_url(title_id: int) -> str:
-    parts = urlsplit(get_settings().NYORA_IMAGE_PUBLIC_URL)
-    origin = f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""
-    return f"{origin}/api/mwx/covers/{title_id}"
+    """Where an imported title's cover is read from, as a path.
+
+    Relative on purpose: this value is stored, and an origin stored next to it
+    is a domain change turned into an UPDATE. `services/cover_urls.py` puts the
+    origin in front of it when the row is read.
+    """
+    return f"/api/mwx/covers/{title_id}"
 
 
 def metadata_snapshot(provider, metadata: dict) -> dict:
@@ -39,6 +41,15 @@ def metadata_snapshot(provider, metadata: dict) -> dict:
         metadata.get("status"), metadata.get("status") or None
     )
     language = getattr(provider, "language", None) or next(iter(provider.capabilities.supported_languages))
+    raw_genres = [plain(name) for name in metadata.get("genres", []) if plain(name)]
+    # A normal title has a small, bounded tag list. Hundreds of values means a
+    # legacy MWX selector escaped its genre container and is walking the page
+    # (Rawkuma changed markup this way). Do not salvage a partly corrupt list:
+    # navigation labels such as "Chapter 1" look syntactically valid.
+    safe_genres = [] if len(raw_genres) > 32 else list(dict.fromkeys(
+        normalized for name in raw_genres
+        if (normalized := normalize_genre_name(name))
+    ))
     return {
         "title": primary,
         "language": language,
@@ -48,7 +59,7 @@ def metadata_snapshot(provider, metadata: dict) -> dict:
         "cover_image": metadata.get("cover") or None,
         "status": status,
         "is_adult": bool(metadata.get("is_mature", False) or getattr(provider, "spec", {}).get("adult", False)),
-        "genres": list(dict.fromkeys(plain(name) for name in metadata.get("genres", []) if plain(name))),
+        "genres": safe_genres,
     }
 
 

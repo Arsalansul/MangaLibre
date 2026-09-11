@@ -27,13 +27,15 @@
     "search_link": "https://mangabuff.ru/search?q=$query$",
     "query_type": "GET",
     "add_manga": {
-      "start": "<div class=\"main\">",
+      "start": "<h1 class=\"main-title",
       "end": "class=\"footer\">",
-      "next": "class=\"cards__item\"",
+      "next": "<a href=\"https://mangabuff.ru/manga/",
       "link": {
-        "before": "class=\"cards__img\"",
-        "token1": "href=\"",
-        "token2": "\""
+        "token1": "",
+        "token2": "\"",
+        "replace": {
+          "prefix": "https://mangabuff.ru/manga/"
+        }
       },
       "title": {
         "token1": "class=\"cards__name\">",
@@ -47,7 +49,7 @@
         "token1": "background-image: url('/x180/",
         "token2": "')\">",
         "replace": {
-          "prefix": "https://mangabuff.ru"
+          "prefix": "https://mangabuff.ru/"
         }
       },
       "summary": {

@@ -3,10 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from sqlalchemy.exc import IntegrityError
-
 from app.api.search import (
-    _import_external_results,
     _normalize_search_text,
     _search_local,
     _search_words,
@@ -24,38 +21,23 @@ def _title():
 
 
 @pytest.mark.asyncio
-async def test_empty_local_search_imports_mangadex_results_and_retries_locally():
+async def test_empty_local_search_stays_local():
     db = AsyncMock()
     imported_title = _title()
-    manga = [{"id": "solo-leveling", "attributes": {"altTitles": [{"en": "Solo Leveling"}]}}]
-
     with patch(
         "app.api.search._search_local",
-        AsyncMock(side_effect=[(0, []), (1, [imported_title])]),
+        AsyncMock(return_value=(0, [])),
     ) as local_search:
         with patch(
             "app.api.search.mangadex_service.search_manga",
-            AsyncMock(return_value={"data": manga}),
+            AsyncMock(),
         ) as external_search:
-            with patch(
-                "app.api.search._import_external_results",
-                AsyncMock(),
-            ) as import_results:
-                result = await search(
-                    q="Solo Leveling",
-                    type=None,
-                    year=None,
-                    genre=None,
-                    page=1,
-                    page_size=24,
-                    db=db,
-                )
+            result = await search(q="Solo Leveling", type=None, year=None, genre=None,
+                                  page=1, page_size=24, db=db)
 
-    assert result.total == 1
-    assert result.items[0].mangadex_id == "solo-leveling"
-    assert local_search.await_count == 2
-    external_search.assert_awaited_once_with("solo leveling")
-    import_results.assert_awaited_once_with(db, manga)
+    assert result.total == 0
+    assert local_search.await_count == 1
+    external_search.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -124,18 +106,3 @@ async def test_local_search_matches_every_name_through_the_indexed_column():
     assert statement.count("titles.search_text LIKE") == 2
     for scanned in ("json_each_text", "json_array_elements_text", "CAST("):
         assert scanned not in statement
-
-
-@pytest.mark.asyncio
-async def test_external_import_continues_after_concurrent_duplicate():
-    db = AsyncMock()
-    duplicate = IntegrityError("insert", {}, RuntimeError("duplicate"))
-
-    with patch("app.api.search.SyncService.sync_manga", AsyncMock(
-        side_effect=[duplicate, object()]
-    )) as sync_manga:
-        await _import_external_results(db, [{"id": "duplicate"}, {"id": "solo"}])
-
-    assert sync_manga.await_count == 2
-    assert db.rollback.await_count == 1
-    assert db.commit.await_count == 1

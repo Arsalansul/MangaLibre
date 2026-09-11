@@ -5,6 +5,17 @@
 # server block whose ssl_certificate is missing. Issue it once with certbot in
 # standalone mode while nothing holds port 80 (see README).
 
+# Cache for the covers borrowed from MangaDex (/api/covers/, see
+# backend/app/api/covers.py). Declared here rather than in includes/app.conf
+# because proxy_cache_path belongs to the http context and that file is included
+# inside a server block. Both listeners declare it identically; only one of the
+# two template directories is ever mounted, so there is no duplicate.
+#
+# 2 GiB holds most of the catalogue at 256px. Nothing here is irreplaceable: the
+# cache can be deleted at any time and refills itself.
+proxy_cache_path /var/cache/nginx/covers levels=1:2 keys_zone=covers:20m
+                 max_size=2g inactive=30d use_temp_path=off;
+
 upstream backend {
     server backend:8000;
 }

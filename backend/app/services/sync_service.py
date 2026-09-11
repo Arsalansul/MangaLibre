@@ -29,6 +29,7 @@ from app.services.chapter_providers import (
     SourceChapter,
     chapter_provider_registry,
 )
+from app.services.cover_urls import upstream_cover_url
 from app.services.genres import get_or_create_genre
 from app.services.mangadex_service import mangadex_service
 
@@ -226,7 +227,7 @@ class SyncService:
                 file_name = rel.get("attributes", {}).get("fileName")
                 manga_id = manga_data.get("id")
                 if file_name and manga_id:
-                    return f"https://uploads.mangadex.org/covers/{manga_id}/{file_name}.256.jpg"
+                    return upstream_cover_url(manga_id, f"{file_name}.256.jpg")
         return ""
 
     def _extract_authors(self, relationships: List[Dict]) -> List[Dict[str, str]]:

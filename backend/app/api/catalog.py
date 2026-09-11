@@ -21,8 +21,10 @@ from app.services.chapter_listing import (
     translation_key,
 )
 from app.services.chapter_providers import chapter_provider_registry
+from app.services.cover_urls import public_cover_url, upstream_cover_url
 from app.services.storage import StorageBackend, absolute_media_url, get_storage
 from app.core.config import get_settings
+from app.services.page_cache import page_list_cache
 from app.services.redis_lock import redis_lock_manager
 from app.services.sync_service import SyncService
 
@@ -389,7 +391,7 @@ async def get_catalog_infinite(
                 file_name = rel.get("attributes", {}).get("fileName")
                 manga_id = manga.get("id")
                 if file_name and manga_id:
-                    cover_url = f"https://uploads.mangadex.org/covers/{manga_id}/{file_name}.256.jpg"
+                    cover_url = upstream_cover_url(manga_id, f"{file_name}.256.jpg")
                     break
 
         items.append({
@@ -398,7 +400,9 @@ async def get_catalog_infinite(
             "title": title,
             "alt_titles": [],
             "description": attributes.get("description", {}).get("ru") or attributes.get("description", {}).get("en"),
-            "cover_image": cover_url,
+            # No response_model here, so the cover has to be made browser-facing
+            # by hand -- TitleResponse's validator never sees these dicts.
+            "cover_image": public_cover_url(cover_url),
             "status": attributes.get("status"),
             "type": attributes.get("originalLanguage"),
             "rating": 0.0,
@@ -433,7 +437,9 @@ async def get_mangadex_chapters(manga_id: str):
 async def get_chapter_pages(chapter_mangadex_id: str):
     """Получить страницы главы через активный источник."""
     provider = chapter_provider_registry.get(settings.CHAPTER_PROVIDER)
-    chapter_pages = await provider.get_pages(chapter_mangadex_id)
+    chapter_pages = await page_list_cache.get_or_fetch(
+        provider.key, chapter_mangadex_id, lambda: provider.get_pages(chapter_mangadex_id)
+    )
     pages = list(chapter_pages.pages)
     return {
         "pages": pages,
@@ -460,7 +466,11 @@ async def get_source_release_pages(release_id: int, db: AsyncSession = Depends(g
         # Stored by a source this build no longer registers: nothing can read it.
         raise HTTPException(status_code=404, detail="Глава не найдена") from exc
     try:
-        chapter_pages = await provider.get_pages(release.source_chapter_id)
+        chapter_pages = await page_list_cache.get_or_fetch(
+            release.source_key,
+            release.source_chapter_id,
+            lambda: provider.get_pages(release.source_chapter_id),
+        )
     except (httpx.HTTPError, ValueError, OSError) as exc:
         logger.warning("Chapter page provider failed for release_id=%s source=%s",
                        release.id, release.source_key, exc_info=True)
@@ -813,6 +823,21 @@ async def get_title_sources(
         coverage.setdefault((key, language), set()).add(logical_chapter_id)
         named.setdefault((key, language), (source_key, team))
 
+    # A freshly confirmed mapping exists before its chapter refresh finishes.
+    # Expose single-language mapped providers immediately so the title page can
+    # say that the source is updating instead of making the successful import
+    # look lost and encouraging a second click.
+    mapped_keys = (await db.scalars(select(SourceTitleMapping.source_key).where(
+        SourceTitleMapping.title_id == title_id,
+    ))).all()
+    for source_key in mapped_keys:
+        provider = registered_provider(source_key)
+        if provider is None or len(provider.capabilities.supported_languages) != 1:
+            continue
+        language = next(iter(provider.capabilities.supported_languages))
+        coverage.setdefault((source_key, language), set())
+        named.setdefault((source_key, language), (source_key, None))
+
     sources = []
     for (key, language), logical_ids in coverage.items():
         source_key, team = named[(key, language)]
@@ -824,6 +849,7 @@ async def get_title_sources(
             source_name=team.name if team is not None else provider.name,
             language=language,
             chapters_count=len(logical_ids),
+            refresh_pending=not logical_ids,
             translation_key=key,
             team_slug=team.slug if team is not None else None,
             team_avatar_url=absolute_media_url(team.avatar_url, storage) if team is not None else None,

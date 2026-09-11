@@ -1,19 +1,121 @@
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import get_db
 from app.core.auth import get_current_admin, get_current_user
-from app.models.models import SourceTitleMapping, Team, TeamMember, Title, User
+from app.models.models import MwxCatalogCandidate, SourceTitleMapping, Team, TeamMember, Title, User
 from app.core.team_auth import load_team
 from app.schemas.schemas import TeamCreateRequest, TeamMemberRequest, TeamPublic
 from app.services.sync_service import SyncService
 from app.services.chapter_providers import TitleSearchProvider, chapter_provider_registry
 from app.core.config import get_settings
+from app.services.mwx_catalog import import_mwx_title, normalized_name
 
 router = APIRouter()
 settings = get_settings()
+
+
+class AmbiguousResolutionRequest(BaseModel):
+    action: str = Field(pattern="^(link|create|skip)$")
+    title_id: int | None = Field(default=None, ge=1)
+
+
+@router.get("/mwx/ambiguous")
+async def list_ambiguous_mwx(
+    page: int = Query(1, ge=1),
+    limit: int = Query(25, ge=1, le=100),
+    source: str | None = None,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    filters = [MwxCatalogCandidate.state == "ambiguous"]
+    if source:
+        filters.append(MwxCatalogCandidate.source_key == source)
+    total = await db.scalar(select(func.count()).select_from(MwxCatalogCandidate).where(*filters))
+    rows = (await db.execute(
+        select(MwxCatalogCandidate).where(*filters)
+        .order_by(MwxCatalogCandidate.updated_at.desc(), MwxCatalogCandidate.id)
+        .offset((page - 1) * limit).limit(limit)
+    )).scalars().all()
+    titles = (await db.execute(select(Title))).scalars().all()
+    by_id = {title.id: title for title in titles}
+    items = []
+    for row in rows:
+        ids = []
+        if row.error and row.error.startswith("multiple exact title matches:"):
+            ids = [int(value) for value in row.error.rsplit(":", 1)[1].split(",") if value.isdigit()]
+        if not ids:
+            key = normalized_name(row.catalog_title)
+            ids = [title.id for title in titles if key and key in {
+                normalized_name(title.title),
+                *(normalized_name(value) for value in (title.localized_titles or {}).values() if isinstance(value, str)),
+            }]
+        items.append({
+            "id": row.id, "source_key": row.source_key,
+            "source_title_id": row.source_title_id, "catalog_title": row.catalog_title,
+            "cover_image": row.cover_image,
+            "matches": [{"id": by_id[i].id, "title": by_id[i].title, "cover_image": by_id[i].cover_image}
+                        for i in ids if i in by_id],
+        })
+    return {"items": items, "total": total or 0, "page": page, "limit": limit}
+
+
+@router.post("/mwx/ambiguous/{candidate_id}/resolve")
+async def resolve_ambiguous_mwx(
+    candidate_id: int,
+    payload: AmbiguousResolutionRequest,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    candidate = await db.get(MwxCatalogCandidate, candidate_id)
+    if candidate is None or candidate.state != "ambiguous":
+        raise HTTPException(status_code=404, detail="Спорная привязка не найдена")
+    if payload.action == "skip":
+        candidate.state, candidate.error = "skipped", "skipped by administrator"
+        await db.commit()
+        return {"state": "skipped"}
+    if payload.action == "create":
+        title = await import_mwx_title(
+            db,
+            source_key=candidate.source_key,
+            source_title_id=candidate.source_title_id,
+            searched_title=candidate.catalog_title,
+            force_create=True,
+        )
+        candidate = await db.get(MwxCatalogCandidate, candidate_id)
+        candidate.state, candidate.title_id, candidate.error = "imported", title.id, None
+        await db.commit()
+        return {"state": "imported", "title_id": title.id}
+    if payload.title_id is None:
+        raise HTTPException(status_code=422, detail="Укажите локальный ID тайтла")
+    title = await db.get(Title, payload.title_id)
+    if title is None:
+        raise HTTPException(status_code=404, detail="Тайтл не найден")
+    owner = await db.scalar(select(SourceTitleMapping).where(
+        SourceTitleMapping.source_key == candidate.source_key,
+        SourceTitleMapping.source_title_id == candidate.source_title_id,
+    ))
+    if owner is not None and owner.title_id != title.id:
+        raise HTTPException(status_code=409, detail="Эта карточка источника уже привязана")
+    mapping = await db.scalar(select(SourceTitleMapping).where(
+        SourceTitleMapping.title_id == title.id,
+        SourceTitleMapping.source_key == candidate.source_key,
+    ))
+    if mapping is not None and mapping.source_title_id != candidate.source_title_id:
+        raise HTTPException(
+            status_code=409,
+            detail="У выбранного тайтла уже есть другая привязка к этому источнику",
+        )
+    if mapping is None:
+        mapping = SourceTitleMapping(title_id=title.id, source_key=candidate.source_key)
+        db.add(mapping)
+    mapping.source_title_id = candidate.source_title_id
+    mapping.confirmed = True
+    candidate.state, candidate.title_id, candidate.error = "imported", title.id, None
+    await db.commit()
+    return {"state": "imported", "title_id": title.id}
 
 
 class SourceMappingRequest(BaseModel):

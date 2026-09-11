@@ -4,13 +4,14 @@ import { SearchControls } from "@/components/search-controls";
 import { searchTitles } from "@/lib/api";
 import Link from "next/link";
 import { UiText } from "@/components/ui-text";
+import { ExternalTitleSearch } from "@/components/external-title-search";
 
 export const dynamic = "force-dynamic";
 
 export default async function SearchPage({
   searchParams,
 }: {
-  searchParams: { q?: string; type?: string; page?: string };
+  searchParams: { q?: string; type?: string; page?: string; external?: string };
 }) {
   const q = (searchParams.q || "").trim();
   const type = ["manga", "manhwa", "manhua"].includes(searchParams.type || "")
@@ -18,6 +19,7 @@ export default async function SearchPage({
     : "";
   const parsedPage = Number(searchParams.page);
   const page = Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1;
+  const externalOpen = searchParams.external === "1";
 
   let failed = false;
   const data = q
@@ -31,6 +33,7 @@ export default async function SearchPage({
     const params = new URLSearchParams({ q });
     if (type) params.set("type", type);
     if (targetPage > 1) params.set("page", String(targetPage));
+    if (externalOpen) params.set("external", "1");
     return `/search?${params.toString()}`;
   };
 
@@ -50,6 +53,8 @@ export default async function SearchPage({
           </div>
         ) : data && data.items.length > 0 ? (
           <>
+            <ExternalTitleSearch query={q} defaultOpen={externalOpen} hasLocalResults />
+            <h2 className="mb-4 text-xl text-foreground"><UiText ru="Результаты в каталоге" en="Catalog results" /></h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
               {data.items.map((title) => (
                 <TitleCard key={title.id} title={title} />
@@ -73,8 +78,13 @@ export default async function SearchPage({
             )}
           </>
         ) : q ? (
-          <div className="text-center py-16 text-muted-foreground">
-            <p><UiText ru="Ничего не найдено по запросу" en="No results found for" /> «{q}»</p>
+          <div className="py-12">
+            <div className="mx-auto max-w-3xl">
+              <h2 className="text-2xl text-foreground"><UiText ru="Ничего не найдено" en="Nothing found" /></h2>
+              <p className="mt-2 text-muted-foreground"><UiText ru="В локальном каталоге нет результатов по запросу" en="The local catalog has no results for" /> «{q}».</p>
+              <p className="mt-1 text-sm text-muted-foreground"><UiText ru="Проверьте написание или попробуйте другое название." en="Check the spelling or try another title." /></p>
+            </div>
+            <ExternalTitleSearch query={q} defaultOpen />
           </div>
         ) : (
           <div className="text-center py-16 text-muted-foreground">

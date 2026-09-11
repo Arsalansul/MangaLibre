@@ -69,6 +69,7 @@ export interface TitleSource {
   source_name: string;
   language: string;
   chapters_count: number;
+  refresh_pending: boolean;
   translation_key: string;
   team_slug: string | null;
   team_avatar_url: string | null;
@@ -241,6 +242,30 @@ export interface SourceTitleCandidate {
   title: string;
   cover_url: string | null;
   exact_title_match: boolean;
+}
+
+export interface AmbiguousTitleMatch { id: number; title: string; cover_image: string | null; }
+export interface AmbiguousMwxCandidate {
+  id: number;
+  source_key: string;
+  source_title_id: string;
+  catalog_title: string;
+  cover_image: string | null;
+  matches: AmbiguousTitleMatch[];
+}
+
+export interface ExternalSearchSource {
+  key: string;
+  provider: "mangadex" | "mwx" | string;
+  name: string;
+  language: string;
+  importable: boolean;
+}
+
+export interface PublicExternalTitleCandidate {
+  source_id: string;
+  title: string;
+  cover_url: string | null;
 }
 
 export interface Token {

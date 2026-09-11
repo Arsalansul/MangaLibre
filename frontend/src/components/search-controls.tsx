@@ -44,6 +44,7 @@ export function SearchControls({ initialQuery, initialType }: SearchControlsProp
           onChange={setQuery}
           onSubmit={(value) => navigate(value, type)}
           onSelect={(title) => router.push(`/title/${title.id}`)}
+          onAdvancedSearch={(value) => router.push(`/search?q=${encodeURIComponent(value)}&external=1`)}
         />
         <button className="btn btn-primary" type="submit" disabled={isPending || !query.trim()}>
           {isPending ? l("Ищем…", "Searching…") : l("Найти", "Search")}
@@ -72,6 +73,12 @@ export function SearchControls({ initialQuery, initialType }: SearchControlsProp
           </button>
         ))}
       </div>
+
+      {query.trim() ? <button
+        type="button"
+        className="text-sm font-medium text-[var(--link)] hover:underline"
+        onClick={() => router.push(`/search?q=${encodeURIComponent(query.trim())}&external=1`)}
+      >{l("Расширенный поиск по источникам", "Advanced search in sources")}</button> : null}
     </form>
   );
 }

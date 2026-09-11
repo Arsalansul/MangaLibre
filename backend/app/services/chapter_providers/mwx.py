@@ -14,7 +14,7 @@ import httpx
 from jose import jwt
 
 from app.core.config import get_settings
-from app.services.chapter_providers.base import ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter
+from app.services.chapter_providers.base import ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter, SourceTitleCandidate
 from app.services.mwx_transport import fetch_public, normalize_public_url, source_headers
 from app.vendor.mwx.engine import Engine, ParserError, load_source
 
@@ -26,11 +26,22 @@ def plain(value: str) -> str:
     return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", value or "")).split())
 
 
-def chapter_number(item: dict, *, single: bool = False) -> tuple[str, str | None]:
+def chapter_number(item: dict, *, single: bool = False, parser: str | None = None) -> tuple[str, str | None]:
     label = plain(item.get("title", ""))
     number_pattern = r"([0-9]+(?:[.,][0-9]+)?)"
+    path = urlsplit(item.get("link", "")).path
+    # MangaRawClub represents decimal chapters as `chapter-7-5-eng-li` while
+    # its visible label is merely `Chapters 7 5 eng li`.  Reading the label
+    # makes 7.5 collide with chapter 7 and prevents the whole title from
+    # refreshing.
+    decimal_slug = (
+        re.search(r"-chapter-([0-9]+)-([0-9]+)-(?:eng|raw)-", path)
+        if parser == "mangarawclub" else None
+    )
+    if decimal_slug:
+        return f"{decimal_slug.group(1)}.{decimal_slug.group(2)}", None
     # /c180.2/ is authoritative even if its subtitle mentions "Betsubara #7".
-    match = re.search(r"/c" + number_pattern + r"(?:/|$)", urlsplit(item.get("link", "")).path)
+    match = re.search(r"/c" + number_pattern + r"(?:/|$)", path)
     if not match:
         match = re.search(r"(?:chapters?|chap\.?|ch\.?|глава|выпуск|эпизод|episode|#)\s*:?\s*" + number_pattern, label, re.I)
     if not match:
@@ -127,6 +138,32 @@ class MwxChapterProvider:
         async with self._limit:
             return await asyncio.to_thread(self._catalog, max_pages, start_page)
 
+    @property
+    def supports_title_search(self):
+        section = load_source(self.parser, PARSER_DIR).data.get("manga_search_complete")
+        return (
+            isinstance(section, dict)
+            and isinstance(section.get("add_manga"), dict)
+            and "$query$" in str(section.get("search_link", ""))
+            and str(section.get("query_type", "GET")).upper() == "GET"
+        )
+
+    async def search_titles(self, query: str, *, page: int = 1):
+        if not self.supports_title_search:
+            raise ParserError(f"{self.name}: поиск тайтлов не поддерживается")
+        async with self._limit:
+            rows = await asyncio.to_thread(self._search, query)
+        return tuple(SourceTitleCandidate(
+            source_id=item["link"], title=plain(item["title"]), cover_url=item.get("cover") or None,
+        ) for item in rows)
+
+    def _search(self, query):
+        engine = MwxEngine(self.parser, hosts=self.html_hosts)
+        try:
+            return engine.search(query)
+        finally:
+            engine.close()
+
     def chapters_from_metadata(self, metadata):
         chapters = metadata["chapters"]
         items = {}
@@ -136,10 +173,12 @@ class MwxChapterProvider:
             for candidate in chapters:
                 path = urlsplit(candidate.get("link", "")).path
                 if not re.search(r"/chapter/([1-9][0-9]+)-([1-9])/?$", path):
-                    yaoipoisk_regular_numbers.add(chapter_number(candidate, single=len(chapters) == 1)[0])
+                    yaoipoisk_regular_numbers.add(chapter_number(
+                        candidate, single=len(chapters) == 1, parser=self.parser,
+                    )[0])
         for item in chapters:
             url = normalize_public_url(item["link"], self.html_hosts)
-            number, volume = chapter_number(item, single=len(chapters) == 1)
+            number, volume = chapter_number(item, single=len(chapters) == 1, parser=self.parser)
             if self.parser == "yaoipoisk":
                 # YaoiPoisk has occasional reversed identifiers such as
                 # /chapter/45-4 rendered as "Том 45 Глава 4" between chapters
@@ -205,3 +244,32 @@ class MwxChapterProvider:
 
 def build_mwx_providers():
     return tuple(MwxChapterProvider(spec) for spec in json.loads(MANIFEST.read_text("utf-8")) if spec.get("enabled"))
+
+
+class MwxSearchProvider:
+    """One expandable search facade over all enabled MWX resources."""
+
+    key = "mwx"
+    name = "MWX"
+
+    def __init__(self, providers):
+        self._providers = {
+            provider.parser: provider for provider in providers
+            if provider.supports_title_search
+        }
+
+    def sources(self):
+        return tuple({
+            "key": parser,
+            "name": provider.name,
+            "language": provider.language,
+        } for parser, provider in sorted(self._providers.items()))
+
+    def get_source(self, source: str):
+        try:
+            return self._providers[source]
+        except KeyError as exc:
+            raise LookupError(f"MWX source {source!r} is not available for search") from exc
+
+    async def search_titles(self, query: str, *, source: str, page: int = 1):
+        return await self.get_source(source).search_titles(query, page=page)

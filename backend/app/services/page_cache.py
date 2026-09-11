@@ -1,0 +1,93 @@
+"""Redis cache for the page list of one chapter.
+
+Opening a chapter calls `provider.get_pages()`, and for every source except this
+site's own uploads that means parsing the source live -- once per reader, every
+time the chapter is opened. The list is a few hundred bytes of URLs, so caching
+it holds no image data and removes the slowest step of opening a chapter.
+
+The TTL has to stay well under the lifetime of the links inside the list, or a
+cached answer hands the reader URLs that are already dead: MWX page tokens are
+signed for six hours, and MangaDex At-Home gives out a base URL good for roughly
+fifteen minutes. The default of ten minutes clears the shorter of the two.
+
+Fail-open throughout, like the rest of the Redis use here: a Redis outage and a
+cache miss have to look the same to the caller.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from typing import Awaitable, Callable, Optional
+
+from redis import asyncio as aioredis
+
+from app.core.config import get_settings
+from app.services.chapter_providers.base import ChapterPages
+
+logger = logging.getLogger(__name__)
+
+
+class PageListCache:
+    def __init__(self) -> None:
+        self._redis: Optional[aioredis.Redis] = None
+
+    async def _get_redis(self) -> aioredis.Redis:
+        if self._redis is None:
+            settings = get_settings()
+            self._redis = aioredis.from_url(
+                settings.REDIS_URL,
+                decode_responses=True,
+                socket_connect_timeout=1.0,
+                socket_timeout=1.0,
+            )
+        return self._redis
+
+    @staticmethod
+    def _key(source_key: str, source_chapter_id: str) -> str:
+        # The source is part of the key: two providers can hand out the same
+        # chapter id, and their page URLs have nothing in common.
+        return f"webmanga:pages:{source_key}:{source_chapter_id}"
+
+    async def get_or_fetch(
+        self,
+        source_key: str,
+        source_chapter_id: str,
+        fetch: Callable[[], Awaitable[ChapterPages]],
+    ) -> ChapterPages:
+        key = self._key(source_key, source_chapter_id)
+        try:
+            redis = await self._get_redis()
+            cached = await redis.get(key)
+            if cached:
+                pages = json.loads(cached)
+                if isinstance(pages, list) and all(isinstance(page, str) for page in pages):
+                    return ChapterPages(source_chapter_id=source_chapter_id, pages=tuple(pages))
+                logger.warning("Ignoring malformed page list cached under %s", key)
+        except (json.JSONDecodeError, TypeError):
+            logger.warning("Ignoring invalid JSON in page list cache key %s", key)
+        except Exception as exc:
+            logger.warning("Page list cache unavailable for %s: %s", key, exc)
+
+        chapter_pages = await fetch()
+        # An empty list is a source that answered with nothing, which is a
+        # failure rather than a result. Caching it would hold the chapter shut
+        # for the whole TTL.
+        if chapter_pages.pages:
+            try:
+                redis = await self._get_redis()
+                await redis.set(
+                    key,
+                    json.dumps(list(chapter_pages.pages)),
+                    ex=get_settings().PAGE_LIST_CACHE_TTL,
+                )
+            except Exception as exc:
+                logger.warning("Could not cache page list under %s: %s", key, exc)
+        return chapter_pages
+
+    async def close(self) -> None:
+        if self._redis is not None:
+            await self._redis.aclose()
+            self._redis = None
+
+
+page_list_cache = PageListCache()

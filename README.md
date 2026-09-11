@@ -182,14 +182,25 @@ APScheduler создаёт следующие задачи:
 ```dotenv
 REDIS_URL=redis://redis:6379
 MANGADEX_CACHE_TTL=3600
+PAGE_LIST_CACHE_TTL=600
 ```
 
-Redis кеширует только публичные ответы внешнего MangaDex API. Ключ включает
+В Redis лежат две вещи: ответы внешнего MangaDex API и списки страниц глав.
+
+Кеш MangaDex API хранит только публичные ответы. Ключ включает
 endpoint и все параметры запроса. Списки, поиск и метаданные используют
 `MANGADEX_CACHE_TTL` (по умолчанию 3600 секунд). Feed глав не кешируется:
 PostgreSQL уже хранит последний успешный снимок, а refresh всегда обращается к
 MangaDex. Временный адрес At-Home кешируется не более 60 секунд. При
 недоступности MangaDex интерфейс получает главы, сохранённые в PostgreSQL.
+
+Список страниц главы кешируется отдельно (`app/services/page_cache.py`), для
+любого провайдера, а не только MangaDex: ключ — `webmanga:pages:<источник>:<id
+главы>`, в значении несколько сотен байт URL, самих картинок в Redis нет. TTL
+задаёт `PAGE_LIST_CACHE_TTL` (600 секунд) и он ограничен сверху временем жизни
+ссылок внутри списка: адрес MangaDex At-Home живёт около 15 минут, поэтому кеш
+обязан протухать раньше своего содержимого. Пустой ответ источника не
+кешируется — иначе один неудачный парсинг закрыл бы главу на весь TTL.
 
 Токены, пользовательскую библиотеку, прогресс чтения, оценки, комментарии и
 ответы локальной БД кешировать общим ключом нельзя: они зависят от пользователя
@@ -200,6 +211,7 @@ MangaDex. Временный адрес At-Home кешируется не бол
 ```bash
 docker compose exec redis redis-cli ping
 docker compose exec redis redis-cli --scan --pattern 'mangadex:*'
+docker compose exec redis redis-cli --scan --pattern 'webmanga:pages:*'
 ```
 
 Фоновые задания защищены распределённым Redis-lock: одновременно полный импорт
@@ -244,6 +256,7 @@ python -m pytest -q
 | Библиотека | `GET/POST /api/library/`, `PUT/DELETE /api/library/{id}`, endpoints прогресса |
 | Рейтинги | `POST/GET /api/ratings/{title_id}`, `GET /api/ratings/user/{title_id}` |
 | Социальное | комментарии тайтла, `/api/social/feed`, `/top-users`, `/active-readers` |
+| Картинки | `GET /api/covers/mangadex/{manga_id}/{file_name}`, `GET /api/mwx/covers/{title_id}`, `GET /api/nyora/...` |
 
 Точные схемы параметров и ответов доступны в Swagger UI.
 
@@ -257,7 +270,7 @@ MangaLibre/
 │   ├── app/models/     # SQLAlchemy-модели
 │   ├── app/schemas/    # Pydantic-схемы
 │   ├── app/services/   # MangaDex-клиент и синхронизация
-│   ├── alembic/        # миграции
+│   ├── alembic/        # история миграций, не применяется (см. init_db.py)
 │   └── tests/          # backend unit-тесты
 ├── frontend/src/       # App Router, компоненты, API-клиент, типы
 ├── nginx/templates/       # dev-конфиг nginx (envsubst-шаблон)
@@ -271,7 +284,10 @@ MangaLibre/
 
 ## Эксплуатационные особенности
 
-- Таблицы сейчас создаются через `Base.metadata.create_all`; миграции Alembic контейнер автоматически не запускает.
+- Схему создаёт `backend/init_db.py`: он запускается при каждом старте backend и состоит из `Base.metadata.create_all()` плюс идемпотентных `ALTER TABLE ... IF NOT EXISTS` и точечных backfill'ов. Новое изменение схемы добавляется туда, и оно обязано быть безопасным при повторном запуске.
+- Alembic выведен из эксплуатации: ревизии остались как история, `alembic/env.py` намеренно отказывается запускаться. Миграции остановились на `d47b1c9e3f28`, и `alembic upgrade head` на живой базе попытался бы добавить уже существующие столбцы.
+- Обложки MangaDex отдаются через свой хост: `/api/covers/mangadex/{manga_id}/{file_name}` (`app/api/covers.py`), nginx кеширует их на 30 дней. Прокси узкий: `manga_id` обязан быть UUID, имя файла — совпадать с форматом MangaDex, хост берётся из настройки. Выключается одним `PROXY_MANGADEX_COVERS=False`, база при этом не меняется.
+- Origin картинок нигде не хранится в БД, он подставляется на чтении (`app/services/cover_urls.py`). Поэтому смена домена не требует UPDATE по таблице `titles`.
 - Клиент повторяет сетевые ошибки, HTTP 408/425/429 и 5xx до трёх раз, учитывая `Retry-After`.
 - Импорт MangaDex не заполняет локальный рейтинг внешней статистикой.
 - Для чтения доступны главы с реальными страницами MangaDex; внешние главы без страниц пропускаются.

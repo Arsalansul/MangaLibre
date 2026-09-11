@@ -56,6 +56,7 @@ services:
       SECRET_KEY: ${SECRET_KEY:-your-secret-key-change-in-production}
       MANGADEX_BASE_URL: https://api.mangadex.org
       DEBUG: "False"
+      PAUSE_BACKGROUND_SYNC: "true"
       CORS_ORIGINS: '${CORS_ORIGINS:-["http://localhost:3000","http://localhost","http://localhost:8000"]}'
       # Nyora sources to expose as chapter providers, '<source id>@<language>'.
       # Browse candidates with `curl localhost:8010/sources`, but check a
@@ -181,6 +182,10 @@ services:
     volumes:
       - ./nginx/templates:/etc/nginx/templates:ro
       - ./nginx/includes:/etc/nginx/includes:ro
+      # Cached MangaDex covers. A named volume so a rebuild does not send the
+      # whole catalogue back to MangaDex to be fetched again; nothing in it is
+      # irreplaceable, and deleting it only costs a cold spell.
+      - nginx_cache:/var/cache/nginx/covers
     restart: unless-stopped
     depends_on:
       - frontend
@@ -191,3 +196,4 @@ volumes:
   redis_data:
   nyora_cache:
   uploads_data:
+  nginx_cache:

@@ -13,7 +13,7 @@ from sqlalchemy import select
 from app.database.session import async_session
 from app.models.models import Genre, SourceTitleMapping, Title, TitleGenre
 from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
-from app.services.genres import get_or_create_genre
+from app.services.genres import get_or_create_genre, normalize_genre_name
 from app.services.mwx_metadata import metadata_snapshot
 from app.services.sync_service import SyncService
 
@@ -77,7 +77,10 @@ async def run(args):
         db.add(title)
         await db.flush()
         title_id = title.id
-        for name in dict.fromkeys(metadata.get("genres", [])):
+        for name in dict.fromkeys(
+            normalized for raw in metadata.get("genres", [])
+            if (normalized := normalize_genre_name(raw))
+        ):
             genre = await db.scalar(select(Genre).where(Genre.name == name))
             genre_id = genre.id if genre else await get_or_create_genre(db, name)
             db.add(TitleGenre(title_id=title_id, genre_id=genre_id))

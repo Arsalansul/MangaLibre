@@ -190,7 +190,8 @@
       "weebcentral.com"
     ],
     "image_hosts": [
-      "hot.planeptune.us"
+      "hot.planeptune.us",
+      "official.lowee.us"
     ],
     "enabled": true,
     "test_url": "https://weebcentral.com/series/01J76XY7E4JCPK14V53BVQWD9Y/Bleach",

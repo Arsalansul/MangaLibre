@@ -11,6 +11,7 @@ from app.core.security import decode_token
 from app.database.session import get_db
 from app.models.models import Chapter, Comment, CommentReaction, Title, User, UserReadProgress
 from app.schemas.schemas import CommentCreate, CommentReactionUpdate, CommentResponse, CommentUpdate
+from app.services.cover_urls import public_cover_url
 
 router = APIRouter()
 optional_oauth2 = OAuth2PasswordBearer(tokenUrl="/api/users/login", auto_error=False)
@@ -182,7 +183,7 @@ async def remove_reaction(comment_id: int, user: User = Depends(get_current_user
 async def get_feed(limit: int = 50, db: AsyncSession = Depends(get_db)):
     rows = (await db.execute(select(Chapter, Title.title, Title.cover_image).join(Title).order_by(Chapter.created_at.desc()).limit(limit))).all()
     return [{"chapter_id": c.id, "chapter_number": c.chapter_number, "title_id": c.title_id, "title_name": name,
-             "cover_image": cover, "translator": c.translator, "created_at": c.created_at.isoformat() if c.created_at else None}
+             "cover_image": public_cover_url(cover), "translator": c.translator, "created_at": c.created_at.isoformat() if c.created_at else None}
             for c, name, cover in rows]
 
 
