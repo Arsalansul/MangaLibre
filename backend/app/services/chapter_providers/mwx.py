@@ -48,6 +48,11 @@ def chapter_number(item: dict, *, single: bool = False, parser: str | None = Non
         match = re.search(r"第\s*" + number_pattern + r"\s*[話话回章]", label)
     if not match:
         match = re.match(r"^" + number_pattern + r"(?:\s|[.:\-]|$)", label)
+    # Weeb Central preserves source-specific chapter labels such as
+    # "Duel 59". Its catalogue orders these as ordinary numbered chapters,
+    # and the final numeric token is the only chapter identifier available.
+    if not match and parser == "weebcentral":
+        match = re.search(number_pattern + r"\s*$", label)
     if not match:
         if single and re.search(r"one.?shot|сингл", label, re.I):
             return "oneshot", None

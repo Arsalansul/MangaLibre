@@ -65,6 +65,14 @@ def test_mangarawclub_decimal_chapter_comes_from_the_slug():
     assert chapter == ("7.5", None)
 
 
+def test_weebcentral_source_specific_label_uses_trailing_number():
+    chapter = chapter_number({
+        "title": "Duel 59",
+        "link": "https://weebcentral.com/chapters/example",
+    }, parser="weebcentral")
+    assert chapter == ("59", None)
+
+
 def test_unknown_number_and_duplicate_numbers_fail_closed():
     with pytest.raises(ParserError):
         chapter_number({"title": "Extra", "link": "https://example.org/opaque"})
