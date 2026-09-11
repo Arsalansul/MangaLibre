@@ -17,14 +17,6 @@
 proxy_cache_path /var/cache/nginx/covers levels=1:2 keys_zone=covers:20m
                  max_size=2g inactive=30d use_temp_path=off;
 
-upstream backend {
-    server backend:8000;
-}
-
-upstream frontend {
-    server frontend:3000;
-}
-
 server {
     listen 80;
     server_name ${DOMAIN};

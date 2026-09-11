@@ -11,9 +11,18 @@ COPY . .
 # to be a build argument. Passing it through `environment:` in Compose sets it
 # for the running container only, which the already-built bundle never reads:
 # the site would render server-side and every browser request would then go to
-# the visitor's own localhost.
-ARG NEXT_PUBLIC_API_URL=http://localhost:8000
+# the visitor's own localhost. Empty on purpose: the bundle then asks the
+# origin the visitor already has open. Set it only for an API that genuinely
+# lives on another origin.
+ARG NEXT_PUBLIC_API_URL=
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+
+# The /api rewrite in next.config.js is resolved into the route manifest by
+# `next build`, so this one is a build argument too even though the value is
+# only ever used at run time. Set for the container it runs in as well, which
+# is where server-side rendering reads it.
+ARG API_URL_INTERNAL=http://backend:8000
+ENV API_URL_INTERNAL=$API_URL_INTERNAL
 
 RUN npm run build
 

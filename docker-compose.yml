@@ -74,10 +74,13 @@ services:
       # Enabling one only takes its id here; nothing else has to change.
       NYORA_SOURCES: '${NYORA_SOURCES:-["parser:WEEBCENTRAL@en","parser:MANGAFREAK@en","parser:MANGABALL_EN@en","parser:ASURASCANS@en"]}'
       EXTRA_PROVIDER_SYNC_EXCLUDED_KEYS: '${EXTRA_PROVIDER_SYNC_EXCLUDED_KEYS:-["nyora-weebcentral"]}'
-      # Where the browser fetches Nyora page images from. Must be an origin the
-      # visitor can reach: this API directly in development, nginx in
-      # production ("https://example.org/api/nyora").
-      NYORA_IMAGE_PUBLIC_URL: ${NYORA_IMAGE_PUBLIC_URL:-http://localhost:8000/api/nyora}
+      # Where the browser fetches Nyora page images from, and -- through
+      # Settings.site_origin -- the origin under every other absolute URL this
+      # API hands out, covers included. A path rather than an origin leaves all
+      # of them relative to the page, which is reachable from any device and
+      # survives a move to a domain. Give it a full origin only to serve images
+      # from somewhere else ("https://cdn.example.org/api/nyora").
+      NYORA_IMAGE_PUBLIC_URL: ${NYORA_IMAGE_PUBLIC_URL:-/api/nyora}
       # Where chapters uploaded by translation teams are kept. "local" needs no
       # credentials, so the feature works out of the box; switching to "s3"
       # (Cloudflare R2, Backblaze B2, MinIO) is filling the S3_* lines in.
@@ -134,8 +137,13 @@ services:
       args:
         # Baked into the browser bundle by `next build`; a runtime variable
         # cannot reach it. Changing the public origin means rebuilding this
-        # image, not restarting the container.
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+        # image, not restarting the container -- which is why the default is
+        # empty and the browser just asks the origin it already has open.
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
+        # Baked in as well: `next build` writes the /api rewrite -- the one that
+        # keeps port 3000 usable without nginx in front of it -- into the route
+        # manifest, destination and all.
+        API_URL_INTERNAL: http://backend:8000
     ports:
       - "127.0.0.1:3000:3000"
     environment:

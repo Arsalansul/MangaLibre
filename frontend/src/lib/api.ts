@@ -36,10 +36,17 @@ import type {
   TeamReleasePage,
 } from "@/types/types";
 
-// Browser → localhost:8000, SSR (inside container) → backend:8000
+// The browser asks the origin it already has open, which is the only answer
+// that is right from every device: an absolute origin is baked into the bundle
+// by `next build`, so "http://localhost:8000" meant the visitor own machine,
+// and the site worked on the host and nowhere else. nginx serves /api/ and the
+// pages on one origin, so relative needs no CORS and no rebuild to move to a
+// domain. NEXT_PUBLIC_API_URL stays for the case it was meant for: an API that
+// really is somewhere else. Server-side rendering runs inside the network and
+// has no origin to be relative to, so it still needs the internal address.
 const baseURL =
   typeof window !== "undefined"
-    ? process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+    ? process.env.NEXT_PUBLIC_API_URL || ""
     : process.env.API_URL_INTERNAL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 const api = axios.create({
