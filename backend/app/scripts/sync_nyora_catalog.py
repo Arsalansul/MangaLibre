@@ -20,6 +20,7 @@ import re
 from sqlalchemy import select
 
 from app.database.session import async_session
+from app.core.config import get_settings
 from app.models.models import SourceTitleMapping, Title
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.base import SourceTitleCandidate
@@ -28,6 +29,7 @@ from app.services.sync_service import SyncService
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
+settings = get_settings()
 
 
 def normalize_title(value: str) -> str:
@@ -155,6 +157,7 @@ async def main() -> None:
     providers = [
         provider for provider in map(chapter_provider_registry.get, chapter_provider_registry.keys())
         if isinstance(provider, NyoraChapterProvider)
+        and provider.key not in settings.EXTRA_PROVIDER_SYNC_EXCLUDED_KEYS
         and (not args.sources or provider.key in args.sources)
     ]
     if not providers:

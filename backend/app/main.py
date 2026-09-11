@@ -101,6 +101,7 @@ async def sync_extra_chapter_providers_job() -> None:
                 .where(
                     SourceTitleMapping.source_key != "mangadex",
                     ~SourceTitleMapping.source_key.like("mwx-%"),
+                    ~SourceTitleMapping.source_key.in_(settings.EXTRA_PROVIDER_SYNC_EXCLUDED_KEYS),
                 )
                 .group_by(SourceTitleMapping.title_id, SourceTitleMapping.source_key)
             )).all()

@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     # parsers, and each one has to be checked against a real title before it is
     # trusted to number chapters the way the rest of the catalogue does.
     NYORA_SOURCES: list[str] = []
+    # Keep legacy providers registered so their saved releases remain readable,
+    # while avoiding duplicate upstream traffic when MWX owns the same site.
+    EXTRA_PROVIDER_SYNC_EXCLUDED_KEYS: list[str] = ["nyora-weebcentral"]
     EXTRA_PROVIDER_SYNC_INTERVAL_HOURS: int = 24
     # Temporary maintenance mode: keep only the MWX catalogue importer alive.
     PAUSE_BACKGROUND_SYNC: bool = False
