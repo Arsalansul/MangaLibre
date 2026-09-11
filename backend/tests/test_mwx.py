@@ -73,6 +73,22 @@ def test_weebcentral_source_specific_label_uses_trailing_number():
     assert chapter == ("59", None)
 
 
+def test_mangahere_requests_pass_the_adult_gate_cookie(monkeypatch):
+    captured = {}
+
+    def fake_fetch(client, url, **kwargs):
+        captured.update(kwargs)
+        return b"<html></html>", url, "text/html"
+
+    monkeypatch.setattr("app.services.chapter_providers.mwx.fetch_public", fake_fetch)
+    engine = MwxEngine("mangahere", hosts=frozenset({"www.mangahere.cc"}))
+    try:
+        engine.fetch("https://www.mangahere.cc/manga/magi/", engine.source.data["manga_complete"])
+    finally:
+        engine.close()
+    assert captured["headers"]["cookie"] == "isAdult=1"
+
+
 def test_unknown_number_and_duplicate_numbers_fail_closed():
     with pytest.raises(ParserError):
         chapter_number({"title": "Extra", "link": "https://example.org/opaque"})

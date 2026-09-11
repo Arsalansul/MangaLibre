@@ -76,8 +76,15 @@ class MwxEngine(Engine):
 
     def fetch(self, url, section=None):
         try:
+            headers = source_headers(self.source.data, section)
+            # MangaHere removes the entire chapter list behind a client-side
+            # age confirmation. This fixed, non-secret preference is safe to
+            # add here; arbitrary parser-supplied cookies remain blocked by
+            # mwx_transport.SAFE_HEADERS.
+            if self.parser == "mangahere":
+                headers["cookie"] = "isAdult=1"
             data, final, _ = fetch_public(self.client, url, hosts=self.hosts,
-                                         headers=source_headers(self.source.data, section), visited=self.visited)
+                                         headers=headers, visited=self.visited)
         except httpx.HTTPStatusError as exc:
             if (self.parser == "manga-shi" and exc.response.status_code == 404
                     and "/chapters/" in url and re.search(r"[?&]page=(?:[2-9]|[1-9][0-9]+)(?:&|$)", url)):
