@@ -12,7 +12,7 @@ import { UI_LOCALE_LABELS, useTranslations, useUiLocale, type UiLocale } from "@
 export function Header() {
   const router = useRouter();
   const pathname = usePathname();
-  const { isAuthenticated, user, logout, loadFromStorage, setUser } = useAuth();
+  const { isAuthenticated, user, logout } = useAuth();
   const { locale, t } = useTranslations();
   const { setLocale, load: loadUiLocale } = useUiLocale();
   const [query, setQuery] = useState("");
@@ -22,16 +22,11 @@ export function Header() {
   const teams = user?.teams ?? [];
   const teamsLabel = t(teams.length > 1 ? "teams" : "team");
 
+  // The session itself is hydrated app-wide by AuthBoot; the header only has
+  // the interface language to pick up.
   useEffect(() => {
-    loadFromStorage();
     loadUiLocale();
-  }, [loadFromStorage, loadUiLocale]);
-
-  useEffect(() => {
-    if (isAuthenticated && !user) {
-      import("@/lib/api").then(({ fetchMe }) => fetchMe().then(setUser).catch(() => undefined));
-    }
-  }, [isAuthenticated, setUser, user]);
+  }, [loadUiLocale]);
 
   useEffect(() => {
     const currentQuery = new URLSearchParams(window.location.search).get("q") ?? "";
