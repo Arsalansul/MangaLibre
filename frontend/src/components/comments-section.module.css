@@ -57,6 +57,9 @@
 .close { position:absolute; right:.85rem; top:.85rem; display:grid; width:2rem; height:2rem; place-items:center; color:#8e8a82; }
 .close svg { width:1rem; }
 .reader { --surface:#0b0d0c; background:#090b0a; padding:3rem clamp(1rem,4vw,3rem) 8rem; }
+/* Below xl the thread is not the foot of the chapter any more, it is the whole
+   screen, and a screen does not open on an inch of nothing. */
+@media (max-width:1279px) { .reader { padding-top:1.5rem; } }
 .reader.section { max-width:none; }
 /* 276px of panel, with the view's own "← Комментарии" row already serving as
    the heading. Every 3rem indent here was buying air this column does not

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "react-query";
-import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, ExternalLink, GalleryVertical, Languages, Library, List, MessageCircle, PanelLeftClose, PanelRightClose, Rows3, Scroll, Users } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, ExternalLink, GalleryVertical, Languages, Library, List, MessageCircle, PanelLeftClose, PanelRightClose, Rows3, Scroll, Users, X } from "lucide-react";
 import { getLocalizedTitle, useTitleDisplayLanguage } from "@/lib/title-language";
 import { useUiLocale, type UiLocale } from "@/stores/ui-locale";
 import { useReaderPageView, type PageView } from "@/stores/page-view";
@@ -43,6 +43,8 @@ const readerMessages = {
     comments: "Комментарии", openComments: "Открыть комментарии главы", backToInfo: "Назад к информации",
     chapterDiscussion: "Обсуждение главы", openCommentsShort: "Открыть комментарии",
     chapterDiscussionHint: "Откроются в боковой панели — место в главе не потеряется",
+    firstChapter: "Это первая глава", chapterFinished: "Глава {number} прочитана",
+    backToPages: "Вернуться к страницам",
   },
   en: {
     titleFallback: "Title", chapter: "Chapter", unavailableChapter: "Chapter unavailable", skipToPages: "Skip to chapter pages",
@@ -64,6 +66,8 @@ const readerMessages = {
     comments: "Comments", openComments: "Open chapter comments", backToInfo: "Back to reading information",
     chapterDiscussion: "Chapter discussion", openCommentsShort: "Open comments",
     chapterDiscussionHint: "They open in the side panel — you keep your place in the chapter",
+    firstChapter: "This is the first chapter", chapterFinished: "Chapter {number} finished",
+    backToPages: "Back to the pages",
   },
 } as const;
 
@@ -100,6 +104,33 @@ function scrollBehavior(): ScrollBehavior {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 }
 
+// A swipe sideways is the same move the left and right arrow keys already
+// make: it changes the chapter. Neither view mode pages horizontally, so the
+// axis is free and nothing has to be taken away to give it this meaning.
+// Phones hand the outermost strip of the screen to the browser own back
+// gesture, so a drag that starts there is never ours.
+const SWIPE_EDGE = 28;
+// How far a finger has to travel before the drag is called horizontal at all,
+// and how much more horizontal than vertical it has to be. Decided once and
+// never revisited: a gesture that changes its mind halfway is one the reader
+// cannot aim.
+const SWIPE_CLAIM = 12;
+const SWIPE_RATIO = 1.8;
+// A short fast flick means the same thing as a long slow drag.
+const SWIPE_FLICK = 40;
+const SWIPE_FLICK_SPEED = 0.5;
+// The artwork follows at half speed and stops well short of leaving, because
+// it is a preview of a move and not the move itself.
+const SWIPE_TRAVEL = 96;
+const SWIPE_WALL = 56;
+const SWIPE_REVEAL = 96;
+const SWIPE_COMMIT_MS = 140;
+const SWIPE_SETTLE_MS = 180;
+// Pulling on at the foot of the chapter is the second way to the next one,
+// for the reader who is already scrolling and never lifts their thumb.
+const PULL_DISTANCE = 120;
+const SWIPE_HINT_KEY = "reader_swipe_hint_seen";
+
 export function ReaderPages({ title, titleId, chapters, chapterSources, currentChapter, previousChapter, nextChapter, handoffChapter, pagesData, pagesError }: Props) {
   const router = useRouter();
   const locale = useUiLocale((state) => state.locale);
@@ -124,6 +155,19 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   const commentsRowRef = useRef<HTMLButtonElement | null>(null);
   const backToInfoRef = useRef<HTMLButtonElement | null>(null);
   const [mobileChaptersOpen, setMobileChaptersOpen] = useState(false);
+  // Below xl the discussion is a second view of the same column rather than a
+  // second screen or a sheet over this one: the reader is either reading the
+  // chapter or reading about it, never both, which is the same rule the side
+  // panel follows from xl up.
+  const [mobileComments, setMobileComments] = useState(false);
+  const commentsReturn = useRef(0);
+  const [drag, setDrag] = useState<{ dx: number; dir: number; phase: "drag" | "commit" | "settle" } | null>(null);
+  const [pull, setPull] = useState(0);
+  const pullRef = useRef(0);
+  const [hint, setHint] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState(false);
+  const touch = useRef<{ x: number; y: number; at: number; axis: "" | "x" | "y"; dx: number; atEnd: boolean } | null>(null);
+  const swipeTimer = useRef(0);
   const titleLanguage = useTitleDisplayLanguage();
   const { kind: pageKind, view: pageView, setView: setPageView, load: loadPageView } = useReaderPageView(title?.type);
   const pages = pagesData?.pages ?? [];
@@ -269,7 +313,10 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   // router writes the address once more of its own accord after hydration.
   useEffect(() => {
     if (window.location.hash !== "#chapter-comments") return;
-    if (!window.matchMedia("(min-width: 1280px)").matches) return;
+    // Below xl the anchor is not spent but kept: there the discussion is a view
+    // of the page rather than a place on it, and the address is what the
+    // hardware Back button reads to close it again.
+    if (!window.matchMedia("(min-width: 1280px)").matches) { setMobileComments(true); return; }
     setInfoOpen(true);
     setPanelView("comments");
     const spend = window.setTimeout(() => {
@@ -278,6 +325,22 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     }, 0);
     return () => window.clearTimeout(spend);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Opening the discussion is a real history entry, so Back closes it -- on a
+  // phone that is the button the reader reaches for, and without this it would
+  // take them out of the chapter instead. One mechanism then covers all three
+  // jobs: Back, a shareable address, and the place the login flow returns to.
+  useEffect(() => {
+    const pop = () => {
+      const open = window.location.hash === "#chapter-comments" && !window.matchMedia("(min-width: 1280px)").matches;
+      setMobileComments(open);
+      if (open) return;
+      const top = commentsReturn.current;
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => window.scrollTo({ top, behavior: "auto" })));
+    };
+    window.addEventListener("popstate", pop);
+    return () => window.removeEventListener("popstate", pop);
   }, []);
 
   const setChaptersOpen = (open: boolean) => {
@@ -406,11 +469,11 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   // `replaceState`, not a hash assignment: the address bar should name the page
   // being read without turning every page of a chapter into a Back step.
   useEffect(() => {
-    if (!pages.length) return;
+    if (!pages.length || mobileComments) return;
     const target = page > 1 ? `#page-${page}` : "";
     if (window.location.hash === target) return;
     window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${target}`);
-  }, [page, pages.length]);
+  }, [mobileComments, page, pages.length]);
 
   // Measured against the pages, not the document height: images load as the strip
   // is scrolled, so the document grows underneath a reader who has not moved and a
@@ -418,6 +481,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   // pages the chapter has is known before the first one of them is fetched.
   useEffect(() => {
     const update = () => {
+      if (mobileComments) return;
       const node = pages.length ? pageRefs.current[page - 1] : null;
       if (!node) {
         const height = document.documentElement.scrollHeight - window.innerHeight;
@@ -431,14 +495,151 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       const within = rect.height > 0 ? Math.min(Math.max((offset - rect.top) / rect.height, 0), 1) : 0;
       // The foot of the strip is the last page even when the band still sits on an
       // earlier one: several short pages share the final screen, and a chapter that
-      // will not scroll any further has been read to its end.
-      const ended = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4;
+      // will not scroll any further has been read to its end. Measured against the
+      // last page and not the document, because the document no longer ends where
+      // the artwork does -- the card that offers the next chapter hangs below it,
+      // and against the document the bar simply never reached 100%.
+      const tail = pageRefs.current[pages.length - 1];
+      const ended = tail
+        ? tail.getBoundingClientRect().bottom <= window.innerHeight + 4
+        : window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4;
       if (ended) setPage(pages.length);
       setProgress(ended ? 100 : Math.round((page - 1 + within) / pages.length * 100));
     };
     update(); window.addEventListener("scroll", update, { passive: true });
     return () => window.removeEventListener("scroll", update);
-  }, [page, pages.length]);
+  }, [mobileComments, page, pages.length]);
+
+
+  // Sideways moves the chapter and up and down move the page -- the rule the
+  // arrow keys already follow, handed to the thumb. The artwork follows the
+  // finger at half speed and a card rides in from the edge naming where release
+  // would land, so the gesture previews itself: one that fires blind is one the
+  // reader can neither learn nor call off. Everything else about the touch is a
+  // reason not to claim it -- a second finger is a pinch, a pinched-in page is
+  // being read rather than left, the screen edges belong to the browser, and
+  // chrome and the discussion have their own scrolls to mind.
+  useEffect(() => {
+    const settle = (dir: number, dx: number, phase: "commit" | "settle") => {
+      setDrag({ dx, dir, phase });
+      window.clearTimeout(swipeTimer.current);
+      swipeTimer.current = window.setTimeout(
+        () => setDrag(null),
+        phase === "commit" ? SWIPE_COMMIT_MS : SWIPE_SETTLE_MS,
+      );
+    };
+    const drop = () => { touch.current = null; setDrag(null); pullRef.current = 0; setPull(0); };
+    const begin = (event: TouchEvent) => {
+      touch.current = null;
+      if (event.touches.length !== 1) return;
+      if (window.matchMedia("(min-width: 1280px)").matches) return;
+      if ((window.visualViewport?.scale ?? 1) > 1.01) return;
+      const point = event.touches[0];
+      if (point.clientX < SWIPE_EDGE || point.clientX > window.innerWidth - SWIPE_EDGE) return;
+      const node = event.target as HTMLElement | null;
+      if (node?.closest("[data-reader-chrome], input, select, textarea, button, a, [contenteditable='true']")) return;
+      touch.current = {
+        x: point.clientX, y: point.clientY, at: performance.now(), axis: "", dx: 0,
+        atEnd: window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2,
+      };
+    };
+    const move = (event: TouchEvent) => {
+      const held = touch.current;
+      if (!held) return;
+      if (event.touches.length > 1) { drop(); return; }
+      const point = event.touches[0];
+      const dx = point.clientX - held.x;
+      const dy = point.clientY - held.y;
+      if (!held.axis) {
+        if (Math.abs(dx) > SWIPE_CLAIM && Math.abs(dx) >= SWIPE_RATIO * Math.abs(dy)) held.axis = "x";
+        else if (Math.abs(dy) > SWIPE_CLAIM) held.axis = "y";
+        else return;
+      }
+      if (held.axis === "y") {
+        // Only once the chapter itself has run out of scroll: until then this is
+        // an ordinary scroll and the browser is doing it.
+        if (!held.atEnd || !nextHref || dy >= 0) return;
+        const filled = Math.min(-dy / PULL_DISTANCE, 1);
+        pullRef.current = filled;
+        setPull(filled);
+        return;
+      }
+      // A claimed horizontal drag is not a scroll, and the browser has to be
+      // told so before it starts one of its own.
+      if (event.cancelable) event.preventDefault();
+      held.dx = dx;
+      setDrag({ dx, dir: Math.sign(dx), phase: "drag" });
+    };
+    const finish = () => {
+      const held = touch.current;
+      touch.current = null;
+      if (!held) return;
+      if (held.axis === "y") {
+        const full = pullRef.current >= 1;
+        pullRef.current = 0;
+        setPull(0);
+        if (full && nextHref) router.push(nextHref);
+        return;
+      }
+      if (held.axis !== "x") return;
+      const href = held.dx > 0 ? previousHref : nextHref;
+      const reach = Math.max(80, window.innerWidth * 0.22);
+      const speed = Math.abs(held.dx) / Math.max(performance.now() - held.at, 1);
+      const passed = Math.abs(held.dx) >= reach || (Math.abs(held.dx) >= SWIPE_FLICK && speed >= SWIPE_FLICK_SPEED);
+      if (href && passed) {
+        settle(Math.sign(held.dx), held.dx, "commit");
+        window.setTimeout(() => router.push(href), SWIPE_COMMIT_MS);
+        return;
+      }
+      settle(Math.sign(held.dx), 0, "settle");
+    };
+    window.addEventListener("touchstart", begin, { passive: true });
+    window.addEventListener("touchmove", move, { passive: false });
+    window.addEventListener("touchend", finish);
+    window.addEventListener("touchcancel", drop);
+    return () => {
+      window.removeEventListener("touchstart", begin);
+      window.removeEventListener("touchmove", move);
+      window.removeEventListener("touchend", finish);
+      window.removeEventListener("touchcancel", drop);
+      window.clearTimeout(swipeTimer.current);
+    };
+  }, [nextHref, previousHref, router]);
+
+  useEffect(() => {
+    setReduceMotion(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
+  }, []);
+
+  // A gesture nobody is told about does not exist, and a coach mark laid over
+  // the first page is a dialog in front of the thing the reader came for. The
+  // card leans in once and withdraws: the object the gesture produces, shown
+  // doing what the gesture does. Once, ever, and never where motion is unwanted.
+  useEffect(() => {
+    if (!nextHref) return;
+    if (window.matchMedia("(min-width: 1280px)").matches) return;
+    if (!window.matchMedia("(pointer: coarse)").matches) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    try { if (window.localStorage.getItem(SWIPE_HINT_KEY)) return; } catch { return; }
+    const lean = window.setTimeout(() => setHint(true), 700);
+    const back = window.setTimeout(() => {
+      setHint(false);
+      try { window.localStorage.setItem(SWIPE_HINT_KEY, "1"); } catch { /* storage can be unavailable */ }
+    }, 1600);
+    return () => { window.clearTimeout(lean); window.clearTimeout(back); };
+  }, [nextHref]);
+
+  const openMobileComments = () => {
+    commentsReturn.current = window.scrollY;
+    window.history.pushState(null, "", `${window.location.pathname}${window.location.search}#chapter-comments`);
+    setMobileComments(true);
+    window.scrollTo({ top: 0, behavior: "auto" });
+  };
+  const closeMobileComments = () => {
+    if (window.location.hash === "#chapter-comments") { window.history.back(); return; }
+    setMobileComments(false);
+    const top = commentsReturn.current;
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => window.scrollTo({ top, behavior: "auto" })));
+  };
 
   useEffect(() => {
     const navigate = (event: KeyboardEvent) => {
@@ -447,6 +648,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       // get-me-out-of-here reflex reaches for, so it is answered before the
       // guard below hands the key back to whatever field has focus.
       if (event.key === "Escape" && panelView === "comments") { closeComments(); return; }
+      if (event.key === "Escape" && mobileComments) { closeMobileComments(); return; }
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, select, textarea, button, a, [contenteditable='true']")) return;
       if (event.key === "ArrowLeft" && previousHref) router.push(previousHref);
@@ -478,7 +680,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       window.removeEventListener("wheel", release);
       window.removeEventListener("touchstart", release);
     };
-  }, [glideBy, nextHref, page, pages.length, panelView, previousHref, router, scrollToPage, showStrip, titleId]);
+  }, [glideBy, mobileComments, nextHref, page, pages.length, panelView, previousHref, router, scrollToPage, showStrip, titleId]);
 
   // Switching the view relays every image on the screen, so the page the reader
   // was on has to be found again afterwards. Without that a mid-chapter switch
@@ -537,13 +739,49 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     </button>
   );
 
+  // Right reveals what came before, left what comes next -- the card enters
+  // from the edge the reader is pulling away from, the way a sheet of paper
+  // underneath would.
+  const swipeDx = drag?.dx ?? 0;
+  // The direction outlives the distance: a drag on its way back to rest is at
+  // zero pixels and still belongs to the edge it came from.
+  const swipeDir = drag?.dir ?? 0;
+  const swipeBack = swipeDir > 0;
+  const swipeChapter = swipeDir > 0 ? languagePreviousChapter : drag !== null || hint ? continuation : null;
+  const swipeHref = swipeDir > 0 ? previousHref : swipeDir < 0 ? nextHref : null;
+  const swipeArmed = drag !== null && swipeHref !== null
+    && Math.abs(swipeDx) >= Math.max(80, (typeof window === "undefined" ? 400 : window.innerWidth) * 0.22);
+  // Half speed with a ceiling while there is somewhere to go; a wall that gives
+  // a little and then gives less while there is not.
+  const swipeTravel = drag === null ? 0 : (() => {
+    const reach = Math.abs(swipeDx);
+    const eased = swipeHref
+      ? Math.min(reach * 0.5, SWIPE_TRAVEL)
+      : Math.min(reach <= 60 ? reach * 0.5 : 30 + (reach - 60) * 0.2, SWIPE_WALL);
+    return drag.phase === "commit" ? swipeDir * SWIPE_TRAVEL : swipeDir * eased;
+  })();
+  const swipeReveal = drag?.phase === "commit" ? 1 : Math.min(Math.abs(swipeDx) / SWIPE_REVEAL, 1);
+  const swipeMotion = reduceMotion ? "none"
+    : drag?.phase === "commit" ? `transform ${SWIPE_COMMIT_MS}ms ease-out`
+    : drag?.phase === "drag" ? "none"
+    : `transform ${SWIPE_SETTLE_MS}ms cubic-bezier(.2,.8,.2,1)`;
+  const swipeCardStyle: React.CSSProperties = {
+    top: "50%",
+    width: "min(72vw, 300px)",
+    transform: `translateY(-50%) ${drag !== null
+      ? `translateX(${(swipeBack ? -1 : 1) * 100 * (1 - swipeReveal)}%)`
+      : hint ? "translateX(calc(100% - 16px))" : "translateX(100%)"}`,
+    transition: swipeMotion,
+  };
+  if (swipeBack) swipeCardStyle.left = 0; else swipeCardStyle.right = 0;
+
   const chapterLink = (chapter: Chapter) => chapter.external_url || `/read/${titleId}/${chapter.id}`;
 
   return (
     <div className="min-h-screen bg-[#090b0a] text-[#e8e4dc] selection:bg-[#b9382f] selection:text-white">
       <a href="#reader-pages" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[80] focus:bg-[#e8dfcf] focus:px-4 focus:py-2 focus:text-[#111]">{t("skipToPages")}</a>
 
-      <header className="sticky top-0 z-50 flex h-14 items-center justify-between border-b border-white/10 bg-[#090b0a] px-4 xl:hidden">
+      <header data-reader-chrome className="sticky top-0 z-50 flex h-14 items-center justify-between border-b border-white/10 bg-[#090b0a] px-4 xl:hidden">
         <Link href={`/title/${titleId}`} className="flex max-w-[45%] items-center gap-1 truncate text-sm text-[#c9c4bb] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]"><ChevronLeft className="h-4 w-4 shrink-0" />{titleName}</Link>
         <button type="button" onClick={() => setMobileChaptersOpen(!mobileChaptersOpen)} className="flex items-center gap-2 text-sm font-medium text-[#e64a40] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-expanded={mobileChaptersOpen}><List className="h-4 w-4" />{chapterLabel}</button>
         <label className="flex items-center gap-2 text-[11px] text-[#8e8b84]">
@@ -554,7 +792,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
         </label>
       </header>
 
-      {mobileChaptersOpen && <nav className="fixed inset-x-0 top-14 z-[49] max-h-[60vh] overflow-y-auto border-b border-white/10 bg-[#0b0d0c] p-3 shadow-[0_18px_36px_rgba(0,0,0,.45)] xl:hidden" aria-label={t("chaptersAria", { language: chapterLanguage })}>
+      {mobileChaptersOpen && <nav data-reader-chrome className="fixed inset-x-0 top-14 z-[49] max-h-[60vh] overflow-y-auto border-b border-white/10 bg-[#0b0d0c] p-3 shadow-[0_18px_36px_rgba(0,0,0,.45)] xl:hidden" aria-label={t("chaptersAria", { language: chapterLanguage })}>
         {/* The 375px header has a language select and a chapter button and no
             room for a third control, so the translation and the page view live
             one tap in — in the sheet the reader already opens to change what
@@ -601,6 +839,12 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
             what any sub-pixel rounding between two slices leaks, so the leak has
             nothing to show against. 800px is the width webtoons are drawn at;
             past it the strip is upscaled and goes soft. */}
+        {/* One column, two things to read: the chapter, or what people said
+            about it. Neither is unmounted when the other is showing -- a
+            half-typed comment and a thread scrolled halfway down are worth more
+            than the memory, and a display:none section never crosses the lazy
+            observer, so the hidden one costs no request either. */}
+        <div className={mobileComments ? "hidden xl:block" : undefined} style={drag !== null ? { transform: `translateX(${swipeTravel}px)`, transition: swipeMotion } : undefined}>
         <div className={`mx-auto w-full ${showStrip ? "max-w-[800px] bg-white" : "max-w-[900px] bg-[#d8c4a3] sm:px-5 sm:py-5 lg:px-8 lg:py-8"}`}>
           {currentChapter?.external_url ? <ReaderState icon={<ExternalLink className="h-9 w-9" />} title={t("externalTitle")} body={t("externalBody")}><a href={currentChapter.external_url} target="_blank" rel="noopener noreferrer" className="mt-8 inline-flex h-12 items-center gap-3 bg-[#b7352d] px-6 text-sm font-medium text-white hover:bg-[#c83c33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8e271f]">{t("openExternal")}<ExternalLink className="h-4 w-4" /></a></ReaderState>
           : pagesError ? <ReaderState icon={<BookOpen className="h-9 w-9" />} title={t("pagesUnavailableTitle")} body={t(pagesError)}><Link href={`/title/${titleId}`} className="mt-7 inline-flex h-11 items-center border border-[#6b5e4e] px-5 text-sm font-medium hover:bg-black/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8e271f]">{t("backToChapters")}</Link></ReaderState>
@@ -615,14 +859,42 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
           : pages.length ? <div className={`flex flex-col ${showStrip ? "" : "gap-4 sm:gap-5"}`}>{pages.map((src, index) => <figure key={src} id={`page-${index + 1}`} data-page={index + 1} ref={(node) => { pageRefs.current[index] = node; }} className={`min-h-[35vh] scroll-mt-14 xl:scroll-mt-0 ${showStrip ? "" : "overflow-hidden bg-[#eadfc8] sm:rounded-[10px] sm:border sm:border-[#b69c76] sm:p-3 sm:shadow-[0_10px_28px_rgba(63,43,23,.18)]"}`}><img src={src} alt={t("pageAlt", { page: index + 1, total: pages.length })} className="block h-auto w-full" loading={index === 0 ? "eager" : "lazy"} decoding={index ? "async" : "sync"} /></figure>)}</div>
           : <ReaderState icon={<BookOpen className="h-9 w-9" />} title={t("emptyTitle")} body={t("emptyBody")}><Link href={`/title/${titleId}`} className="mt-7 inline-flex h-11 items-center border border-[#6b5e4e] px-5 text-sm font-medium hover:bg-black/5">{t("chaptersList")}</Link></ReaderState>}
         </div>
-        {/* Below xl there is no panel, so the foot of the chapter is where the
-            discussion lives and reaching it is simply finishing the chapter.
-            From xl up the panel holds the thread and this is a door to it
-            rather than a second copy: two live threads on one screen means two
-            composers, two sort orders, and a comment posted in one of them that
-            never appears in the other. Whichever of the two is hidden costs
-            nothing -- a display:none element never crosses the lazy observer, so
-            it never asks for the thread at all. */}
+        {/* What used to be eight hundred pixels of discussion at the foot of
+            every chapter is now four rows: the chapter is finished, here is the
+            next one, and the discussion is one tap away if it is wanted. It also
+            gives the chapter an end to arrive at, which is what the pull gesture
+            needs and what the progress bar is measured against. */}
+        {currentChapter && !currentChapter.external_url && pages.length > 0 && (
+          <div className="px-4 pb-4 pt-10 xl:hidden">
+            <div className="mx-auto max-w-[520px]">
+              <p className="text-center text-sm text-[#89867f]">{t("chapterFinished", { number: currentChapter.chapter_number })}</p>
+              {nextHref && continuation ? (
+                // The fill is the pull: keep dragging up once the artwork has run
+                // out and this button loads itself, so the gesture and the control
+                // it stands in for are visibly the same thing.
+                <Link href={nextHref} className="relative mt-4 flex h-12 items-center justify-center overflow-hidden bg-[#b7352d] px-4 text-sm font-medium text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d33b31]">
+                  <span aria-hidden className="absolute inset-y-0 left-0 bg-[#d33b31]" style={{ width: `${pull * 100}%` }} />
+                  <span className="relative flex min-w-0 items-center gap-2"><span className="truncate">{t("nextChapter")} · {t("chapter")} {continuation.chapter_number}</span><ChevronRight className="h-4 w-4 shrink-0" aria-hidden /></span>
+                </Link>
+              ) : (
+                <p className="mt-4 flex h-12 items-center justify-center border border-white/10 text-sm text-[#89867f]">{t("lastChapter")}</p>
+              )}
+              <button type="button" onClick={openMobileComments} className="mt-3 flex h-12 w-full items-center justify-center gap-2 border border-white/15 text-sm text-[#d7d1c8] hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]">
+                <MessageCircle className="h-4 w-4" aria-hidden />{t("comments")}
+                {commentCount !== null && <span className="tabular-nums text-xs text-[#89867f]">{commentCount}</span>}
+              </button>
+            </div>
+          </div>
+        )}
+        </div>
+        {/* The same thread in the two places it can live: the side panel from
+            xl up, this column below it. Never both at once -- two live threads
+            on one screen means two composers, two sort orders, and a comment
+            posted in one of them that never appears in the other -- and the
+            hidden one costs nothing, because a display:none section never
+            crosses the lazy observer and so never asks for the thread at all.
+            Neither needs a header of its own: the thread names itself, and the
+            way back is the same bar that was already along the bottom. */}
         {currentChapter && !currentChapter.external_url && <>
           <div className="hidden border-t border-white/10 px-8 py-9 xl:block">
             <div className="flex max-w-[900px] flex-wrap items-center gap-x-6 gap-y-4">
@@ -633,9 +905,27 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
               <button type="button" onClick={openComments} className="ml-auto flex h-11 shrink-0 items-center gap-2 border border-white/15 px-5 text-sm text-[#d7d1c8] hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]"><MessageCircle className="h-4 w-4" />{t("openCommentsShort")}</button>
             </div>
           </div>
-          <div className="xl:hidden"><CommentsSection target={{ type: "chapter", id: currentChapter.id }} lazy tone="reader" /></div>
+          <div data-reader-chrome className={`${mobileComments ? "" : "hidden"} xl:hidden`}>
+            <CommentsSection target={{ type: "chapter", id: currentChapter.id }} lazy tone="reader" onCount={setCommentCount} />
+          </div>
         </>}
       </main>
+
+      {/* The destination, riding in from the edge the finger came from. It is
+          decoration for a gesture that already has a button in the bar below, so
+          it is hidden from assistive technology and takes no taps of its own. */}
+      {(drag !== null || hint) && (
+        <div aria-hidden className="pointer-events-none fixed z-40 xl:hidden" style={swipeCardStyle}>
+          <div className={`border border-white/10 bg-[#0b0d0c] p-5 shadow-[0_18px_36px_rgba(0,0,0,.45)] ${swipeBack ? "border-l-0" : "border-r-0"}`}>
+            {swipeChapter ? <>
+              <p className="text-[11px] uppercase tracking-[0.08em] transition-colors" style={{ color: swipeArmed ? "#e8e4dc" : "#89867f" }}>{swipeBack ? t("previousChapter") : t("nextChapter")}</p>
+              <p className="mt-2 text-xl font-semibold leading-tight text-[#e8e4dc]">{t("chapter")} {swipeChapter.chapter_number}</p>
+              {swipeChapter.name && <p className="mt-1 line-clamp-2 text-[13px] leading-5 text-[#9b978f]">{swipeChapter.name}</p>}
+            </> : <p className="text-[13px] leading-5 text-[#9b978f]">{swipeBack ? t("firstChapter") : t("lastChapter")}</p>}
+          </div>
+          {swipeArmed && <span className="absolute inset-y-0 w-[3px] bg-[#d33b31]" style={swipeBack ? { right: 0 } : { left: 0 }} />}
+        </div>
+      )}
 
       <aside className={`fixed inset-y-0 right-0 z-40 hidden border-l border-white/10 bg-[#0b0d0c] xl:flex xl:flex-col ${chromeRestored ? "transition-[width] duration-300" : ""} ${rightOpen ? "w-[324px]" : "w-16"}`} aria-label={panelView === "comments" ? t("comments") : t("readingInfo")}>
         {rightOpen ? <div className="flex h-full min-h-0 flex-col">
@@ -674,8 +964,16 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
         </div> : <button onClick={() => setInfoOpen(true)} className="m-auto grid h-11 w-11 place-items-center border border-white/15 text-[#aaa69f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("expandInfo")}><Languages className="h-4 w-4" /></button>}
       </aside>
 
-      <footer className={`fixed inset-x-0 bottom-0 z-50 h-[76px] border-t border-white/10 bg-[#090b0a]/95 px-4 xl:px-6 ${chromeRestored ? "transition-[left,right]" : ""} ${leftOpen ? "xl:left-[310px]" : "xl:left-16"} ${rightOpen ? "xl:right-[324px]" : "xl:right-16"}`}>
-        <div className="mx-auto flex h-full max-w-[900px] items-center gap-4"><NavButton href={previousHref} label={t("previousChapter")}><ArrowLeft className="h-4 w-4" /></NavButton><div className="min-w-0 flex-1"><div className="mb-2 flex items-center gap-2 text-xs text-[#9b978f]"><span className="truncate">{chapterLabel}<span className={sourcesInLanguage.length > 1 ? "hidden xl:inline" : undefined}> · {chapterLanguage}</span>{currentSource ? <span className="hidden xl:inline"> · {sourceLabel(currentSource)}</span> : null}</span>
+      <footer data-reader-chrome className={`fixed inset-x-0 bottom-0 z-50 h-[76px] border-t border-white/10 bg-[#090b0a]/95 px-4 xl:px-6 ${chromeRestored ? "transition-[left,right]" : ""} ${leftOpen ? "xl:left-[310px]" : "xl:left-16"} ${rightOpen ? "xl:right-[324px]" : "xl:right-16"}`}>
+        <div className="mx-auto flex h-full max-w-[900px] items-center gap-3 xl:gap-4"><NavButton href={previousHref} label={t("previousChapter")}><ArrowLeft className="h-4 w-4" /></NavButton><div className="min-w-0 flex-1">{mobileComments ? (
+          // The bar keeps its shape across both views -- same arrows, same four
+          // squares, nothing moving sideways when the column swaps -- and only
+          // the middle says which of the two is showing.
+          <div className="flex items-center gap-2 text-sm text-[#d8d3ca]"><MessageCircle className="h-4 w-4 shrink-0 text-[#89867f]" aria-hidden /><span className="truncate">{t("comments")}</span>{commentCount !== null && <span className="ml-auto shrink-0 tabular-nums text-xs text-[#89867f]">{commentCount}</span>}</div>
+        ) : (<><div className="mb-2 flex items-center gap-2 text-xs text-[#9b978f]">{/* The language is named in the header, by the control that sets it, and
+                  the bar below xl is four squares and one line: spending that line on
+                  a second copy only bought an ellipsis through the chapter. */}
+              <span className="truncate">{chapterLabel}<span className="hidden xl:inline"> · {chapterLanguage}</span>{currentSource ? <span className="hidden xl:inline"> · {sourceLabel(currentSource)}</span> : null}</span>
           {/* A page number in the strip names a boundary the reader cannot see and
               cannot check. The percentage names the one thing they can. */}
           {pages.length > 0 && !showStrip
@@ -686,8 +984,12 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
               transparent and sits over the bar, so the control the reader drags is
               the progress bar they were already watching. */}
           <div className="relative"><div className="h-1 bg-white/10"><div className="h-full bg-[#d33b31] transition-[width]" style={{ width: `${progress}%` }} /></div>
-            {pages.length > 1 && <input type="range" min={1} max={pages.length} step={1} value={page} onChange={(event) => scrollToPage(Number(event.target.value))} aria-label={t("goToPage")} aria-valuetext={t("pageAlt", { page, total: pages.length })} className="absolute inset-x-0 -top-3 h-7 w-full cursor-pointer appearance-none bg-transparent focus:outline-none [&::-webkit-slider-runnable-track]:h-7 [&::-webkit-slider-runnable-track]:bg-transparent [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-[#090b0a] [&::-webkit-slider-thumb]:bg-[#e8dfcf] [&::-moz-range-track]:h-7 [&::-moz-range-track]:bg-transparent [&::-moz-range-thumb]:h-3.5 [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:appearance-none [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-[#090b0a] [&::-moz-range-thumb]:bg-[#e8dfcf] focus-visible:[&::-webkit-slider-thumb]:ring-2 focus-visible:[&::-webkit-slider-thumb]:ring-[#d33b31] focus-visible:[&::-moz-range-thumb]:ring-2 focus-visible:[&::-moz-range-thumb]:ring-[#d33b31]" />}
-          </div></div><NavButton href={nextHref} label={t("nextChapter")}><ArrowRight className="h-4 w-4" /></NavButton></div>
+            {pages.length > 1 && <input type="range" min={1} max={pages.length} step={1} value={page} onChange={(event) => scrollToPage(Number(event.target.value))} aria-label={t("goToPage")} aria-valuetext={t("pageAlt", { page, total: pages.length })} className="absolute inset-x-0 -top-[22px] h-11 w-full cursor-pointer appearance-none bg-transparent focus:outline-none [&::-webkit-slider-runnable-track]:h-11 [&::-webkit-slider-runnable-track]:bg-transparent [&::-webkit-slider-thumb]:mt-[15px] [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-[#090b0a] [&::-webkit-slider-thumb]:bg-[#e8dfcf] [&::-moz-range-track]:h-11 [&::-moz-range-track]:bg-transparent [&::-moz-range-thumb]:h-3.5 [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:appearance-none [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-[#090b0a] [&::-moz-range-thumb]:bg-[#e8dfcf] focus-visible:[&::-webkit-slider-thumb]:ring-2 focus-visible:[&::-webkit-slider-thumb]:ring-[#d33b31] focus-visible:[&::-moz-range-thumb]:ring-2 focus-visible:[&::-moz-range-thumb]:ring-[#d33b31]" />}
+          </div></>)}</div><NavButton href={nextHref} label={t("nextChapter")}><ArrowRight className="h-4 w-4" /></NavButton>
+        {currentChapter && !currentChapter.external_url && <>
+          <span aria-hidden className="h-6 w-px shrink-0 bg-white/10 xl:hidden" />
+          <button type="button" onClick={mobileComments ? closeMobileComments : openMobileComments} aria-label={mobileComments ? t("backToPages") : t("openComments")} className="grid h-11 w-11 shrink-0 place-items-center border border-white/15 text-[#d7d1c8] hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31] xl:hidden">{mobileComments ? <X className="h-4 w-4" /> : <MessageCircle className="h-4 w-4" />}</button>
+        </>}</div>
       </footer>
     </div>
   );
