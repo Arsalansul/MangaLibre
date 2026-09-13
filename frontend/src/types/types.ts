@@ -269,11 +269,21 @@ export interface AmbiguousMwxCandidate {
   status: string | null;
   alt_titles: string[];
 }
+// Two of the group's own candidates that look like one work imported twice.
+// Choosing between them is the wrong answer to the question; merging them is
+// what removes the question.
+export interface AmbiguousDuplicatePair {
+  keep: number;
+  drop: number;
+  score: number;
+  signals: Record<string, string>;
+}
 export interface AmbiguousGroup {
   key: string;
   title: string;
   sources: AmbiguousMwxCandidate[];
   matches: AmbiguousTitleMatch[];
+  duplicates: AmbiguousDuplicatePair[];
 }
 
 export interface ExternalSearchSource {

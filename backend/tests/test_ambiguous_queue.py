@@ -13,12 +13,14 @@ from sqlalchemy.pool import StaticPool
 
 from app.api.admin import (
     AmbiguousBulkRequest,
+    TitleMergeRequest,
     list_ambiguous_mwx,
+    merge_duplicate_titles,
     resolve_ambiguous_mwx_group,
 )
 from app.models.models import (
     Author, Base, LogicalChapter, MwxCatalogCandidate, SourceTitleMapping, Title,
-    TitleAuthor, User,
+    TitleAuthor, TitleRelation, User,
 )
 from app.services.title_match import group_key_for
 
@@ -37,6 +39,12 @@ async def _admin(db) -> User:
     db.add(admin)
     await db.flush()
     return admin
+
+
+SUMMARY = (
+    "Maomao was raised by an apothecary in the pleasure district and is now "
+    "sold into the imperial palace as a lowly servant."
+)
 
 
 async def _title(db, name: str, author: str | None = None, **fields) -> Title:
@@ -237,3 +245,116 @@ async def test_a_decision_about_cards_that_are_already_answered_is_refused():
             AmbiguousBulkRequest(action="skip", candidate_ids=[card.id]),
             BackgroundTasks(), current_user=admin, db=db)
     assert raised.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_two_rows_telling_the_same_story_are_named_as_one_work():
+    # The queue asks which of two rows the card belongs to. When the two rows
+    # are the same manga imported twice there is no answer, and saying so is
+    # the only useful thing the page can do.
+    db = await _session()
+    admin = await _admin(db)
+    full = await _title(db, "Hero", author="Oda", description=SUMMARY)
+    stub = await _title(db, "Hero", author="Oda", year=2020, description=SUMMARY)
+    db.add_all([LogicalChapter(title_id=full.id, chapter_number=str(number))
+                for number in range(1, 4)])
+    db.add(_card("mwx-a", "Hero", [full.id, stub.id]))
+    await db.commit()
+
+    duplicates = (await _queue(db, admin))["items"][0]["duplicates"]
+    assert len(duplicates) == 1
+    # The row readers are part way through is the one the site keeps.
+    assert duplicates[0]["keep"] == full.id and duplicates[0]["drop"] == stub.id
+    assert duplicates[0]["signals"]["description"] == "match"
+
+
+@pytest.mark.asyncio
+async def test_two_works_that_only_share_a_name_are_not_called_duplicates():
+    db = await _session()
+    admin = await _admin(db)
+    theirs = await _title(db, "Hero", author="Oda", description=SUMMARY)
+    ours = await _title(db, "Hero", author="Nakamura", year=2020, description=SUMMARY)
+    db.add(_card("mwx-a", "Hero", [theirs.id, ours.id]))
+    await db.commit()
+
+    assert (await _queue(db, admin))["items"][0]["duplicates"] == []
+
+
+@pytest.mark.asyncio
+async def test_one_author_writing_two_books_is_not_one_book():
+    # An author's whole catalogue shares a name fragment and an author; against
+    # the real queue that was enough to propose merging a work into the
+    # anthology that reprinted it. Only the summary settles it.
+    db = await _session()
+    admin = await _admin(db)
+    first = await _title(db, "Hero", author="Oda", description=SUMMARY)
+    second = await _title(db, "Hero", author="Oda", year=2020,
+                          description="A cat detective solves crimes in a seaside town.")
+    db.add(_card("mwx-a", "Hero", [first.id, second.id]))
+    await db.commit()
+
+    assert (await _queue(db, admin))["items"][0]["duplicates"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_sequel_is_never_offered_as_a_copy_of_what_it_follows():
+    # A sequel shares its predecessor's author, its summary and half its name,
+    # so it reads like a re-import. The catalogue already knows better, and
+    # what it knows outranks what the text looks like.
+    db = await _session()
+    admin = await _admin(db)
+    first = await _title(db, "Hero", author="Oda", description=SUMMARY)
+    second = await _title(db, "Hero", author="Oda", year=2020, description=SUMMARY)
+    db.add(TitleRelation(title_id=second.id, related_mangadex_id=first.mangadex_id,
+                         relation_type="prequel"))
+    db.add(_card("mwx-a", "Hero", [first.id, second.id]))
+    await db.commit()
+
+    assert (await _queue(db, admin))["items"][0]["duplicates"] == []
+
+
+@pytest.mark.asyncio
+async def test_merging_the_pair_takes_the_question_off_the_page():
+    db = await _session()
+    admin = await _admin(db)
+    keep, drop = await _title(db, "Hero", author="Oda"), await _title(db, "Hero", year=2020)
+    card = _card("mwx-a", "Hero", [keep.id, drop.id], [
+        {"title_id": drop.id, "score": 0.62, "signals": {"name": "exact"}},
+        {"title_id": keep.id, "score": 0.45, "signals": {"name": "exact"}},
+    ])
+    db.add(card)
+    await db.commit()
+    card_id = card.id
+
+    report = await merge_duplicate_titles(
+        TitleMergeRequest(keep_id=keep.id, drop_id=drop.id), current_user=admin, db=db)
+    assert report["kept"] == keep.id and report["queue_settled"] == 1
+
+    # One candidate is not a dispute: the card goes back to the import pass,
+    # which is where a mapping actually gets written.
+    row = await db.get(MwxCatalogCandidate, card_id)
+    assert row.state == "pending" and row.match_ids is None
+    assert (await _queue(db, admin))["total"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_card_still_disputing_two_rows_keeps_the_better_score():
+    db = await _session()
+    admin = await _admin(db)
+    keep, drop = await _title(db, "Hero"), await _title(db, "Hero", year=2020)
+    rival = await _title(db, "Hero", year=1999)
+    db.add(_card("mwx-a", "Hero", [keep.id, drop.id, rival.id], [
+        {"title_id": drop.id, "score": 0.62, "signals": {"name": "exact"}},
+        {"title_id": rival.id, "score": 0.50, "signals": {"name": "exact"}},
+        {"title_id": keep.id, "score": 0.45, "signals": {"name": "exact"}},
+    ]))
+    await db.commit()
+
+    await merge_duplicate_titles(
+        TitleMergeRequest(keep_id=keep.id, drop_id=drop.id), current_user=admin, db=db)
+
+    row = (await db.execute(select(MwxCatalogCandidate))).scalars().first()
+    assert row.state == "ambiguous" and row.match_ids == [keep.id, rival.id]
+    # The surviving row now holds the metadata that earned the higher score.
+    assert {entry["title_id"]: entry["score"] for entry in row.match_scores} == {
+        keep.id: 0.62, rival.id: 0.50}

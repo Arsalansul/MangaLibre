@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Check, ChevronLeft, ChevronRight, ExternalLink, Plus, SkipForward } from "lucide-react";
-import { fetchAmbiguousMwx, fetchMe, resolveAmbiguousGroup } from "@/lib/api";
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, ExternalLink, Merge, Plus, SkipForward } from "lucide-react";
+import { fetchAmbiguousMwx, fetchMe, mergeTitles, resolveAmbiguousGroup } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import type { AmbiguousGroup, AmbiguousMwxCandidate, AmbiguousTitleMatch } from "@/types/types";
+import type {
+  AmbiguousDuplicatePair, AmbiguousGroup, AmbiguousMwxCandidate, AmbiguousTitleMatch,
+} from "@/types/types";
 import styles from "./ambiguous.module.css";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -121,6 +123,28 @@ export default function AmbiguousAdminPage() {
     finally { setBusy(null); }
   };
 
+  // Half the queue is not a dispute at all: the catalogue holds the same work
+  // twice, so every answer to "which of these two" is wrong and the pair itself
+  // is what has to go. Irreversible, and it moves other people's chapters and
+  // ratings, so it is confirmed by name rather than by id alone.
+  const merge = async (group: AmbiguousGroup, pair: AmbiguousDuplicatePair) => {
+    const keep = group.matches.find((match) => match.id === pair.keep);
+    const drop = group.matches.find((match) => match.id === pair.drop);
+    if (!keep || !drop) return;
+    if (!window.confirm(
+      `Объединить «${drop.title}» #${drop.id} в «${keep.title}» #${keep.id}?\n`
+      + `Главы, оценки, закладки и привязки источников перейдут к #${keep.id}, `
+      + `а #${drop.id} перестанет существовать. Отменить будет нельзя.`)) return;
+    setBusy(group.key);
+    try {
+      const result = await mergeTitles(pair.keep, pair.drop);
+      await load();
+      setMessage(`Тайтл #${result.dropped} объединён в #${result.kept}: `
+        + `сведено глав — ${result.chapters_folded}, снято с очереди карточек — ${result.queue_settled}.`);
+    } catch { setMessage("Не удалось объединить тайтлы. Обновите страницу и попробуйте снова."); }
+    finally { setBusy(null); }
+  };
+
   if (!isAuthenticated || !user) return <main className={styles.page}><p>Проверяем доступ…</p></main>;
   if (!user.is_admin) return null;
   const pages = Math.max(1, Math.ceil(total / 25));
@@ -177,6 +201,29 @@ export default function AmbiguousAdminPage() {
   </div>;
   };
 
+  const renderDuplicate = (group: AmbiguousGroup, pair: AmbiguousDuplicatePair) => {
+    const keep = group.matches.find((match) => match.id === pair.keep);
+    const drop = group.matches.find((match) => match.id === pair.drop);
+    if (!keep || !drop) return null;
+    return <div className={styles.duplicate} key={`${pair.keep}-${pair.drop}`}>
+      <Merge aria-hidden="true" />
+      <div className={styles.duplicateBody}>
+        <strong>Похоже, это один тайтл, заведённый дважды</strong>
+        {/* Which row survives is not a matter of taste: the one carrying
+            chapters readers are part way through is the one the site has
+            been serving, and the other is the copy. */}
+        <p>
+          Остаётся «{keep.title}» #{keep.id} ({keep.chapters} глав),
+          в него уходит «{drop.title}» #{drop.id} ({drop.chapters} глав).
+        </p>
+        <Signals signals={pair.signals} />
+      </div>
+      <button disabled={busy === group.key} onClick={() => void merge(group, pair)}>
+        Объединить
+      </button>
+    </div>;
+  };
+
   return <main className={styles.page}>
     <header className={styles.heading}>
       <div><h1>Спорные тайтлы</h1><p>Одно произведение — одна карточка, даже если его принесли четыре источника. Выберите существующий тайтл, создайте отдельный или отложите случай.</p></div>
@@ -197,6 +244,7 @@ export default function AmbiguousAdminPage() {
         </div>
         <div className={styles.sources}>{group.sources.map((source) => renderSource(group, source))}</div>
         <div className={styles.matches}>
+          {group.duplicates.map((pair) => renderDuplicate(group, pair))}
           {group.matches.map((match) => renderMatch(group, match))}
           <form onSubmit={(event) => { event.preventDefault(); const id = Number(ids[group.key]); if (Number.isInteger(id) && id > 0) void resolve(group, "link", id); }}>
             <input inputMode="numeric" aria-label="Локальный ID тайтла" value={ids[group.key] || ""} onChange={(event) => setIds({ ...ids, [group.key]: event.target.value })} placeholder="Другой локальный ID" />

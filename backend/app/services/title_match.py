@@ -11,6 +11,11 @@ What the score must never do is read a contradiction into two sites that are
 merely writing in different alphabets, because a queue entry decided that way
 would be decided by the source's language rather than by the work.
 
+The same comparison answers the queue's other question. Often enough the source
+card is not ambiguous at all and the two local candidates are one work the
+catalogue imported twice, in which case no choice between them is the right
+one and the pair itself is what has to be fixed.
+
 The weights come from measuring the catalogue rather than from taste: over
 ~5000 confirmed source-to-title pairs the description separates strongly
 (median trigram overlap 0.71 against 0.01 for pairs known to be different),
@@ -238,6 +243,53 @@ def score_match(snapshot: dict, title: Title) -> MatchScore:
         score += STATUS_AGREE
 
     return MatchScore(title_id=title.id, score=min(1.0, max(0.0, score)), signals=signals)
+
+
+def title_snapshot(title: Title) -> dict:
+    """A local title in the shape the matcher reads a source card in.
+
+    So that two catalogue rows can be weighed against each other with the same
+    rules that weigh a source against a row -- the question is the same one.
+    """
+    names = [title.title, *(title.localized_titles or {}).values()]
+    for alternative in title.alt_titles or []:
+        names.extend(alternative.values() if isinstance(alternative, dict) else [alternative])
+    return {
+        "title": title.title,
+        "alt_titles": [name for name in names if isinstance(name, str) and name],
+        "authors": [author.name for author in title.authors],
+        "description": title.description,
+        "genres": [genre.name for genre in title.genres],
+        "status": title.status,
+    }
+
+
+def same_work(left: Title, right: Title) -> MatchScore | None:
+    """Whether two catalogue rows are one work that was imported twice.
+
+    Sharing a name proves nothing here: a shared name is what put both rows in
+    front of an administrator in the first place, and half the queue is genuine
+    namesakes. Nor does sharing an author, who wrote a dozen other books that
+    are also in the catalogue -- measured against the real queue, a name plus an
+    author proposed merging Fairy Tail into Fairy Megane, and a work into the
+    anthology that reprinted it.
+
+    What is left is one fact doing the work: the two rows tell the same story in
+    the same words. A summary is the field a re-import copies verbatim from the
+    page it was imported from, and the field a namesake never shares -- across
+    the live queue it is what separates the fan-coloured second copy of a work
+    from the other book by its author.
+
+    Deliberately silent about the pair nobody can settle from the two rows
+    alone. A row with a name and no other fact is as much a namesake as a
+    duplicate, and guessing would propose destroying a work to save a lookup.
+    """
+    match = score_match(title_snapshot(left), right)
+    if match.signals["name"] == "none" or match.signals["description"] != "match":
+        return None
+    if match.signals["authors"] == "differ":
+        return None
+    return match
 
 
 def rank_matches(snapshot: dict, titles) -> list[MatchScore]:

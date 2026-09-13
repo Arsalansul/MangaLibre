@@ -273,6 +273,11 @@ export async function resolveAmbiguousGroup(candidateIds: number[], action: "lin
   return data as { resolved: number[]; failed: { id: number; source_key: string; detail: string }[]; title_id: number | null };
 }
 
+export async function mergeTitles(keepId: number, dropId: number) {
+  const { data } = await api.post("/api/admin/titles/merge", { keep_id: keepId, drop_id: dropId });
+  return data as { kept: number; dropped: number; chapters_folded: number; queue_settled: number };
+}
+
 export async function fetchExternalSearchSources(): Promise<ExternalSearchSource[]> {
   const { data } = await api.get<{ items: ExternalSearchSource[] }>("/api/search/sources");
   return data.items;

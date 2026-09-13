@@ -48,6 +48,14 @@
 .mapped { margin: 0; color: var(--muted-foreground); font-size: .72rem; overflow-wrap: anywhere; }
 .taken { display: flex; align-items: center; gap: 5px; margin: 0; color: #c96a6a; font-size: .72rem; }
 .taken svg { width: 12px; flex: none; }
+/* Two of the group's own candidates that are one work imported twice. It sits
+   above the candidates because it says the question below it is unanswerable
+   as asked, and it is the only action on this page that destroys a row. */
+.duplicate { display: grid; grid-template-columns: 18px 1fr auto; gap: 12px; align-items: start; padding: 12px; border: 1px solid #b08b4f; border-radius: 5px; background: color-mix(in srgb, #b08b4f 7%, transparent); }
+.duplicate > svg { width: 18px; margin-top: 2px; color: #b08b4f; }
+.duplicateBody { display: grid; gap: 6px; min-width: 0; }
+.duplicateBody strong { font-weight: 500; }
+.duplicateBody p { margin: 0; color: var(--muted-foreground); font-size: .8rem; line-height: 1.5; }
 /* Why the matcher ranked this one where it did, so the ranking can be argued
    with rather than merely obeyed. */
 .signals { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 0; padding: 0; list-style: none; }
@@ -60,6 +68,7 @@
 .match a { display: inline-flex; align-items: center; gap: 4px; color: var(--muted-foreground); font-size: .76rem; }
 .match a svg { width: 12px; }
 .matches button, .actions button, .pagination button { min-height: 40px; padding: 0 13px; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: var(--foreground); cursor: pointer; }
+.duplicate button { border-color: #b08b4f; color: #b08b4f; white-space: nowrap; }
 .actions { grid-area: actions; display: flex; flex-direction: column; gap: 9px; }
 .actions button { display: inline-flex; align-items: center; gap: 7px; justify-content: center; white-space: nowrap; }
 .actions svg, .pagination svg { width: 15px; }
@@ -71,4 +80,4 @@
 .empty h2 { margin: 14px 0 6px; color: var(--foreground); font-family: Georgia, serif; font-weight: 500; }
 .empty p { margin: 0; }
 @media (max-width: 900px) { .row { grid-template-columns: 1fr; grid-template-areas: "work" "sources" "matches" "actions"; gap: 20px; } .actions { flex-direction: row; } }
-@media (max-width: 620px) { .match { grid-template-columns: 46px 1fr; } .match > button { grid-column: 2; justify-self: start; } .page { width: min(100% - 24px, 560px); padding-top: 32px; } .heading { align-items: flex-start; } .count { display: none; } .toolbar { align-items: stretch; flex-direction: column; } .matches form { grid-template-columns: 1fr; } .actions { flex-direction: column; } }
+@media (max-width: 620px) { .match, .duplicate { grid-template-columns: 46px 1fr; } .duplicate > button { grid-column: 2; justify-self: start; } .match > button { grid-column: 2; justify-self: start; } .page { width: min(100% - 24px, 560px); padding-top: 32px; } .heading { align-items: flex-start; } .count { display: none; } .toolbar { align-items: stretch; flex-direction: column; } .matches form { grid-template-columns: 1fr; } .actions { flex-direction: column; } }

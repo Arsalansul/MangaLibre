@@ -9,7 +9,8 @@ from sqlalchemy.orm import selectinload
 from app.database.session import async_session, get_db
 from app.core.auth import get_current_admin, get_current_user
 from app.models.models import (
-    LogicalChapter, MwxCatalogCandidate, SourceTitleMapping, Team, TeamMember, Title, User,
+    LogicalChapter, MwxCatalogCandidate, SourceTitleMapping, Team, TeamMember, Title,
+    TitleRelation, User,
 )
 from app.core.team_auth import load_team
 from app.schemas.schemas import TeamCreateRequest, TeamMemberRequest, TeamPublic
@@ -18,6 +19,8 @@ from app.services.chapter_providers import TitleSearchProvider, chapter_provider
 from app.core.config import get_settings
 from app.services.cover_urls import public_cover_url
 from app.services.mwx_catalog import import_mwx_title
+from app.services.title_match import same_work
+from app.services.title_merge import merge_titles
 
 router = APIRouter()
 settings = get_settings()
@@ -113,6 +116,44 @@ def _candidate_summary(row: MwxCatalogCandidate) -> dict:
     }
 
 
+def _duplicate_pairs(titles: list[Title], chapters: dict[int, int],
+                     mapped: dict[int, dict], related: dict[int, set[str]]) -> list[dict]:
+    """Which of a group's candidates are themselves one work imported twice.
+
+    The queue asks an administrator to choose between local titles, and often
+    there is nothing to choose: the catalogue holds the same manga twice because
+    two sources spelled it differently, and every answer to the question as
+    asked is wrong. Saying so is worth more than ranking them.
+
+    A pair the catalogue already files as related works is never proposed. A
+    sequel shares its predecessor's summary, its author and often its name, so
+    it reads to the matcher exactly like a re-import -- and this is the one
+    place the catalogue holds an answer of its own: it was told these are two
+    works. Measured against the live queue that single rule is what separates
+    Superior from Superior Cross, and Count Cain from Godchild.
+
+    Which row survives is not a matter of taste. The one carrying chapters
+    readers are part way through, and the mappings that keep them arriving, is
+    the one the site has been serving; the other is the copy.
+    """
+    def substance(title: Title) -> tuple:
+        return (-chapters.get(title.id, 0), -len(mapped.get(title.id, {})), title.id)
+
+    pairs = []
+    for index, left in enumerate(titles):
+        for right in titles[index + 1:]:
+            if (right.mangadex_id in related.get(left.id, set())
+                    or left.mangadex_id in related.get(right.id, set())):
+                continue
+            match = same_work(left, right) or same_work(right, left)
+            if match is None:
+                continue
+            keep, drop = sorted((left, right), key=substance)
+            pairs.append({"keep": keep.id, "drop": drop.id,
+                          "score": round(match.score, 3), "signals": match.signals})
+    return pairs
+
+
 def _group_key_column():
     """What files a candidate under its work, with a fallback that groups nothing.
 
@@ -162,10 +203,11 @@ async def list_ambiguous_mwx(
     wanted = {title_id for ids in candidate_matches.values() for title_id in ids}
     # Only the titles this page argues about. The queue used to read every
     # title in the database to draw twenty-five rows.
-    by_id, chapters, mapped = {}, {}, {}
+    by_id, chapters, mapped, related = {}, {}, {}, {}
     if wanted:
         by_id = {title.id: title for title in (await db.execute(
-            select(Title).where(Title.id.in_(wanted)).options(selectinload(Title.authors))
+            select(Title).where(Title.id.in_(wanted))
+            .options(selectinload(Title.authors), selectinload(Title.genres))
         )).scalars().all()}
         chapters = dict((await db.execute(
             select(LogicalChapter.title_id, func.count())
@@ -177,6 +219,11 @@ async def list_ambiguous_mwx(
             .where(SourceTitleMapping.title_id.in_(wanted))
         )).all():
             mapped.setdefault(title_id, {})[source_key] = source_title_id
+        for title_id, related_id in (await db.execute(
+            select(TitleRelation.title_id, TitleRelation.related_mangadex_id)
+            .where(TitleRelation.title_id.in_(wanted))
+        )).all():
+            related.setdefault(title_id, set()).add(related_id)
     members: dict[str, list[MwxCatalogCandidate]] = {key: [] for key in keys}
     for row in rows:
         members.setdefault(row.group_key or f"row-{row.id}", []).append(row)
@@ -207,6 +254,8 @@ async def list_ambiguous_mwx(
                                chapters.get(title_id, 0), mapped.get(title_id, {}))
                 for title_id in ranked
             ],
+            "duplicates": _duplicate_pairs(
+                [by_id[title_id] for title_id in ranked], chapters, mapped, related),
         })
     return {**empty, "items": items}
 
@@ -320,6 +369,74 @@ async def resolve_ambiguous_mwx_group(
             title_id, action = result["title_id"], "link"
             background_tasks.add_task(_sync_resolved_mwx_title, result["title_id"], source_key)
     return {"resolved": resolved, "failed": failed, "title_id": title_id}
+
+
+class TitleMergeRequest(BaseModel):
+    """Which of two catalogue rows survives, and which is folded into it."""
+
+    keep_id: int = Field(ge=1)
+    drop_id: int = Field(ge=1)
+
+
+async def _settle_queue_after_merge(db: AsyncSession, keep_id: int, drop_id: int) -> int:
+    """Answer the queue questions the merge just made answerable.
+
+    A card that could not choose between two rows has nothing left to choose
+    between once they are one row. Rewriting the evidence rather than leaving a
+    dropped id inside it is what takes the group off the page, and a card left
+    with a single candidate goes back to the import pass, which is the one place
+    that also writes the mapping, the genres and the authors.
+    """
+    settled = 0
+    rows = (await db.execute(select(MwxCatalogCandidate).where(
+        MwxCatalogCandidate.state == "ambiguous"))).scalars().all()
+    for row in rows:
+        ids = _candidate_match_ids(row)
+        if drop_id not in ids:
+            continue
+        ids = list(dict.fromkeys(keep_id if value == drop_id else value for value in ids))
+        if len(ids) < 2:
+            row.state, row.error, row.match_ids, row.match_scores = "pending", None, None, None
+            settled += 1
+            continue
+        # The surviving row keeps the better of the two scores it was given:
+        # it now holds the metadata that earned either of them.
+        best: dict[int, dict] = {}
+        for entry in row.match_scores or []:
+            title_id = keep_id if entry.get("title_id") == drop_id else entry.get("title_id")
+            if (entry.get("score") or 0) > (best.get(title_id, {}).get("score") or -1):
+                best[title_id] = {**entry, "title_id": title_id}
+        row.match_ids = ids
+        row.match_scores = [best[title_id] for title_id in ids if title_id in best] or None
+    return settled
+
+
+@router.post("/titles/merge")
+async def merge_duplicate_titles(
+    payload: TitleMergeRequest,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Fold one catalogue row into another when they turned out to be one work.
+
+    Everything attached to the dropped row moves first and the row goes last, in
+    one transaction: a half-merged title is worse than either of the two it came
+    from. The queue is settled in the same transaction for the same reason.
+    """
+    try:
+        report = await merge_titles(db, payload.keep_id, payload.drop_id)
+        report["queue_settled"] = await _settle_queue_after_merge(
+            db, payload.keep_id, payload.drop_id)
+    except ValueError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc))
+    except LookupError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc))
+    await db.commit()
+    logger.info("Merged title %s into %s by admin %s",
+                payload.drop_id, payload.keep_id, current_user.id)
+    return report
 
 
 class SourceMappingRequest(BaseModel):
