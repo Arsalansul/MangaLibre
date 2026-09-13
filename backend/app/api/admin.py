@@ -19,7 +19,7 @@ from app.services.chapter_providers import TitleSearchProvider, chapter_provider
 from app.core.config import get_settings
 from app.services.cover_urls import public_cover_url
 from app.services.mwx_catalog import import_mwx_title
-from app.services.title_match import same_work
+from app.services.title_match import same_work, score_match
 from app.services.title_merge import merge_titles
 
 router = APIRouter()
@@ -232,11 +232,23 @@ async def list_ambiguous_mwx(
         group = members.get(key) or []
         if not group:
             continue
+        # Scored here rather than read back off the row. What the row stores is
+        # a comparison made on the day the card was queued, and the local
+        # titles have moved since: another source supplying the author that was
+        # missing turns "authors differ" into agreement, and showing an
+        # administrator a verdict the catalogue no longer holds is worse than
+        # showing none. Only the card's own metadata cannot be refreshed --
+        # re-reading the source page to draw a queue row is a request per row --
+        # so the stored ranking stands for rows that kept no snapshot.
+        #
         # Sources disagree about how much they know, so a title keeps the best
         # score any card in the group gave it.
         best: dict[int, dict] = {}
         for row in group:
-            for entry in row.match_scores or []:
+            entries = ([score_match(row.metadata_snapshot, by_id[title_id]).as_dict()
+                        for title_id in candidate_matches[row.id] if title_id in by_id]
+                       if row.metadata_snapshot else (row.match_scores or []))
+            for entry in entries:
                 title_id = entry.get("title_id")
                 if title_id in by_id and (entry.get("score") or 0) > (best.get(title_id, {}).get("score") or -1):
                     best[title_id] = entry

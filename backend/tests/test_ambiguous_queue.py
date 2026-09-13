@@ -95,25 +95,22 @@ async def test_one_work_carried_by_three_sites_is_one_question():
 
 @pytest.mark.asyncio
 async def test_matches_are_ordered_by_the_best_score_any_card_gave_them():
+    # Two sites carrying one work know different amounts about it. The site
+    # that named the author settles which local row is meant, and that answer
+    # belongs to the whole group rather than to the card that produced it.
     db = await _session()
     admin = await _admin(db)
-    weak, strong = await _title(db, "Hero"), await _title(db, "Hero", year=2020)
+    weak, strong = await _title(db, "Hero"), await _title(db, "Hero", author="Oda", year=2020)
     db.add_all([
-        _card("mwx-a", "Hero", [weak.id, strong.id], [
-            {"title_id": weak.id, "score": 0.45, "signals": {"name": "exact"}},
-            {"title_id": strong.id, "score": 0.40, "signals": {"name": "exact"}},
-        ]),
-        _card("mwx-b", "Hero", [weak.id, strong.id], [
-            {"title_id": strong.id, "score": 0.66, "signals": {"name": "exact", "authors": "match"}},
-            {"title_id": weak.id, "score": 0.45, "signals": {"name": "exact"}},
-        ]),
+        _card("mwx-a", "Hero", [weak.id, strong.id]),
+        _card("mwx-b", "Hero", [weak.id, strong.id], authors=["Oda"]),
     ])
     await db.commit()
 
     matches = (await _queue(db, admin))["items"][0]["matches"]
     assert [match["id"] for match in matches] == [strong.id, weak.id]
-    assert matches[0]["score"] == 0.66
     assert matches[0]["signals"]["authors"] == "match"
+    assert matches[0]["score"] > matches[1]["score"]
 
 
 @pytest.mark.asyncio
@@ -245,6 +242,35 @@ async def test_a_decision_about_cards_that_are_already_answered_is_refused():
             AmbiguousBulkRequest(action="skip", candidate_ids=[card.id]),
             BackgroundTasks(), current_user=admin, db=db)
     assert raised.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_verdict_the_catalogue_has_outgrown_is_not_shown():
+    # The row was queued when the local title named only its artist, so the
+    # card's author read as a conflict. Another source has since supplied the
+    # writer. The question is still open, but the reason recorded against it is
+    # no longer true, and an administrator must see the catalogue as it is.
+    db = await _session()
+    admin = await _admin(db)
+    theirs = await _title(db, "Our Time", author="Leewol")
+    ours = await _title(db, "Our Time", author="Kon Tarou", year=1984)
+    db.add(_card("mwx-a", "Our Time", [theirs.id, ours.id], [
+        {"title_id": theirs.id, "score": 0.2, "signals": {"name": "weak", "authors": "differ"}},
+        {"title_id": ours.id, "score": 0.0, "signals": {"name": "weak", "authors": "differ"}},
+    ], authors=["Seaweed Candy"]))
+    await db.commit()
+
+    person = Author(name="Seaweed Candy (해초맛사탕)")
+    db.add(person)
+    await db.flush()
+    db.add(TitleAuthor(title_id=theirs.id, author_id=person.id))
+    await db.commit()
+
+    matches = (await _queue(db, admin))["items"][0]["matches"]
+    assert [match["id"] for match in matches] == [theirs.id, ours.id]
+    assert matches[0]["signals"]["authors"] == "match"
+    assert matches[0]["score"] > 0.2
+    assert matches[1]["signals"]["authors"] == "differ"
 
 
 @pytest.mark.asyncio
