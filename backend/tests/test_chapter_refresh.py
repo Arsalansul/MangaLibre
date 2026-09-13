@@ -172,70 +172,23 @@ async def test_saved_chapters_are_served_without_waiting_for_the_provider():
 
 
 @pytest.mark.asyncio
-async def test_an_empty_list_is_the_one_answer_worth_waiting_for():
-    """Nothing stored is not an answer, so this request pays for the round trip."""
+async def test_an_empty_list_is_served_while_refresh_runs_in_background():
+    """A first visit renders immediately instead of waiting on external sites."""
     db = _mock_db()
     title = SimpleNamespace(id=7, mangadex_id="manga-1")
-    fetched = SimpleNamespace(chapter_number="1")
-    db.execute.side_effect = [
-        _Result(scalar=title),
-        _Result(rows=[]), _Result(rows=[]),
-        # The MWX refresh looks up which of those sources carry this title.
-        _Result(rows=[]),
-        _Result(rows=[]), _Result(rows=[fetched]),
-    ]
+    db.execute.side_effect = [_Result(scalar=title), _Result(rows=[]), _Result(rows=[])]
     tasks = BackgroundTasks()
 
-    with patch("app.api.catalog.SyncService") as service_cls, patch(
-        "app.api.catalog.redis_lock_manager.claim", AsyncMock(return_value=True)
-    ):
+    with patch("app.api.catalog.SyncService") as service_cls:
         service_cls.return_value.sync_title_chapters = AsyncMock(return_value=1)
         result = await get_title_chapters(7, tasks, db)
 
-    assert result == [fetched]
-    service_cls.return_value.sync_title_chapters.assert_awaited_once_with(7)
-    assert tasks.tasks == []
-
-
-@pytest.mark.asyncio
-async def test_a_failed_refresh_still_answers_with_what_is_stored():
-    db = _mock_db()
-    title = SimpleNamespace(id=7, mangadex_id="manga-1")
-    db.execute.side_effect = [
-        _Result(scalar=title),
-        _Result(rows=[]), _Result(rows=[]),
-        _Result(rows=[]),
-        _Result(rows=[]), _Result(rows=[]),
-    ]
-
-    with patch("app.api.catalog.SyncService") as service_cls, patch(
-        "app.api.catalog.redis_lock_manager.claim", AsyncMock(return_value=True)
-    ):
-        service_cls.return_value.sync_title_chapters = AsyncMock(side_effect=RuntimeError("offline"))
-        result = await get_title_chapters(7, BackgroundTasks(), db)
-
     assert result == []
-    db.rollback.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_a_refresh_already_taken_this_interval_is_not_repeated():
-    """One reader's visit refreshes; the next hundred within the window do not."""
-    db = _mock_db()
-    title = SimpleNamespace(id=7, mangadex_id="manga-1")
-    db.execute.side_effect = [
-        _Result(scalar=title),
-        _Result(rows=[]), _Result(rows=[]),
-        _Result(rows=[]), _Result(rows=[]),
-    ]
-
-    with patch("app.api.catalog.SyncService") as service_cls, patch(
-        "app.api.catalog.redis_lock_manager.claim", AsyncMock(return_value=False)
-    ):
-        service_cls.return_value.sync_title_chapters = AsyncMock(return_value=0)
-        await get_title_chapters(7, BackgroundTasks(), db)
-
     service_cls.return_value.sync_title_chapters.assert_not_awaited()
+    assert [task.func for task in tasks.tasks] == [
+        _refresh_chapters_in_background,
+        _refresh_mwx_chapters_in_background,
+    ]
 
 
 @pytest.mark.asyncio

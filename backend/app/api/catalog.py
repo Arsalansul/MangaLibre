@@ -607,23 +607,12 @@ async def get_title_chapters(
         for_chapter=for_chapter,
         source=source,
     )
-    if chapters:
-        background_tasks.add_task(_refresh_chapters_in_background, title_id)
-        background_tasks.add_task(_refresh_mwx_chapters_in_background, title_id)
-        return chapters
-
-    # An empty list is not an answer, so here the wait buys the reader something:
-    # this is a title nobody has synced yet, and it is the one case where the
-    # provider round trip is the difference between a page and a blank page.
-    await _refresh_chapters(title_id, db)
-    await _refresh_mwx_chapters(title_id, db)
-    return await stored_title_chapters(
-        db,
-        title_id,
-        language=language,
-        for_chapter=for_chapter,
-        source=source,
-    )
+    # External providers never belong on the page-rendering path, including the
+    # first visit when nothing is stored yet. The client polls source state and
+    # refetches this list as soon as the background import changes its counts.
+    background_tasks.add_task(_refresh_chapters_in_background, title_id)
+    background_tasks.add_task(_refresh_mwx_chapters_in_background, title_id)
+    return chapters
 
 
 @router.get(
