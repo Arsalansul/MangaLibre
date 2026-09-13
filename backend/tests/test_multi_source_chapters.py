@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -18,6 +20,17 @@ from app.services.chapter_providers import (
     SourceChapter,
 )
 from app.services.sync_service import SyncService
+
+
+def test_chapter_sort_uses_dotted_sequence_components():
+    from app.services.chapter_listing import chapter_sort_key
+
+    chapters = [SimpleNamespace(chapter_number=number) for number in (
+        "315.10", "315.1", "316", "315.9", "315.2",
+    )]
+    assert [chapter.chapter_number for chapter in sorted(chapters, key=chapter_sort_key)] == [
+        "315.1", "315.2", "315.9", "315.10", "316",
+    ]
 
 
 class _Provider:

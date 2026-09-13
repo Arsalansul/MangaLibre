@@ -83,12 +83,15 @@ def redirect_url(release: SourceRelease, capabilities: ProviderCapabilities) -> 
 
 
 def chapter_sort_key(chapter: Union[ChapterResponse, Chapter]):
-    """Numeric order: 1, 2, 10, 100 вЂ” and anything unnumbered last."""
+    """Natural chapter order: 315.1, 315.2, ..., 315.9, 315.10."""
     number = (chapter.chapter_number or "").strip()
-    match = re.match(r"^(\d+)", number)
+    match = re.fullmatch(r"(\d+(?:\.\d+)*)", number)
     if match:
-        return (0, int(match.group(1)), number)
-    return (1, 0, number)
+        return (0, tuple(int(part) for part in match.group(1).split(".")), number)
+    prefix = re.match(r"^(\d+)", number)
+    if prefix:
+        return (0, (int(prefix.group(1)),), number)
+    return (1, (0,), number)
 
 
 async def stored_title_chapters(

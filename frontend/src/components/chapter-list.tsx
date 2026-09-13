@@ -27,13 +27,8 @@ type ViewMode = "list" | "grid";
 type SortDirection = "asc" | "desc";
 
 const compareChapters = (left: Chapter, right: Chapter) => {
-  const leftNumber = Number.parseFloat(left.chapter_number);
-  const rightNumber = Number.parseFloat(right.chapter_number);
-  const leftIsNumber = Number.isFinite(leftNumber);
-  const rightIsNumber = Number.isFinite(rightNumber);
-
-  if (leftIsNumber && rightIsNumber && leftNumber !== rightNumber) return leftNumber - rightNumber;
-  if (leftIsNumber !== rightIsNumber) return leftIsNumber ? -1 : 1;
+  // Chapter suffixes are sequence components on sources such as MangaKatana:
+  // 315.10 follows 315.9; treating the value as a decimal puts it by 315.1.
   const byNumber = left.chapter_number.localeCompare(right.chapter_number, undefined, { numeric: true });
   return byNumber || left.language.localeCompare(right.language);
 };
