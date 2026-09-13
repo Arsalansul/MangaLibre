@@ -40,6 +40,14 @@
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 .summary { margin: 0; color: var(--muted-foreground); font-size: .8rem; line-height: 1.5; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .alt { margin: 0; color: var(--muted-foreground); font-size: .76rem; overflow-wrap: anywhere; }
+/* The page the card was read from: the evidence the snapshot could not keep. */
+.origin { display: inline-flex; align-items: baseline; gap: 5px; margin-top: 8px; color: var(--muted-foreground); font-size: .72rem; overflow-wrap: anywhere; }
+.origin svg { width: 11px; flex: none; align-self: center; }
+/* Which sources already deliver this local work, and which of them would
+   refuse the link because they already point at another page of it. */
+.mapped { margin: 0; color: var(--muted-foreground); font-size: .72rem; overflow-wrap: anywhere; }
+.taken { display: flex; align-items: center; gap: 5px; margin: 0; color: #c96a6a; font-size: .72rem; }
+.taken svg { width: 12px; flex: none; }
 /* Why the matcher ranked this one where it did, so the ranking can be argued
    with rather than merely obeyed. */
 .signals { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 0; padding: 0; list-style: none; }

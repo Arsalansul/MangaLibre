@@ -8,7 +8,9 @@ from sqlalchemy.orm import selectinload
 
 from app.database.session import async_session, get_db
 from app.core.auth import get_current_admin, get_current_user
-from app.models.models import MwxCatalogCandidate, SourceTitleMapping, Team, TeamMember, Title, User
+from app.models.models import (
+    LogicalChapter, MwxCatalogCandidate, SourceTitleMapping, Team, TeamMember, Title, User,
+)
 from app.core.team_auth import load_team
 from app.schemas.schemas import TeamCreateRequest, TeamMemberRequest, TeamPublic
 from app.services.sync_service import SyncService
@@ -72,7 +74,7 @@ def _candidate_match_ids(row: MwxCatalogCandidate) -> list[int]:
     return []
 
 
-def _match_summary(title: Title, score: dict | None) -> dict:
+def _match_summary(title: Title, score: dict | None, chapters: int, mapped: dict[str, str]) -> dict:
     """One side of the comparison: what separates this title from the others."""
     return {
         "id": title.id, "title": title.title,
@@ -85,6 +87,12 @@ def _match_summary(title: Title, score: dict | None) -> dict:
         # Absent on rows queued before the matcher scored anything.
         "score": (score or {}).get("score"),
         "signals": (score or {}).get("signals"),
+        # How much of the work is already here, and which sources already
+        # deliver it. Two titles sharing a name are rarely equally filled in,
+        # and a source already mapped elsewhere cannot be mapped here at all --
+        # better to say so than to let the click come back a conflict.
+        "chapters": chapters,
+        "mapped_sources": mapped,
     }
 
 
@@ -154,11 +162,21 @@ async def list_ambiguous_mwx(
     wanted = {title_id for ids in candidate_matches.values() for title_id in ids}
     # Only the titles this page argues about. The queue used to read every
     # title in the database to draw twenty-five rows.
-    by_id = {}
+    by_id, chapters, mapped = {}, {}, {}
     if wanted:
         by_id = {title.id: title for title in (await db.execute(
             select(Title).where(Title.id.in_(wanted)).options(selectinload(Title.authors))
         )).scalars().all()}
+        chapters = dict((await db.execute(
+            select(LogicalChapter.title_id, func.count())
+            .where(LogicalChapter.title_id.in_(wanted)).group_by(LogicalChapter.title_id)
+        )).all())
+        for title_id, source_key, source_title_id in (await db.execute(
+            select(SourceTitleMapping.title_id, SourceTitleMapping.source_key,
+                   SourceTitleMapping.source_title_id)
+            .where(SourceTitleMapping.title_id.in_(wanted))
+        )).all():
+            mapped.setdefault(title_id, {})[source_key] = source_title_id
     members: dict[str, list[MwxCatalogCandidate]] = {key: [] for key in keys}
     for row in rows:
         members.setdefault(row.group_key or f"row-{row.id}", []).append(row)
@@ -184,7 +202,11 @@ async def list_ambiguous_mwx(
             "key": key,
             "title": first.get("title") or group[0].catalog_title,
             "sources": [_candidate_summary(row) for row in group],
-            "matches": [_match_summary(by_id[title_id], best.get(title_id)) for title_id in ranked],
+            "matches": [
+                _match_summary(by_id[title_id], best.get(title_id),
+                               chapters.get(title_id, 0), mapped.get(title_id, {}))
+                for title_id in ranked
+            ],
         })
     return {**empty, "items": items}
 

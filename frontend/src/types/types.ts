@@ -254,6 +254,8 @@ export interface AmbiguousTitleMatch {
   description: string | null;
   score: number | null;
   signals: Record<string, string> | null;
+  chapters: number;
+  mapped_sources: Record<string, string>;
 }
 export interface AmbiguousMwxCandidate {
   id: number;

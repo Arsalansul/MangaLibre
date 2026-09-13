@@ -17,7 +17,8 @@ from app.api.admin import (
     resolve_ambiguous_mwx_group,
 )
 from app.models.models import (
-    Author, Base, MwxCatalogCandidate, SourceTitleMapping, Title, TitleAuthor, User,
+    Author, Base, LogicalChapter, MwxCatalogCandidate, SourceTitleMapping, Title,
+    TitleAuthor, User,
 )
 from app.services.title_match import group_key_for
 
@@ -105,6 +106,29 @@ async def test_matches_are_ordered_by_the_best_score_any_card_gave_them():
     assert [match["id"] for match in matches] == [strong.id, weak.id]
     assert matches[0]["score"] == 0.66
     assert matches[0]["signals"]["authors"] == "match"
+
+
+@pytest.mark.asyncio
+async def test_a_match_carries_what_is_already_attached_to_it():
+    # Two works with one name are told apart by what the library already holds
+    # and by which sites already deliver them -- neither of which the matcher
+    # scores, and both of which decide the case on sight.
+    db = await _session()
+    admin = await _admin(db)
+    full, bare = await _title(db, "Hero"), await _title(db, "Hero", year=2020)
+    db.add_all([LogicalChapter(title_id=full.id, chapter_number=str(number))
+                for number in range(1, 4)])
+    db.add(SourceTitleMapping(title_id=full.id, source_key="mwx-a",
+                              source_title_id="https://a.example/other", confirmed=True))
+    db.add(_card("mwx-a", "Hero", [full.id, bare.id]))
+    await db.commit()
+
+    matches = {match["id"]: match for match in (await _queue(db, admin))["items"][0]["matches"]}
+    assert matches[full.id]["chapters"] == 3 and matches[bare.id]["chapters"] == 0
+    # The card's own source already points that title at another page, so this
+    # link cannot be made and the queue says so before it is attempted.
+    assert matches[full.id]["mapped_sources"] == {"mwx-a": "https://a.example/other"}
+    assert matches[bare.id]["mapped_sources"] == {}
 
 
 @pytest.mark.asyncio

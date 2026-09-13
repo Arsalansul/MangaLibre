@@ -25,14 +25,24 @@ const SIGNAL_VERDICTS: Record<string, string> = {
 };
 const AGREEING = new Set(["exact", "partial", "match"]);
 
+// Sources are identified by the address of their own page, so the card can
+// link straight back to what it was read from -- the fastest way to settle a
+// case the stored metadata cannot.
+const readable = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+
 // The decision is "same work or not", and it is made by comparing the few
 // facts that differ between two works with the same name. Anything absent is
 // shown as absent: a missing author on one side is itself an argument.
-function Facts({ authors, year, status }: { authors: string[]; year?: number | null; status: string | null }) {
+function Facts({ authors, year, status, chapters }: {
+  authors: string[]; year?: number | null; status: string | null; chapters?: number;
+}) {
   const entries: [string, string][] = [
     ["Автор", authors.length ? authors.join(", ") : "—"],
     ...(year !== undefined ? [["Год", year ? String(year) : "—"] as [string, string]] : []),
     ["Статус", status ? STATUS_LABELS[status] || status : "—"],
+    // How full the local card already is. Of two works sharing a name the one
+    // that is already being read is almost always the one a source means.
+    ...(chapters !== undefined ? [["Глав", String(chapters)] as [string, string]] : []),
   ];
   return <dl className={styles.facts}>
     {entries.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
@@ -123,7 +133,11 @@ export default function AmbiguousAdminPage() {
       <Facts authors={source.authors} status={source.status} />
       {source.alt_titles.length > 1 && <p className={styles.alt}>{source.alt_titles.slice(1).join(" · ")}</p>}
       {source.description && <p className={styles.summary}>{source.description}</p>}
-      <small>{source.source_title_id}</small>
+      {source.source_title_id.startsWith("http")
+        ? <a className={styles.origin} href={source.source_title_id} target="_blank" rel="noreferrer">
+            {readable(source.source_title_id)}<ExternalLink aria-hidden="true" />
+          </a>
+        : <small>{source.source_title_id}</small>}
     </div>
     {group.sources.length > 1 && <label className={styles.pick}>
       <input type="checkbox" checked={!excluded[source.id]}
@@ -132,15 +146,28 @@ export default function AmbiguousAdminPage() {
     </label>}
   </div>;
 
-  const renderMatch = (group: AmbiguousGroup, match: AmbiguousTitleMatch) => <div className={styles.match} key={match.id}>
+  const renderMatch = (group: AmbiguousGroup, match: AmbiguousTitleMatch) => {
+    const mapped = Object.keys(match.mapped_sources).sort();
+    // The same source cannot deliver two different pages for one local work,
+    // so a card whose source already points elsewhere is a link that will be
+    // refused. Say it here rather than after the click.
+    const taken = chosen(group).filter((source) =>
+      match.mapped_sources[source.source_key]
+      && match.mapped_sources[source.source_key] !== source.source_title_id);
+    return <div className={styles.match} key={match.id}>
     {match.cover_image ? <img src={match.cover_image} alt="" /> : <div className={styles.cover} />}
     <div className={styles.matchBody}>
       <div className={styles.matchHead}>
         <strong>{match.title}</strong>
         <Link href={`/title/${match.id}`} target="_blank">#{match.id}<ExternalLink aria-hidden="true" /></Link>
       </div>
-      <Facts authors={match.authors} year={match.year} status={match.status} />
+      <Facts authors={match.authors} year={match.year} status={match.status} chapters={match.chapters} />
       {match.signals && <Signals signals={match.signals} />}
+      {mapped.length > 0 && <p className={styles.mapped}>уже привязан: {mapped.join(" · ")}</p>}
+      {taken.length > 0 && <p className={styles.taken}>
+        <AlertTriangle aria-hidden="true" />
+        {taken.map((source) => source.source_key).join(", ")} ведёт у него на другую страницу
+      </p>}
       {match.description && <p className={styles.summary}>{match.description}</p>}
     </div>
     <div className={styles.verdict}>
@@ -148,6 +175,7 @@ export default function AmbiguousAdminPage() {
       <button disabled={busy === group.key} onClick={() => void resolve(group, "link", match.id)}>Привязать</button>
     </div>
   </div>;
+  };
 
   return <main className={styles.page}>
     <header className={styles.heading}>
