@@ -69,7 +69,10 @@ async def run(refetch_blind: bool) -> None:
 
         ranked_count = resolved = decided = blind = 0
         for row in rows:
-            ids = by_row[row.id]
+            # Ids the catalogue no longer has are not candidates. Merging two
+            # duplicate rows into one is exactly what ends a dispute, and the
+            # queue has to notice that rather than keep offering a deleted id.
+            ids = [title_id for title_id in by_row[row.id] if title_id in scorable]
             row.group_key = group_key_for(row.metadata_snapshot, row.catalog_title)
             # A row the current rules no longer find ambiguous was queued by the
             # old ones. Hand it back to the import pass rather than asking an
@@ -85,8 +88,7 @@ async def run(refetch_blind: bool) -> None:
                 else:
                     row.match_ids = ids
                 continue
-            ranked = rank_matches(row.metadata_snapshot,
-                                  [scorable[title_id] for title_id in ids if title_id in scorable])
+            ranked = rank_matches(row.metadata_snapshot, [scorable[title_id] for title_id in ids])
             if confident_leader(ranked) is not None:
                 # The import pass applies it: it is the one place that also
                 # writes the mapping, the genres and the authors.
