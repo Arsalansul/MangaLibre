@@ -7,6 +7,10 @@ actually separate them -- author, description, genres, status -- so the same
 pair arrives ranked, with the reason attached, and the cases where one
 candidate is far ahead of the rest never reach the queue at all.
 
+What the score must never do is read a contradiction into two sites that are
+merely writing in different alphabets, because a queue entry decided that way
+would be decided by the source's language rather than by the work.
+
 The weights come from measuring the catalogue rather than from taste: over
 ~5000 confirmed source-to-title pairs the description separates strongly
 (median trigram overlap 0.71 against 0.01 for pairs known to be different),
@@ -56,6 +60,32 @@ GENRE_FLOOR = 0.30
 # the case a human should see.
 AUTO_ACCEPT_SCORE = 0.70
 AUTO_ACCEPT_MARGIN = 0.25
+
+# Which alphabet a text is written in. A Russian summary and an English one
+# share no trigrams whatever they say, and "Такаги Ясуо" and "Yasuo Takagi" are
+# one person spelled in two systems. Comparing across systems answers a
+# question that was never asked, so these signals report "no data" instead --
+# which costs the candidate nothing and, more importantly, proves nothing
+# against it.
+_SCRIPTS = (
+    ("cyrillic", re.compile(r"[\u0400-\u04FF]")),
+    ("cjk", re.compile(r"[\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]")),
+    ("latin", re.compile(r"[A-Za-z]")),
+)
+
+
+def dominant_script(value: str | None) -> str | None:
+    """The writing system most of a text is in, or None when it has no letters."""
+    if not value:
+        return None
+    counts = [(len(pattern.findall(value)), name) for name, pattern in _SCRIPTS]
+    found, name = max(counts)
+    return name if found else None
+
+
+def comparable_text(left: str | None, right: str | None) -> bool:
+    """Whether comparing these two texts can mean anything at all."""
+    return dominant_script(left) == dominant_script(right)
 
 
 def normalized_name(value: str) -> str:
@@ -173,10 +203,15 @@ def score_match(snapshot: dict, title: Title) -> MatchScore:
     signals: dict[str, str] = {}
     signals["name"], score = _name_signal(snapshot, title_names(title))
 
-    source_authors = author_keys(snapshot.get("authors"))
-    local_authors = author_keys(author.name for author in title.authors)
+    source_names = snapshot.get("authors") or []
+    local_names = [author.name for author in title.authors]
+    source_authors = author_keys(source_names)
+    local_authors = author_keys(local_names)
     agreed = bool(source_authors & local_authors)
     signals["authors"] = _compared(source_authors, local_authors, agreed)
+    if signals["authors"] == "differ" and not comparable_text(
+            " ".join(source_names), " ".join(local_names)):
+        signals["authors"] = "unknown"
     if signals["authors"] == "match":
         score += AUTHOR_AGREE
     elif signals["authors"] == "differ":
@@ -185,6 +220,8 @@ def score_match(snapshot: dict, title: Title) -> MatchScore:
     overlap = jaccard(_trigrams(snapshot.get("description")), _trigrams(title.description))
     signals["description"] = _compared(
         snapshot.get("description"), title.description, overlap >= DESCRIPTION_FLOOR)
+    if not comparable_text(snapshot.get("description"), title.description):
+        signals["description"] = "unknown"
     if signals["description"] == "match":
         score += DESCRIPTION_WEIGHT * overlap
 

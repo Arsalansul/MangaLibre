@@ -8,6 +8,13 @@ now answer on its own stops waiting for an administrator:
 
     docker compose exec -T backend python -m app.scripts.backfill_ambiguous_matches
 
+Re-scoring is also how a change to the rules reaches rows already queued: a
+question the rules can now answer goes back to the import pass, which is the
+one place that also writes the mapping, the genres and the authors. Because a
+change to the rules is exactly when that is worth checking first, `--dry-run`
+reports what would move without writing anything and `--show N` prints that
+many of the rows it would hand back.
+
 Rows queued before any metadata was kept cannot be scored at all: there is
 nothing to compare but the name that caused the collision, and an administrator
 opening them sees an almost empty card. `--refetch-blind` hands them back to the
@@ -30,7 +37,7 @@ from app.services.title_match import (
 )
 
 
-async def run(refetch_blind: bool) -> None:
+async def run(refetch_blind: bool, dry_run: bool, show: int) -> None:
     async with async_session() as db:
         rows = (await db.execute(select(MwxCatalogCandidate).where(
             MwxCatalogCandidate.state == "ambiguous",
@@ -68,6 +75,7 @@ async def run(refetch_blind: bool) -> None:
             )).scalars()}
 
         ranked_count = resolved = decided = blind = 0
+        samples = []
         for row in rows:
             # Ids the catalogue no longer has are not candidates. Merging two
             # duplicate rows into one is exactly what ends a dispute, and the
@@ -92,14 +100,30 @@ async def run(refetch_blind: bool) -> None:
             if confident_leader(ranked) is not None:
                 # The import pass applies it: it is the one place that also
                 # writes the mapping, the genres and the authors.
+                if len(samples) < show:
+                    samples.append((row, ranked))
                 row.state, row.error, row.match_ids, row.match_scores = "pending", None, None, None
                 decided += 1
                 continue
             row.match_ids = [match.title_id for match in ranked] or ids
             row.match_scores = [match.as_dict() for match in ranked]
             ranked_count += 1
-        await db.commit()
-        print(f"Ranked {ranked_count} candidates, requeued {resolved} no longer ambiguous "
+        for row, ranked in samples:
+            print()
+            print(f"{row.source_key}  {row.catalog_title}")
+            print(f"  {row.source_title_id}")
+            for match in ranked:
+                title = scorable[match.title_id]
+                reasons = ", ".join(f"{name}: {verdict}" for name, verdict in match.signals.items())
+                print(f"  vs #{title.id} {title.title!r}  {match.score:.2f}  ({reasons})")
+        if samples:
+            print()
+        if dry_run:
+            await db.rollback()
+        else:
+            await db.commit()
+        moved = "Would requeue" if dry_run else "Requeued"
+        print(f"Ranked {ranked_count} candidates. {moved} {resolved} no longer ambiguous "
               f"and {decided} the score now decides.")
         print(f"{blind} rows carry no metadata to score"
               + (" and were handed back to the import pass." if refetch_blind
@@ -110,4 +134,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--refetch-blind", action="store_true",
                         help="requeue rows that hold no metadata so the import pass fetches it")
-    asyncio.run(run(parser.parse_args().refetch_blind))
+    parser.add_argument("--dry-run", action="store_true",
+                        help="report what would move without writing anything")
+    parser.add_argument("--show", type=int, default=0, metavar="N",
+                        help="print N of the rows that would go back to the import pass")
+    options = parser.parse_args()
+    asyncio.run(run(options.refetch_blind, options.dry_run, options.show))

@@ -7,7 +7,9 @@ from app.services.title_match import (
     AUTO_ACCEPT_SCORE,
     NAME_EXACT,
     author_index_for,
+    comparable_text,
     confident_leader,
+    dominant_script,
     group_key_for,
     match_local_titles,
     normalized_name,
@@ -31,6 +33,18 @@ def snapshot(names, authors=()):
 def test_author_field_is_split_into_people():
     assert author_names("WATANABE Jun") == ["WATANABE Jun"]
     assert author_names("Story: Oda, Art & Nakamura") == ["Oda", "Nakamura"]
+
+
+def test_what_a_name_carries_in_brackets_is_not_part_of_it():
+    # The catalogue writes the native spelling there, disambiguates people who
+    # share a name, and the scrapers leave page furniture behind. A source
+    # naming the same person writes the name alone, and the two must meet.
+    assert author_key("Jung") == author_key("Jung (정)")
+    assert author_key("HoDuYongSa") == author_key("Hoduyongsa (호두용사)")
+    assert author_key("Xavier Mayne") == author_key("Xavier Mayne [Add]")
+    # A name that is nothing but a bracket still names someone.
+    assert author_key("(マンガ)") == author_key("マンガ")
+    assert author_key("Aruko") != author_key("Naruhodo")
 
 
 def test_a_source_saying_nothing_produces_no_author():
@@ -175,3 +189,45 @@ def test_two_sites_spelling_one_work_differently_land_in_the_same_group():
 def test_a_card_with_no_name_at_all_is_grouped_with_nothing():
     assert group_key_for({"title": ""}, "") is None
     assert group_key_for(None, None) is None
+
+
+def test_a_text_is_read_as_the_alphabet_most_of_it_is_written_in():
+    assert dominant_script("Yasuo Takagi") == "latin"
+    assert dominant_script("Такаги Ясуо") == "cyrillic"
+    # A stray latin word in a Russian summary does not make it a latin one.
+    assert dominant_script("Герой по имени Ling") == "cyrillic"
+    assert dominant_script("薬屋のひとりごと") == "cjk"
+    assert dominant_script("2017 -- ???") is None and dominant_script(None) is None
+
+
+def test_two_alphabets_are_not_compared_at_all():
+    # A Russian summary and an English one share no trigrams whatever they say,
+    # and one person spelled two ways is still one person.
+    assert comparable_text("Yasuo Takagi", "Такаги Ясуо") is False
+    assert comparable_text("Yasuo Takagi", "Ling You") is True
+    # Nothing said on one side is nothing to compare either way.
+    assert comparable_text(None, "Ling You") is False
+
+
+def test_a_russian_card_does_not_contradict_an_english_title():
+    ranked = rank_matches(
+        card("Nevermore", ["Такаги Ясуо"],
+             description="Герой по имени Линг возвращается."),
+        [local(1, "Nevermore", ["Yasuo Takagi"], description=SUMMARY),
+         local(2, "Nevermore", ["Ling You"], description=SUMMARY)])
+    # The source says nothing this catalogue can read, so it says nothing.
+    assert all(match.signals["authors"] == "unknown" for match in ranked)
+    assert all(match.signals["description"] == "unknown" for match in ranked)
+    # Nothing is held against either candidate, so the pair stays a question.
+    assert all(match.score == NAME_EXACT for match in ranked)
+
+
+def test_one_person_spelled_two_ways_is_not_a_disagreement():
+    # The bracket and the alphabet are both stripped out of the comparison, so
+    # what is left either names the same person or does not.
+    ranked = rank_matches(
+        card("Silverwing Chronicle", ["YOU Ling [Add]"], description="Two friends open a bakery."),
+        [local(1, "Silverwing Chronicle", ["Ling You (凌悠)"], description=SUMMARY),
+         local(2, "Silverwing Chronicle", ["Jun Watanabe"], description=SUMMARY)])
+    assert ranked[0].title_id == 1 and ranked[0].signals["authors"] == "match"
+    assert ranked[1].signals["authors"] == "differ"

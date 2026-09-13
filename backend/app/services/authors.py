@@ -21,6 +21,9 @@ from app.models.models import Author, TitleAuthor
 _SPACE = re.compile(r"\s+")
 _TAGS = re.compile(r"<[^>]*>")
 _SEPARATORS = re.compile(r"\s*(?:[,;/|&+]|\band\b|\bи\b)\s*", re.IGNORECASE)
+# A trailing parenthesis or bracket: a native spelling, a disambiguator, or a
+# scraped link caption. None of them is part of the name being compared.
+_ANNOTATION = re.compile(r"[(\[（【][^)\]）】]*[)\]）】]?")
 _ROLE_PREFIX = re.compile(
     r"^(?:story\s*(?:&|and)\s*art|story|art|author|artist|writer|mangaka"
     r"|автор|художник|сценарий|рисунок)\s*[:：]\s*",
@@ -62,9 +65,21 @@ def author_key(name: str) -> str:
     Sources disagree about the order of a name's parts -- ``YOU Ling`` and
     ``Ling You`` are one person -- and about punctuation between them, so
     compare the sorted set of words rather than the string as written.
+
+    What follows a name in brackets is never part of it. The catalogue writes
+    the native spelling there (``Jung (정)``), disambiguates people who share
+    a name (``TK (II)``), and the scrapers leave page furniture behind
+    (``Xavier Mayne [Add]``) -- while a source naming the same person writes
+    the name alone. Keeping the bracket means one person never matches
+    themselves, which is the more expensive mistake by far.
     """
-    words = re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", name).casefold())
-    return "".join(sorted(words))
+    for text in (_ANNOTATION.sub(" ", name), name):
+        # A name that is nothing but a bracket keeps it: stripping would leave
+        # no one at all, and someone is what the source meant.
+        words = re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).casefold())
+        if words:
+            return "".join(sorted(words))
+    return ""
 
 
 def author_keys(names: object) -> set[str]:

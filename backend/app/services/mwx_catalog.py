@@ -182,15 +182,7 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                 report["auto_accepted"] += 1
             title = await db.get(Title, next(iter(matches))) if matches else None
             if title is None:
-                title = Title(mangadex_id="local:" + str(uuid.uuid4()), title=snapshot["title"],
-                    localized_titles={snapshot["language"]: snapshot["localized_title"]},
-                    alt_titles=snapshot["alt_titles"], description=snapshot["description"],
-                    cover_image=snapshot["cover_image"], status=snapshot["status"],
-                    is_adult=snapshot["is_adult"], available_chapter_languages=[snapshot["language"]])
-                db.add(title)
-                await db.flush()
-                if snapshot["cover_image"]:
-                    title.cover_image = cover_proxy_url(title.id)
+                title = await create_title_from_snapshot(db, snapshot)
                 for name in title_names(title):
                     name_index.setdefault(name, set()).add(title.id)
                 report["created"] += 1
@@ -226,6 +218,26 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
             report["failed"] += 1
             await db.commit()
     return report
+
+
+async def create_title_from_snapshot(db, snapshot: dict) -> Title:
+    """A new catalogue row for a work nothing in the catalogue matched.
+
+    The cover is rewritten to our own proxy path only after the flush, because
+    the path is built from the id the flush hands out.
+    """
+    title = Title(
+        mangadex_id="local:" + str(uuid.uuid4()), title=snapshot["title"],
+        localized_titles={snapshot["language"]: snapshot["localized_title"]},
+        alt_titles=snapshot["alt_titles"], description=snapshot["description"],
+        cover_image=snapshot["cover_image"], status=snapshot["status"],
+        is_adult=snapshot["is_adult"], available_chapter_languages=[snapshot["language"]],
+    )
+    db.add(title)
+    await db.flush()
+    if snapshot["cover_image"]:
+        title.cover_image = cover_proxy_url(title.id)
+    return title
 
 
 async def sync_mwx_catalog(db, *, pages_per_source=3, metadata_budget_per_source=200) -> dict:
@@ -288,17 +300,7 @@ async def import_mwx_title(
             matches = {leader}
     title = None if force_create else (await db.get(Title, next(iter(matches))) if matches else None)
     if title is None:
-        title = Title(
-            mangadex_id="local:" + str(uuid.uuid4()), title=snapshot["title"],
-            localized_titles={snapshot["language"]: snapshot["localized_title"]},
-            alt_titles=snapshot["alt_titles"], description=snapshot["description"],
-            cover_image=snapshot["cover_image"], status=snapshot["status"],
-            is_adult=snapshot["is_adult"], available_chapter_languages=[snapshot["language"]],
-        )
-        db.add(title)
-        await db.flush()
-        if snapshot["cover_image"]:
-            title.cover_image = cover_proxy_url(title.id)
+        title = await create_title_from_snapshot(db, snapshot)
     _remember_searched_title(title, searched_title, provider.language)
     mapping = await db.scalar(select(SourceTitleMapping).where(
         SourceTitleMapping.title_id == title.id,
