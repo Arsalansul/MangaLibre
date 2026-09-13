@@ -57,7 +57,11 @@ services:
       MANGADEX_BASE_URL: https://api.mangadex.org
       DEBUG: "False"
       PAUSE_BACKGROUND_SYNC: "true"
-      CORS_ORIGINS: '${CORS_ORIGINS:-["http://localhost:3000","http://localhost","http://localhost:8000"]}'
+      # The page origins allowed to call the API cross-origin. In the default
+      # setup there are none: nginx serves the pages and /api/ on one origin,
+      # so the browser never asks. Listed anyway for the case it is meant for,
+      # an API moved to its own origin -- then this names the site, not the API.
+      CORS_ORIGINS: '${CORS_ORIGINS:-["http://localhost"]}'
       # Nyora sources to expose as chapter providers, '<source id>@<language>'.
       # Browse candidates with `curl localhost:8010/sources`, but check a
       # candidate end to end against a real title first -- chapter list AND one

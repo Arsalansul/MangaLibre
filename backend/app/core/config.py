@@ -113,8 +113,10 @@ class Settings(BaseSettings):
     MAX_UPLOAD_PAGE_BYTES: int = 20 * 1024 * 1024
     MAX_UPLOAD_PAGES: int = 500
 
-    # CORS
-    CORS_ORIGINS: list[str] = ["http://localhost:3000"]
+    # CORS. The site's own origin, not the API's: this lists the pages allowed
+    # to call us from somewhere else. Port 3000 stopped being an entry point
+    # when the frontend container stopped publishing it.
+    CORS_ORIGINS: list[str] = ["http://localhost"]
 
     @property
     def is_production(self) -> bool:
