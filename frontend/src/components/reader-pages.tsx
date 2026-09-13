@@ -130,6 +130,23 @@ const SWIPE_SETTLE_MS = 180;
 // for the reader who is already scrolling and never lifts their thumb.
 const PULL_DISTANCE = 120;
 const SWIPE_HINT_KEY = "reader_swipe_hint_seen";
+// The one gesture the reader has left over: both axes are spoken for -- sideways
+// changes the chapter, up and down moves the page -- and a finger that lands and
+// lifts without travelling has asked for none of that. It asks for the artwork
+// alone. A single tap and not a double one, because a double tap is the browser's
+// own zoom, which this reader keeps on purpose (the swipe stands down at any
+// scale above 1): a reader squinting at a dense panel would lose the only way
+// they have to look closer.
+const TAP_SLOP = 10;
+const TAP_MS = 320;
+// A tap that lands on a moving page is a brake and not a request. Every browser
+// stops a fling where the finger touches down, and the reader who did that was
+// aiming at the page, not at the bars.
+const TAP_QUIET = 260;
+// Kept for the tab and not forever: a reader who swipes on to the next chapter
+// stays where they put themselves, and one who comes back tomorrow is not handed
+// a reader with no controls they no longer remember asking for.
+const IMMERSIVE_KEY = "webmanga:reader-immersive";
 
 export function ReaderPages({ title, titleId, chapters, chapterSources, currentChapter, previousChapter, nextChapter, handoffChapter, pagesData, pagesError }: Props) {
   const router = useRouter();
@@ -152,6 +169,15 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   const [panelView, setPanelView] = useState<"info" | "comments">("info");
   const [commentCount, setCommentCount] = useState<number | null>(null);
   const [chromeRestored, setChromeRestored] = useState(false);
+  // On a 812px phone the two bars are 132px of the screen, and a reader halfway
+  // through a chapter is reading rather than steering. They go away on a tap and
+  // come back on the next one: one gesture both ways, so nothing can end up shut
+  // behind it. Only the restored state arrives without a slide -- a chapter that
+  // opened immersive was never anything else, and animating that would show the
+  // reader bars they had already dismissed.
+  const [immersive, setImmersive] = useState(false);
+  const [chromeAnimated, setChromeAnimated] = useState(false);
+  const scrolledAt = useRef(0);
   const commentsRowRef = useRef<HTMLButtonElement | null>(null);
   const backToInfoRef = useRef<HTMLButtonElement | null>(null);
   const [mobileChaptersOpen, setMobileChaptersOpen] = useState(false);
@@ -299,6 +325,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       const infoOpen = window.localStorage.getItem(INFO_PANEL_KEY);
       if (chaptersOpen !== null) setLeftOpen(chaptersOpen === "1");
       if (infoOpen !== null) setRightOpen(infoOpen === "1");
+      if (window.sessionStorage.getItem(IMMERSIVE_KEY) === "1") setImmersive(true);
     } catch {
       // Storage can be unavailable; both panels simply stay open.
     }
@@ -351,6 +378,16 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     setRightOpen(open);
     try { window.localStorage.setItem(INFO_PANEL_KEY, open ? "1" : "0"); } catch { /* storage can be unavailable */ }
   };
+  // The chapter sheet hangs off the header, so it cannot outlive it.
+  const toggleImmersive = useCallback(() => {
+    setChromeAnimated(true);
+    setMobileChaptersOpen(false);
+    setImmersive((hidden) => {
+      const next = !hidden;
+      try { window.sessionStorage.setItem(IMMERSIVE_KEY, next ? "1" : "0"); } catch { /* storage can be unavailable */ }
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     try {
@@ -570,10 +607,24 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       held.dx = dx;
       setDrag({ dx, dir: Math.sign(dx), phase: "drag" });
     };
-    const finish = () => {
+    const finish = (event: TouchEvent) => {
       const held = touch.current;
       touch.current = null;
       if (!held) return;
+      // A finger that never claimed an axis never asked for a chapter or a page.
+      // Everything that makes the swipe stand down -- a second finger, a zoomed
+      // page, the browser's own edges, chrome and the discussion -- has already
+      // kept this touch from being recorded at all, so the tap inherits the lot.
+      if (!held.axis) {
+        const point = event.changedTouches[0];
+        if (!point || mobileComments) return;
+        const now = performance.now();
+        if (now - scrolledAt.current < TAP_QUIET) return;
+        if (Math.hypot(point.clientX - held.x, point.clientY - held.y) > TAP_SLOP) return;
+        if (now - held.at > TAP_MS) return;
+        toggleImmersive();
+        return;
+      }
       if (held.axis === "y") {
         const full = pullRef.current >= 1;
         pullRef.current = 0;
@@ -593,6 +644,8 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       }
       settle(Math.sign(held.dx), 0, "settle");
     };
+    const scrolled = () => { scrolledAt.current = performance.now(); };
+    window.addEventListener("scroll", scrolled, { passive: true });
     window.addEventListener("touchstart", begin, { passive: true });
     window.addEventListener("touchmove", move, { passive: false });
     window.addEventListener("touchend", finish);
@@ -602,9 +655,10 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       window.removeEventListener("touchmove", move);
       window.removeEventListener("touchend", finish);
       window.removeEventListener("touchcancel", drop);
+      window.removeEventListener("scroll", scrolled);
       window.clearTimeout(swipeTimer.current);
     };
-  }, [nextHref, previousHref, router]);
+  }, [mobileComments, nextHref, previousHref, router, toggleImmersive]);
 
   useEffect(() => {
     setReduceMotion(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
@@ -781,7 +835,13 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     <div className="min-h-screen bg-[#090b0a] text-[#e8e4dc] selection:bg-[#b9382f] selection:text-white">
       <a href="#reader-pages" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[80] focus:bg-[#e8dfcf] focus:px-4 focus:py-2 focus:text-[#111]">{t("skipToPages")}</a>
 
-      <header data-reader-chrome className="sticky top-0 z-50 flex h-14 items-center justify-between border-b border-white/10 bg-[#090b0a] px-4 xl:hidden">
+      {/* Slid out rather than unmounted, and by transform alone: the header is
+          sticky, so it holds its slot at the head of the document and nothing
+          below it moves. A bar that took its 56px with it would shove the
+          artwork up under the reader's eye at the very moment they asked to be
+          left alone with it. `invisible` goes along with the transform so the
+          bar off the top of the screen is out of the tab order too. */}
+      <header data-reader-chrome className={`sticky top-0 z-50 flex h-14 items-center justify-between border-b border-white/10 bg-[#090b0a] px-4 xl:hidden ${chromeAnimated ? "transition-[transform,visibility] duration-200" : ""} ${immersive ? "invisible -translate-y-full" : ""}`}>
         <Link href={`/title/${titleId}`} className="flex max-w-[45%] items-center gap-1 truncate text-sm text-[#c9c4bb] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]"><ChevronLeft className="h-4 w-4 shrink-0" />{titleName}</Link>
         <button type="button" onClick={() => setMobileChaptersOpen(!mobileChaptersOpen)} className="flex items-center gap-2 text-sm font-medium text-[#e64a40] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-expanded={mobileChaptersOpen}><List className="h-4 w-4" />{chapterLabel}</button>
         <label className="flex items-center gap-2 text-[11px] text-[#8e8b84]">
@@ -856,7 +916,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
           // unloaded strip has no height at all, every slice crosses the observer
           // band at once and the counter jumps to the end. On white it reads as
           // paper still arriving, not as a hole.
-          : pages.length ? <div className={`flex flex-col ${showStrip ? "" : "gap-4 sm:gap-5"}`}>{pages.map((src, index) => <figure key={src} id={`page-${index + 1}`} data-page={index + 1} ref={(node) => { pageRefs.current[index] = node; }} className={`min-h-[35vh] scroll-mt-14 xl:scroll-mt-0 ${showStrip ? "" : "overflow-hidden bg-[#eadfc8] sm:rounded-[10px] sm:border sm:border-[#b69c76] sm:p-3 sm:shadow-[0_10px_28px_rgba(63,43,23,.18)]"}`}><img src={src} alt={t("pageAlt", { page: index + 1, total: pages.length })} className="block h-auto w-full" loading={index === 0 ? "eager" : "lazy"} decoding={index ? "async" : "sync"} /></figure>)}</div>
+          : pages.length ? <div className={`flex flex-col ${showStrip ? "" : "gap-4 sm:gap-5"}`}>{pages.map((src, index) => <figure key={src} id={`page-${index + 1}`} data-page={index + 1} ref={(node) => { pageRefs.current[index] = node; }} className={`min-h-[35vh] ${immersive ? "" : "scroll-mt-14"} xl:scroll-mt-0 ${showStrip ? "" : "overflow-hidden bg-[#eadfc8] sm:rounded-[10px] sm:border sm:border-[#b69c76] sm:p-3 sm:shadow-[0_10px_28px_rgba(63,43,23,.18)]"}`}><img src={src} alt={t("pageAlt", { page: index + 1, total: pages.length })} className="block h-auto w-full" loading={index === 0 ? "eager" : "lazy"} decoding={index ? "async" : "sync"} /></figure>)}</div>
           : <ReaderState icon={<BookOpen className="h-9 w-9" />} title={t("emptyTitle")} body={t("emptyBody")}><Link href={`/title/${titleId}`} className="mt-7 inline-flex h-11 items-center border border-[#6b5e4e] px-5 text-sm font-medium hover:bg-black/5">{t("chaptersList")}</Link></ReaderState>}
         </div>
         {/* What used to be eight hundred pixels of discussion at the foot of
@@ -964,7 +1024,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
         </div> : <button onClick={() => setInfoOpen(true)} className="m-auto grid h-11 w-11 place-items-center border border-white/15 text-[#aaa69f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("expandInfo")}><Languages className="h-4 w-4" /></button>}
       </aside>
 
-      <footer data-reader-chrome className={`fixed inset-x-0 bottom-0 z-50 h-[76px] border-t border-white/10 bg-[#090b0a]/95 px-4 xl:px-6 ${chromeRestored ? "transition-[left,right]" : ""} ${leftOpen ? "xl:left-[310px]" : "xl:left-16"} ${rightOpen ? "xl:right-[324px]" : "xl:right-16"}`}>
+      <footer data-reader-chrome className={`fixed inset-x-0 bottom-0 z-50 h-[76px] border-t border-white/10 bg-[#090b0a]/95 px-4 xl:px-6 ${chromeAnimated ? "transition-[left,right,transform,visibility] duration-200" : chromeRestored ? "transition-[left,right]" : ""} ${immersive ? "invisible translate-y-full xl:visible xl:translate-y-0" : ""} ${leftOpen ? "xl:left-[310px]" : "xl:left-16"} ${rightOpen ? "xl:right-[324px]" : "xl:right-16"}`}>
         <div className="mx-auto flex h-full max-w-[900px] items-center gap-3 xl:gap-4"><NavButton href={previousHref} label={t("previousChapter")}><ArrowLeft className="h-4 w-4" /></NavButton><div className="min-w-0 flex-1">{mobileComments ? (
           // The bar keeps its shape across both views -- same arrows, same four
           // squares, nothing moving sideways when the column swaps -- and only
