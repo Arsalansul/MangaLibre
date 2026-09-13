@@ -44,6 +44,12 @@ def chapter_number(item: dict, *, single: bool = False, parser: str | None = Non
     match = re.search(r"/c" + number_pattern + r"(?:/|$)", path)
     if not match:
         match = re.search(r"(?:chapters?|chap\.?|ch\.?|глава|выпуск|эпизод|episode|#)\s*:?\s*" + number_pattern, label, re.I)
+    if not match and parser == "mangapoisk":
+        match = re.search(
+            r"(?:глава|chapter|ch\.?)\s*:?\s*(-[0-9]+(?:[.,][0-9]+)?)",
+            label,
+            re.I,
+        )
     if not match:
         match = re.search(r"第\s*" + number_pattern + r"\s*[話话回章]", label)
     if not match:
@@ -200,7 +206,15 @@ class MwxChapterProvider:
                     )[0])
         for item in chapters:
             url = normalize_public_url(item["link"], self.html_hosts)
-            number, volume = chapter_number(item, single=len(chapters) == 1, parser=self.parser)
+            try:
+                number, volume = chapter_number(item, single=len(chapters) == 1, parser=self.parser)
+            except ParserError:
+                # MangaPoisk publishes unnumbered prose/bonus entries as
+                # `[extra]`. They cannot be merged or ordered reliably, but one
+                # such row must not discard hundreds of normal chapters.
+                if self.parser == "mangapoisk" and "[extra]" in plain(item.get("title", "")).casefold():
+                    continue
+                raise
             if self.parser == "yaoipoisk":
                 # YaoiPoisk has occasional reversed identifiers such as
                 # /chapter/45-4 rendered as "Том 45 Глава 4" between chapters
@@ -215,6 +229,12 @@ class MwxChapterProvider:
                         continue
                     number, volume = reversed_id.group(1), None
             if number in numbers and url not in items:
+                # MangaPoisk occasionally repeats a normal chapter under an
+                # incorrect volume and gives numbered specials the same 0/1/2
+                # identifiers. Its list is canonical-first, so retain the first
+                # row instead of making one bad duplicate hide the whole title.
+                if self.parser == "mangapoisk":
+                    continue
                 raise ParserError(f"Ambiguous chapter number {number}; source needs an adapter")
             items[url] = SourceChapter(source_id=url, chapter_number=number, volume_number=volume,
                 language=self.language, title=plain(item.get("title", "")), pages_count=1)

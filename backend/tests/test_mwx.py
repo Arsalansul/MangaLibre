@@ -108,6 +108,52 @@ def test_mangapoisk_reads_embedded_page_json(monkeypatch):
     ]
 
 
+def test_mangapoisk_keeps_negative_chapters_and_skips_unnumbered_extras():
+    provider = MwxChapterProvider({
+        "parser": "mangapoisk", "name": "MangaPoisk", "language": "ru",
+        "html_hosts": ["mangapoisk.me"], "image_hosts": ["static2.mangapoisk.me"],
+        "enabled": True,
+    })
+    chapters = provider.chapters_from_metadata({"chapters": [
+        {
+            "link": "https://mangapoisk.me/manga/bleach/chapter/36--97",
+            "title": "Том 36 Глава -97 Возвращение к истокам",
+        },
+        {
+            "link": "https://mangapoisk.me/manga/bleach/chapter/58-5205",
+            "title": "Том 58 Под знаменем Готея [extra]",
+        },
+        {
+            "link": "https://mangapoisk.me/manga/bleach/chapter/1-1",
+            "title": "Том 1 Глава 1",
+        },
+    ]})
+    assert [(chapter.chapter_number, chapter.volume_number) for chapter in chapters] == [
+        ("-97", "36"),
+        ("1", "1"),
+    ]
+
+
+def test_mangapoisk_keeps_first_duplicate_chapter_number():
+    provider = MwxChapterProvider({
+        "parser": "mangapoisk", "name": "MangaPoisk", "language": "ru",
+        "html_hosts": ["mangapoisk.me"], "image_hosts": ["static2.mangapoisk.me"],
+        "enabled": True,
+    })
+    chapters = provider.chapters_from_metadata({"chapters": [
+        {
+            "link": "https://mangapoisk.me/manga/bleach/chapter/47-409",
+            "title": "Том 47 Глава 409 Богоубийца 11",
+        },
+        {
+            "link": "https://mangapoisk.me/manga/bleach/chapter/44-409",
+            "title": "Том 44 Глава 409 Богоубийца 11",
+        },
+    ]})
+    assert len(chapters) == 1
+    assert chapters[0].source_id.endswith("/47-409")
+
+
 def test_unknown_number_and_duplicate_numbers_fail_closed():
     with pytest.raises(ParserError):
         chapter_number({"title": "Extra", "link": "https://example.org/opaque"})
