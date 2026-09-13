@@ -60,12 +60,12 @@ async def _catalog_query(
 
 
 @pytest.mark.asyncio
-async def test_catalog_language_filter_matches_releases_we_can_actually_serve():
-    """The filter answers with stored releases, never MangaDex's own catalogue.
+async def test_catalog_language_filter_matches_releases_and_confirmed_provider_mappings():
+    """The filter answers with readable or lazily loadable translations.
 
     `availableTranslatedLanguages` is a claim about MangaDex, so filtering on the
     copy of it offered titles whose chapter list has no tab in that language at
-    all. Only a release from a source still in the build can be read.
+    all. A confirmed mapping to a registered provider can be loaded on demand.
     """
     for compiled in await _catalog_query(chapter_language="ru"):
         # The selected columns still carry the metadata; what matters is that
@@ -79,6 +79,8 @@ async def test_catalog_language_filter_matches_releases_we_can_actually_serve():
         # The pre-`source_releases` fallback the chapter route still has.
         assert "UNION" in where_clause
         assert "chapters.language" in where_clause
+        assert "source_title_mappings.confirmed" in where_clause
+        assert "source_title_mappings.source_key IN" in where_clause
         assert "localized_titles" not in where_clause
         assert "ru" in compiled.params.values()
         assert "mangadex" in compiled.params.values()

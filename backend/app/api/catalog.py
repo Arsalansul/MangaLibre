@@ -250,12 +250,16 @@ async def get_catalog(
         )
         filters.append(effective_chapter_count >= min_chapters)
     if requested_chapter_language:
-        # Keep this filter to the titles whose chapter page can actually show
-        # the language, rather than the ones MangaDex says exist in it.
+        # Keep this filter to languages our own providers can serve, rather
+        # than the ones MangaDex merely says exist in its wider catalogue.
         # `availableTranslatedLanguages` describes MangaDex's catalogue, not
         # ours, and filtering on the copy of it advertised thousands of Russian
         # titles whose chapter list then had no Russian tab at all -- the filter
-        # promising a language nothing downstream could serve.
+        # promising a language nothing downstream could serve. A confirmed
+        # mapping to a registered single-language provider is sufficient even
+        # before its chapters are fetched: MWX deliberately loads those lazily
+        # when a reader opens the title, and opening a card must not change
+        # whether that same card belongs in the catalogue language filter.
         #
         # So ask the same two places `get_title_chapters` reads, restricted to
         # the sources still in the build for the reason it discards their
@@ -264,6 +268,13 @@ async def get_catalog(
         # correlated EXISTS on purpose -- that lets Postgres gather the few
         # matching titles and probe the primary key, where the correlated form
         # walks the whole catalogue.
+        mapped_language_sources = tuple(
+            source_key for source_key in chapter_provider_registry.keys()
+            if (
+                (provider := chapter_provider_registry.get(source_key)).capabilities.provides_pages
+                and provider.capabilities.supported_languages == frozenset({requested_chapter_language})
+            )
+        )
         readable_titles = select(LogicalChapter.title_id).join(
             SourceRelease, SourceRelease.logical_chapter_id == LogicalChapter.id
         ).where(
@@ -273,7 +284,11 @@ async def get_catalog(
         ).union(
             # The pre-`source_releases` rows `get_title_chapters` still falls
             # back to when a title has no readable release at all.
-            select(Chapter.title_id).where(Chapter.language == requested_chapter_language)
+            select(Chapter.title_id).where(Chapter.language == requested_chapter_language),
+            select(SourceTitleMapping.title_id).where(
+                SourceTitleMapping.confirmed.is_(True),
+                SourceTitleMapping.source_key.in_(mapped_language_sources),
+            ),
         )
         filters.append(Title.id.in_(readable_titles))
 
