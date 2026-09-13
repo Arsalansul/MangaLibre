@@ -1,6 +1,8 @@
 "use client";
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useQuery } from "react-query";
+import { LoaderCircle } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ChapterList } from "@/components/chapter-list";
 import { CommentsSection } from "@/components/comments-section";
@@ -10,22 +12,48 @@ import { ReviewsSection } from "@/components/reviews-section";
 import { UiText } from "@/components/ui-text";
 import type { Chapter, Comment, TitleSource } from "@/types/types";
 import { maxChapterCount } from "@/lib/chapter-language";
+import { fetchTitleSources } from "@/lib/api";
+import { localize, useUiLocale } from "@/stores/ui-locale";
 
 const VALID = new Set(["info", "chapters", "comments", "reviews"]);
 
 export function TitleTabs({ titleId, chapters, sources, comments, reviewCount, rating, ratingCount }: { titleId: number; chapters: Chapter[]; sources: TitleSource[]; comments: Comment[]; reviewCount: number; rating: number; ratingCount: number }) {
   const router = useRouter(); const pathname = usePathname(); const search = useSearchParams();
+  const locale = useUiLocale((state) => state.locale);
   const requested = search.get("tab") ?? "info"; const active = VALID.has(requested) ? requested : "info";
   const change = (tab: string) => { const params = new URLSearchParams(search.toString()); if (tab === "info") params.delete("tab"); else params.set("tab", tab); router.replace(`${pathname}${params.size ? `?${params}` : ""}`, { scroll: false }); };
+  // This observer lives above TabsContent so chapter progress remains visible
+  // while the reader is looking at information, comments, or reviews.
+  const { data: liveSources = sources } = useQuery(
+    ["title-sources", titleId],
+    () => fetchTitleSources(titleId),
+    {
+      initialData: sources,
+      refetchInterval: (data) => data
+        && maxChapterCount(chapters, data) === 0
+        && data.some((source) => source.refresh_pending)
+        ? 2000
+        : false,
+    },
+  );
+  const chapterCount = maxChapterCount(chapters, liveSources);
+  const chaptersRefreshing = chapterCount === 0 && liveSources.some((source) => source.refresh_pending);
   return <Tabs value={active} onValueChange={change} className="mt-8">
     <TabsList className="grid h-auto w-full grid-cols-2 gap-1 md:grid-cols-4">
       <TabsTrigger value="info"><UiText ru="Информация" en="Information" /></TabsTrigger>
-      <TabsTrigger value="chapters"><UiText ru="Главы" en="Chapters" /> ({maxChapterCount(chapters, sources)})</TabsTrigger>
+      <TabsTrigger value="chapters" title={chaptersRefreshing ? localize(locale, "Обновляем список глав", "Updating chapter list") : undefined}>
+        <UiText ru="Главы" en="Chapters" />
+        {chapterCount > 0 || !chaptersRefreshing ? ` (${chapterCount})` : null}
+        {chaptersRefreshing && <>
+          <LoaderCircle className="ml-1.5 h-3.5 w-3.5 animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden="true" />
+          <span className="sr-only"><UiText ru="Обновляем список глав" en="Updating chapter list" /></span>
+        </>}
+      </TabsTrigger>
       <TabsTrigger value="comments"><UiText ru="Комментарии" en="Comments" /> ({comments.length})</TabsTrigger>
       <TabsTrigger value="reviews"><UiText ru="Отзывы" en="Reviews" /> ({reviewCount})</TabsTrigger>
     </TabsList>
     <TabsContent value="info" className="mt-6 space-y-8"><RelatedTitles titleId={titleId} /><SimilarTitles titleId={titleId} /></TabsContent>
-    <TabsContent value="chapters" className="mt-6"><ChapterList titleId={titleId} initialChapters={chapters} initialSources={sources} /></TabsContent>
+    <TabsContent value="chapters" className="mt-6"><ChapterList titleId={titleId} initialChapters={chapters} initialSources={liveSources} /></TabsContent>
     <TabsContent value="comments" className="mt-6"><CommentsSection target={{ type: "title", id: titleId }} initialComments={comments} /></TabsContent>
     <TabsContent value="reviews" className="mt-6"><ReviewsSection titleId={titleId} initialAverage={rating} initialVotes={ratingCount} /></TabsContent>
   </Tabs>;
