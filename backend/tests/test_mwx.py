@@ -11,7 +11,7 @@ from app.api import mwx as api
 from app.services.chapter_providers.mwx import MwxChapterProvider, MwxEngine, chapter_number, MANIFEST
 from app.services.mwx_transport import fetch_public, normalize_public_url, source_headers
 from app.vendor.mwx.engine import ParserError, apply_replace
-from app.services.mwx_catalog import title_names
+from app.services.title_match import title_names
 
 
 def test_mwx_search_uses_parser_recipe_and_encodes_query(tmp_path):

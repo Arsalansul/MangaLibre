@@ -1,0 +1,177 @@
+"""What the catalogue matcher treats as evidence that two cards are one work."""
+from types import SimpleNamespace
+
+from app.services.authors import author_key, author_names
+from app.services.title_match import (
+    AUTHOR_AGREE,
+    AUTO_ACCEPT_SCORE,
+    NAME_EXACT,
+    author_index_for,
+    confident_leader,
+    group_key_for,
+    match_local_titles,
+    normalized_name,
+    rank_matches,
+)
+from app.services.mwx_metadata import metadata_snapshot
+
+
+def index(*entries):
+    name_index = {}
+    for title_id, *names in entries:
+        for name in names:
+            name_index.setdefault(normalized_name(name), set()).add(title_id)
+    return name_index
+
+
+def snapshot(names, authors=()):
+    return {"alt_titles": list(names), "authors": list(authors)}
+
+
+def test_author_field_is_split_into_people():
+    assert author_names("WATANABE Jun") == ["WATANABE Jun"]
+    assert author_names("Story: Oda, Art & Nakamura") == ["Oda", "Nakamura"]
+
+
+def test_a_source_saying_nothing_produces_no_author():
+    # Left as a person, these join every title whose source has no author data.
+    assert author_names("Updating") == []
+    assert author_names("-") == []
+    assert author_names(None) == []
+
+
+def test_a_name_compares_the_same_in_either_order():
+    assert author_key("YOU Ling") == author_key("Ling You") == author_key("you, ling")
+    assert author_key("YOU Ling") != author_key("YOU Ming")
+
+
+def test_bracket_content_is_not_indexed_as_a_name():
+    provider = SimpleNamespace(language="en", capabilities=SimpleNamespace(supported_languages={"en"}), spec={})
+    result = metadata_snapshot(provider, {"title": "Montage (WATANABE Jun)", "author": "WATANABE Jun"})
+    assert "WATANABE Jun" not in result["alt_titles"]
+    assert "Montage" in result["alt_titles"]
+    assert result["authors"] == ["WATANABE Jun"]
+
+
+def test_a_long_shared_name_still_matches_on_its_own():
+    matches = match_local_titles(snapshot(["Frieren at the Funeral"]),
+                                index((7, "Frieren at the Funeral")), {})
+    assert matches == {7}
+
+
+def test_a_short_name_alone_does_not_merge_unrelated_titles():
+    # Every one of these is a different work that happens to be called "Hero".
+    name_index = index((1, "Hero"), (2, "Hero"), (3, "Hero"))
+    assert match_local_titles(snapshot(["Hero"]), name_index, {}) == {1, 2, 3}
+    assert match_local_titles(snapshot(["Hero"], ["YOU Ling"]), name_index,
+                              {2: {author_key("Ling You")}}) == {2}
+
+
+def test_a_short_name_outside_the_latin_alphabet_stays_strong():
+    assert match_local_titles(snapshot(["ワンピース"]), index((4, "ワンピース")), {}) == {4}
+
+
+def test_an_author_the_source_does_not_know_leaves_the_case_open():
+    # Narrowing to nothing would create a second copy of a title we already
+    # have, which is the one outcome the queue exists to prevent.
+    name_index = index((1, "Again"), (2, "Again"))
+    assert match_local_titles(snapshot(["Again"], ["Nobody At All"]), name_index,
+                              {1: {author_key("Someone Else")}}) == {1, 2}
+
+
+def local(title_id, name, authors=(), description=None, genres=(), status=None, alt=()):
+    return SimpleNamespace(
+        id=title_id, title=name, localized_titles={}, alt_titles=list(alt),
+        authors=[SimpleNamespace(name=value) for value in authors],
+        genres=[SimpleNamespace(name=value) for value in genres],
+        description=description, status=status,
+    )
+
+
+def card(name, authors=(), description=None, genres=(), status=None, alt=()):
+    return {"title": name, "alt_titles": [name, *alt], "authors": list(authors),
+            "description": description, "genres": list(genres), "status": status}
+
+
+SUMMARY = ("A pharmacist is taken into the imperial rear palace and keeps solving "
+           "poisonings she was never asked about.")
+
+
+def test_an_exact_name_alone_never_decides():
+    # It is precisely the evidence that caused the collision.
+    ranked = rank_matches(card("Frieren at the Funeral"),
+                          [local(1, "Frieren at the Funeral"), local(2, "Frieren at the Funeral")])
+    assert [match.score for match in ranked] == [NAME_EXACT, NAME_EXACT]
+    assert confident_leader(ranked) is None
+
+
+def test_the_author_the_source_names_wins_the_pair():
+    ranked = rank_matches(
+        card("Silverwing Chronicle", ["YOU Ling"]),
+        [local(1, "Silverwing Chronicle", ["Someone Else"]),
+         local(2, "Silverwing Chronicle", ["Ling You"])])
+    assert [match.title_id for match in ranked] == [2, 1]
+    assert ranked[0].signals["authors"] == "match"
+    assert ranked[1].signals["authors"] == "differ"
+    assert confident_leader(ranked) == 2
+
+
+def test_a_name_short_enough_to_be_shared_cannot_reach_the_threshold():
+    # "Hero" is four latin characters: an agreeing author is the only reason
+    # this pair is even a pair, and it is not reason enough to merge unasked.
+    ranked = rank_matches(card("Hero", ["YOU Ling"]),
+                          [local(1, "Hero", ["Ling You"]), local(2, "Hero")])
+    assert ranked[0].signals["name"] == "weak"
+    assert ranked[0].score < AUTO_ACCEPT_SCORE
+    assert confident_leader(ranked) is None
+
+
+def test_the_same_summary_carries_a_decision_on_its_own():
+    ranked = rank_matches(card("Kusuriya", description=SUMMARY),
+                          [local(1, "Kusuriya", description=SUMMARY), local(2, "Kusuriya")])
+    assert ranked[0].signals["description"] == "match"
+    assert ranked[1].signals["description"] == "unknown"
+    assert confident_leader(ranked) == 1
+
+
+def test_a_summary_the_sites_wrote_differently_is_not_held_against_the_title():
+    # A quarter of genuinely identical works describe themselves differently.
+    ranked = rank_matches(
+        card("Silverwing Chronicle", ["YOU Ling"], description="Two friends open a bakery."),
+        [local(1, "Silverwing Chronicle", ["Ling You"], description=SUMMARY),
+         local(2, "Silverwing Chronicle")])
+    assert ranked[0].title_id == 1 and ranked[0].signals["description"] == "differ"
+    assert ranked[0].score >= NAME_EXACT + AUTHOR_AGREE
+
+
+def test_genres_and_status_can_break_a_tie_but_not_make_a_decision():
+    ranked = rank_matches(
+        card("Silverwing Chronicle", genres=["Drama", "Romance"], status="ongoing"),
+        [local(1, "Silverwing Chronicle"),
+         local(2, "Silverwing Chronicle", genres=["drama", "romance"], status="ongoing")])
+    assert [match.title_id for match in ranked] == [2, 1]
+    assert confident_leader(ranked) is None
+
+
+def test_a_lone_candidate_is_taken_whatever_it_scores():
+    assert confident_leader(rank_matches(card("Hero"), [local(9, "Hero")])) == 9
+    assert confident_leader([]) is None
+
+
+def test_a_second_candidate_that_is_almost_as_good_keeps_the_case_open():
+    both = [local(1, "Silverwing Chronicle", ["Ling You"]),
+            local(2, "Silverwing Chronicle", ["Ling You"])]
+    ranked = rank_matches(card("Silverwing Chronicle", ["YOU Ling"]), both)
+    assert ranked[0].score >= AUTO_ACCEPT_SCORE
+    assert confident_leader(ranked) is None
+
+
+def test_two_sites_spelling_one_work_differently_land_in_the_same_group():
+    assert (group_key_for({"title": "Kusuriya no Hitorigoto"}, None)
+            == group_key_for({"title": "Kusuriya No Hitorigoto!"}, None)
+            == group_key_for(None, "kusuriya-no-hitorigoto"))
+
+
+def test_a_card_with_no_name_at_all_is_grouped_with_nothing():
+    assert group_key_for({"title": ""}, "") is None
+    assert group_key_for(None, None) is None

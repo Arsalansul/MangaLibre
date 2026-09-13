@@ -79,6 +79,13 @@ def apply_replace(value: str, rules: Any, variables: dict[str, str] | None = Non
         return value
     if rules.get("clear_escape"):
         value = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), value)
+        # The whitespace escapes belong here too. Left alone, a later source
+        # rule that strips backslashes turns an escaped newline into a bare
+        # "n" glued to the front of the text, which is where catalogue names
+        # such as "n          Priden" come from. Decode these before the
+        # doubled backslash below collapses.
+        value = re.sub(r"\\([nrt])",
+                       lambda m: {"n": "\n", "r": "\r", "t": "\t"}[m.group(1)], value)
         value = value.replace("\\/", "/").replace('\\"', '"').replace("\\\\", "\\")
     if "match" in rules:
         replacement = str(rules.get("text", ""))

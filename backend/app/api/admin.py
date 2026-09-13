@@ -2,8 +2,9 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.database.session import async_session, get_db
 from app.core.auth import get_current_admin, get_current_user
@@ -13,7 +14,8 @@ from app.schemas.schemas import TeamCreateRequest, TeamMemberRequest, TeamPublic
 from app.services.sync_service import SyncService
 from app.services.chapter_providers import TitleSearchProvider, chapter_provider_registry
 from app.core.config import get_settings
-from app.services.mwx_catalog import import_mwx_title, normalized_name
+from app.services.cover_urls import public_cover_url
+from app.services.mwx_catalog import import_mwx_title
 
 router = APIRouter()
 settings = get_settings()
@@ -40,6 +42,81 @@ class AmbiguousResolutionRequest(BaseModel):
     title_id: int | None = Field(default=None, ge=1)
 
 
+class AmbiguousBulkRequest(AmbiguousResolutionRequest):
+    """One decision for every source card that turned out to be the same work."""
+
+    candidate_ids: list[int] = Field(min_length=1, max_length=50)
+
+
+DESCRIPTION_PREVIEW = 400
+
+
+def _shortened(value: str | None) -> str | None:
+    if not value:
+        return None
+    text = " ".join(value.split())
+    return text if len(text) <= DESCRIPTION_PREVIEW else text[:DESCRIPTION_PREVIEW].rstrip() + "…"
+
+
+def _candidate_match_ids(row: MwxCatalogCandidate) -> list[int]:
+    """Which local titles this candidate was found to collide with.
+
+    Rows queued before the ids were stored keep them inside the error text, so
+    read that as a fallback rather than making an administrator wait for a
+    backfill to reach their page.
+    """
+    if row.match_ids:
+        return [int(value) for value in row.match_ids]
+    if row.error and row.error.startswith("multiple exact title matches:"):
+        return [int(value) for value in row.error.rsplit(":", 1)[1].split(",") if value.isdigit()]
+    return []
+
+
+def _match_summary(title: Title, score: dict | None) -> dict:
+    """One side of the comparison: what separates this title from the others."""
+    return {
+        "id": title.id, "title": title.title,
+        "cover_image": public_cover_url(title.cover_image),
+        # One person is stored once per role, and the queue is not asking who
+        # drew what -- it is asking whether these are the same people.
+        "authors": sorted({author.name for author in title.authors}),
+        "year": title.year, "status": title.status,
+        "description": _shortened(title.description),
+        # Absent on rows queued before the matcher scored anything.
+        "score": (score or {}).get("score"),
+        "signals": (score or {}).get("signals"),
+    }
+
+
+def _candidate_summary(row: MwxCatalogCandidate) -> dict:
+    snapshot = row.metadata_snapshot or {}
+    return {
+        "id": row.id, "source_key": row.source_key,
+        "source_title_id": row.source_title_id,
+        # The snapshot's name went through the parser's cleanup; the
+        # catalogue one predates it on rows queued before this change.
+        "catalog_title": snapshot.get("title") or row.catalog_title,
+        "cover_image": row.cover_image,
+        "authors": snapshot.get("authors") or [],
+        "description": _shortened(snapshot.get("description")),
+        "genres": (snapshot.get("genres") or [])[:8],
+        "status": snapshot.get("status"),
+        "alt_titles": (snapshot.get("alt_titles") or [])[:6],
+    }
+
+
+def _group_key_column():
+    """What files a candidate under its work, with a fallback that groups nothing.
+
+    Rows written before the key existed keep it empty; each has to stand on its
+    own rather than collapsing into one enormous group of unrelated works.
+    """
+    return func.coalesce(
+        MwxCatalogCandidate.group_key,
+        literal("row-") + cast(MwxCatalogCandidate.id, String),
+    )
+
+
 @router.get("/mwx/ambiguous")
 async def list_ambiguous_mwx(
     page: int = Query(1, ge=1),
@@ -48,69 +125,95 @@ async def list_ambiguous_mwx(
     current_user: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ):
+    """The queue as works rather than as source cards.
+
+    Four sites carrying the same manga used to be four identical questions.
+    They are one question, and answering it once applies to all four.
+    """
     filters = [MwxCatalogCandidate.state == "ambiguous"]
     if source:
         filters.append(MwxCatalogCandidate.source_key == source)
-    total = await db.scalar(select(func.count()).select_from(MwxCatalogCandidate).where(*filters))
-    rows = (await db.execute(
-        select(MwxCatalogCandidate).where(*filters)
-        .order_by(MwxCatalogCandidate.updated_at.desc(), MwxCatalogCandidate.id)
+    group_key = _group_key_column()
+    total = await db.scalar(select(func.count()).select_from(
+        select(group_key).where(*filters).group_by(group_key).subquery()
+    ))
+    cards = await db.scalar(select(func.count()).select_from(MwxCatalogCandidate).where(*filters))
+    keys = (await db.execute(
+        select(group_key).where(*filters).group_by(group_key)
+        .order_by(func.max(MwxCatalogCandidate.updated_at).desc(), group_key)
         .offset((page - 1) * limit).limit(limit)
     )).scalars().all()
-    titles = (await db.execute(select(Title))).scalars().all()
-    by_id = {title.id: title for title in titles}
-    items = []
+    empty = {"items": [], "total": total or 0, "cards": cards or 0, "page": page, "limit": limit}
+    if not keys:
+        return empty
+    rows = (await db.execute(
+        select(MwxCatalogCandidate).where(*filters, group_key.in_(keys))
+        .order_by(MwxCatalogCandidate.source_key, MwxCatalogCandidate.id)
+    )).scalars().all()
+    candidate_matches = {row.id: _candidate_match_ids(row) for row in rows}
+    wanted = {title_id for ids in candidate_matches.values() for title_id in ids}
+    # Only the titles this page argues about. The queue used to read every
+    # title in the database to draw twenty-five rows.
+    by_id = {}
+    if wanted:
+        by_id = {title.id: title for title in (await db.execute(
+            select(Title).where(Title.id.in_(wanted)).options(selectinload(Title.authors))
+        )).scalars().all()}
+    members: dict[str, list[MwxCatalogCandidate]] = {key: [] for key in keys}
     for row in rows:
-        ids = []
-        if row.error and row.error.startswith("multiple exact title matches:"):
-            ids = [int(value) for value in row.error.rsplit(":", 1)[1].split(",") if value.isdigit()]
-        if not ids:
-            key = normalized_name(row.catalog_title)
-            ids = [title.id for title in titles if key and key in {
-                normalized_name(title.title),
-                *(normalized_name(value) for value in (title.localized_titles or {}).values() if isinstance(value, str)),
-            }]
+        members.setdefault(row.group_key or f"row-{row.id}", []).append(row)
+    items = []
+    for key in keys:
+        group = members.get(key) or []
+        if not group:
+            continue
+        # Sources disagree about how much they know, so a title keeps the best
+        # score any card in the group gave it.
+        best: dict[int, dict] = {}
+        for row in group:
+            for entry in row.match_scores or []:
+                title_id = entry.get("title_id")
+                if title_id in by_id and (entry.get("score") or 0) > (best.get(title_id, {}).get("score") or -1):
+                    best[title_id] = entry
+        ranked = sorted(
+            {title_id for row in group for title_id in candidate_matches[row.id] if title_id in by_id},
+            key=lambda title_id: (-(best.get(title_id, {}).get("score") or 0), title_id),
+        )
+        first = group[0].metadata_snapshot or {}
         items.append({
-            "id": row.id, "source_key": row.source_key,
-            "source_title_id": row.source_title_id, "catalog_title": row.catalog_title,
-            "cover_image": row.cover_image,
-            "matches": [{"id": by_id[i].id, "title": by_id[i].title, "cover_image": by_id[i].cover_image}
-                        for i in ids if i in by_id],
+            "key": key,
+            "title": first.get("title") or group[0].catalog_title,
+            "sources": [_candidate_summary(row) for row in group],
+            "matches": [_match_summary(by_id[title_id], best.get(title_id)) for title_id in ranked],
         })
-    return {"items": items, "total": total or 0, "page": page, "limit": limit}
+    return {**empty, "items": items}
 
 
-@router.post("/mwx/ambiguous/{candidate_id}/resolve")
-async def resolve_ambiguous_mwx(
-    candidate_id: int,
-    payload: AmbiguousResolutionRequest,
-    background_tasks: BackgroundTasks,
-    current_user: User = Depends(get_current_admin),
-    db: AsyncSession = Depends(get_db),
-):
-    candidate = await db.get(MwxCatalogCandidate, candidate_id)
-    if candidate is None or candidate.state != "ambiguous":
-        raise HTTPException(status_code=404, detail="Спорная привязка не найдена")
-    if payload.action == "skip":
+async def _apply_resolution(db: AsyncSession, candidate: MwxCatalogCandidate,
+                            action: str, title_id: int | None) -> dict:
+    """Carry out one decision about one source card."""
+    candidate.match_ids = candidate.match_scores = None
+    if action == "skip":
         candidate.state, candidate.error = "skipped", "skipped by administrator"
         await db.commit()
         return {"state": "skipped"}
-    if payload.action == "create":
+    if action == "create":
+        candidate_id, source_key = candidate.id, candidate.source_key
         title = await import_mwx_title(
             db,
-            source_key=candidate.source_key,
+            source_key=source_key,
             source_title_id=candidate.source_title_id,
             searched_title=candidate.catalog_title,
             force_create=True,
         )
         candidate = await db.get(MwxCatalogCandidate, candidate_id)
         candidate.state, candidate.title_id, candidate.error = "imported", title.id, None
+        candidate.match_ids = candidate.match_scores = None
         await db.commit()
-        background_tasks.add_task(_sync_resolved_mwx_title, title.id, candidate.source_key)
         return {"state": "imported", "title_id": title.id}
-    if payload.title_id is None:
+    if title_id is None:
         raise HTTPException(status_code=422, detail="Укажите локальный ID тайтла")
-    title = await db.get(Title, payload.title_id)
+    title = await db.get(Title, title_id)
     if title is None:
         raise HTTPException(status_code=404, detail="Тайтл не найден")
     owner = await db.scalar(select(SourceTitleMapping).where(
@@ -135,8 +238,66 @@ async def resolve_ambiguous_mwx(
     mapping.confirmed = True
     candidate.state, candidate.title_id, candidate.error = "imported", title.id, None
     await db.commit()
-    background_tasks.add_task(_sync_resolved_mwx_title, title.id, candidate.source_key)
     return {"state": "imported", "title_id": title.id}
+
+
+@router.post("/mwx/ambiguous/{candidate_id}/resolve")
+async def resolve_ambiguous_mwx(
+    candidate_id: int,
+    payload: AmbiguousResolutionRequest,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    candidate = await db.get(MwxCatalogCandidate, candidate_id)
+    if candidate is None or candidate.state != "ambiguous":
+        raise HTTPException(status_code=404, detail="Спорная привязка не найдена")
+    source_key = candidate.source_key
+    result = await _apply_resolution(db, candidate, payload.action, payload.title_id)
+    if result.get("title_id"):
+        background_tasks.add_task(_sync_resolved_mwx_title, result["title_id"], source_key)
+    return result
+
+
+@router.post("/mwx/ambiguous/resolve")
+async def resolve_ambiguous_mwx_group(
+    payload: AmbiguousBulkRequest,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Apply one decision to every source card of the same work.
+
+    A failure on one card is reported rather than raised: the other sites are
+    still the same work, and undoing the ones that did land would leave the
+    administrator with the same queue and less information.
+    """
+    # Identifiers rather than instances: a rollback below expires every loaded
+    # row, and reading an expired attribute afterwards is a second query the
+    # caller never asked for -- one that cannot even run from here.
+    rows = (await db.execute(select(MwxCatalogCandidate.id, MwxCatalogCandidate.source_key).where(
+        MwxCatalogCandidate.id.in_(payload.candidate_ids),
+        MwxCatalogCandidate.state == "ambiguous",
+    ).order_by(MwxCatalogCandidate.id))).all()
+    if not rows:
+        raise HTTPException(status_code=404, detail="Спорные привязки не найдены")
+    title_id, action = payload.title_id, payload.action
+    resolved, failed = [], []
+    for candidate_id, source_key in rows:
+        row = await db.get(MwxCatalogCandidate, candidate_id)
+        try:
+            result = await _apply_resolution(db, row, action, title_id)
+        except HTTPException as exc:
+            await db.rollback()
+            failed.append({"id": candidate_id, "source_key": source_key, "detail": exc.detail})
+            continue
+        resolved.append(candidate_id)
+        if result.get("title_id"):
+            # The first card creates the title; the rest of the group joins it,
+            # which is the whole point of deciding once.
+            title_id, action = result["title_id"], "link"
+            background_tasks.add_task(_sync_resolved_mwx_title, result["title_id"], source_key)
+    return {"resolved": resolved, "failed": failed, "title_id": title_id}
 
 
 class SourceMappingRequest(BaseModel):

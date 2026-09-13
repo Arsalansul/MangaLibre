@@ -4,21 +4,65 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, Check, ChevronLeft, ChevronRight, ExternalLink, Plus, SkipForward } from "lucide-react";
-import { fetchAmbiguousMwx, fetchMe, resolveAmbiguousMwx } from "@/lib/api";
+import { fetchAmbiguousMwx, fetchMe, resolveAmbiguousGroup } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import type { AmbiguousMwxCandidate } from "@/types/types";
+import type { AmbiguousGroup, AmbiguousMwxCandidate, AmbiguousTitleMatch } from "@/types/types";
 import styles from "./ambiguous.module.css";
+
+const STATUS_LABELS: Record<string, string> = {
+  ongoing: "выходит", completed: "завершён", hiatus: "приостановлен", cancelled: "отменён",
+};
+
+// What the matcher compared, in the words an administrator would use. The
+// verdicts are shown even when they disagree with the ranking: the score is an
+// argument, and the reader has to be able to check it.
+const SIGNAL_LABELS: Record<string, string> = {
+  name: "название", authors: "автор", description: "описание", genres: "жанры", status: "статус",
+};
+const SIGNAL_VERDICTS: Record<string, string> = {
+  exact: "точно", partial: "частично", weak: "слабо", none: "нет",
+  match: "совпадает", differ: "расходится", unknown: "нет данных",
+};
+const AGREEING = new Set(["exact", "partial", "match"]);
+
+// The decision is "same work or not", and it is made by comparing the few
+// facts that differ between two works with the same name. Anything absent is
+// shown as absent: a missing author on one side is itself an argument.
+function Facts({ authors, year, status }: { authors: string[]; year?: number | null; status: string | null }) {
+  const entries: [string, string][] = [
+    ["Автор", authors.length ? authors.join(", ") : "—"],
+    ...(year !== undefined ? [["Год", year ? String(year) : "—"] as [string, string]] : []),
+    ["Статус", status ? STATUS_LABELS[status] || status : "—"],
+  ];
+  return <dl className={styles.facts}>
+    {entries.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+  </dl>;
+}
+
+function Signals({ signals }: { signals: Record<string, string> }) {
+  const entries = Object.keys(SIGNAL_LABELS).filter((key) => signals[key]);
+  if (!entries.length) return null;
+  return <ul className={styles.signals}>
+    {entries.map((key) => {
+      const verdict = signals[key];
+      const tone = AGREEING.has(verdict) ? styles.agrees : verdict === "differ" ? styles.differs : styles.unsure;
+      return <li key={key} className={tone}>{SIGNAL_LABELS[key]}: {SIGNAL_VERDICTS[verdict] || verdict}</li>;
+    })}
+  </ul>;
+}
 
 export default function AmbiguousAdminPage() {
   const router = useRouter();
   const { user, isAuthenticated, loadFromStorage, setUser } = useAuth();
   const [authReady, setAuthReady] = useState(false);
-  const [items, setItems] = useState<AmbiguousMwxCandidate[]>([]);
+  const [groups, setGroups] = useState<AmbiguousGroup[]>([]);
   const [total, setTotal] = useState(0);
+  const [cards, setCards] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
-  const [ids, setIds] = useState<Record<number, string>>({});
-  const [busy, setBusy] = useState<number | null>(null);
+  const [ids, setIds] = useState<Record<string, string>>({});
+  const [excluded, setExcluded] = useState<Record<number, boolean>>({});
+  const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState("");
 
   useEffect(() => { loadFromStorage(); setAuthReady(true); }, [loadFromStorage]);
@@ -34,19 +78,35 @@ export default function AmbiguousAdminPage() {
     setLoading(true);
     try {
       const data = await fetchAmbiguousMwx(page);
-      setItems(data.items); setTotal(data.total);
+      setGroups(data.items); setTotal(data.total); setCards(data.cards);
+      setExcluded({});
     } catch { setMessage("Не удалось загрузить очередь. Обновите страницу или проверьте backend."); }
     finally { setLoading(false); }
   };
   useEffect(() => { if (user?.is_admin) void load(); }, [user, page]);
 
-  const resolve = async (item: AmbiguousMwxCandidate, action: "link" | "create" | "skip", titleId?: number) => {
-    setBusy(item.id); setMessage("");
+  const chosen = (group: AmbiguousGroup) => group.sources.filter((source) => !excluded[source.id]);
+
+  const resolve = async (group: AmbiguousGroup, action: "link" | "create" | "skip", titleId?: number) => {
+    const sources = chosen(group);
+    if (!sources.length) { setMessage("В этой группе не выбрано ни одной карточки источника."); return; }
+    setBusy(group.key); setMessage("");
     try {
-      const result = await resolveAmbiguousMwx(item.id, action, titleId);
-      setItems((current) => current.filter((candidate) => candidate.id !== item.id));
-      setTotal((value) => Math.max(0, value - 1));
-      setMessage(action === "skip" ? "Кандидат пропущен." : `Конфликт разрешён${result.title_id ? `: тайтл #${result.title_id}` : ""}.`);
+      const result = await resolveAmbiguousGroup(sources.map((source) => source.id), action, titleId);
+      const done = new Set(result.resolved);
+      setGroups((current) => current
+        .map((item) => item.key === group.key
+          ? { ...item, sources: item.sources.filter((source) => !done.has(source.id)) } : item)
+        .filter((item) => item.sources.length));
+      setCards((value) => Math.max(0, value - done.size));
+      if (done.size === group.sources.length) setTotal((value) => Math.max(0, value - 1));
+      const applied = action === "skip"
+        ? `Пропущено карточек: ${done.size}.`
+        : `Привязано карточек: ${done.size}${result.title_id ? `, тайтл #${result.title_id}` : ""}.`;
+      const refused = result.failed.length
+        ? ` Не удалось: ${result.failed.map((item) => `${item.source_key} — ${item.detail}`).join("; ")}`
+        : "";
+      setMessage(applied + refused);
     } catch { setMessage("Не удалось применить решение. Проверьте выбранный ID и повторите."); }
     finally { setBusy(null); }
   };
@@ -55,37 +115,69 @@ export default function AmbiguousAdminPage() {
   if (!user.is_admin) return null;
   const pages = Math.max(1, Math.ceil(total / 25));
 
+  const renderSource = (group: AmbiguousGroup, source: AmbiguousMwxCandidate) => <div className={styles.candidate} key={source.id}>
+    {source.cover_image ? <img src={source.cover_image} alt="" /> : <div className={styles.cover} />}
+    <div className={styles.candidateBody}>
+      <span>{source.source_key}</span>
+      <h3>{source.catalog_title}</h3>
+      <Facts authors={source.authors} status={source.status} />
+      {source.alt_titles.length > 1 && <p className={styles.alt}>{source.alt_titles.slice(1).join(" · ")}</p>}
+      {source.description && <p className={styles.summary}>{source.description}</p>}
+      <small>{source.source_title_id}</small>
+    </div>
+    {group.sources.length > 1 && <label className={styles.pick}>
+      <input type="checkbox" checked={!excluded[source.id]}
+             onChange={(event) => setExcluded({ ...excluded, [source.id]: !event.target.checked })} />
+      <span>решать вместе</span>
+    </label>}
+  </div>;
+
+  const renderMatch = (group: AmbiguousGroup, match: AmbiguousTitleMatch) => <div className={styles.match} key={match.id}>
+    {match.cover_image ? <img src={match.cover_image} alt="" /> : <div className={styles.cover} />}
+    <div className={styles.matchBody}>
+      <div className={styles.matchHead}>
+        <strong>{match.title}</strong>
+        <Link href={`/title/${match.id}`} target="_blank">#{match.id}<ExternalLink aria-hidden="true" /></Link>
+      </div>
+      <Facts authors={match.authors} year={match.year} status={match.status} />
+      {match.signals && <Signals signals={match.signals} />}
+      {match.description && <p className={styles.summary}>{match.description}</p>}
+    </div>
+    <div className={styles.verdict}>
+      {match.score !== null && <span className={styles.score} title="Балл совпадения">{match.score.toFixed(2)}</span>}
+      <button disabled={busy === group.key} onClick={() => void resolve(group, "link", match.id)}>Привязать</button>
+    </div>
+  </div>;
+
   return <main className={styles.page}>
     <header className={styles.heading}>
-      <div><h1>Спорные тайтлы</h1><p>Выберите существующую карточку, создайте отдельную или отложите спорный случай.</p></div>
-      <div className={styles.count}><AlertTriangle aria-hidden="true" /><strong>{total}</strong><span>ожидают решения</span></div>
+      <div><h1>Спорные тайтлы</h1><p>Одно произведение — одна карточка, даже если его принесли четыре источника. Выберите существующий тайтл, создайте отдельный или отложите случай.</p></div>
+      <div className={styles.count}><AlertTriangle aria-hidden="true" /><strong>{total}</strong><span>произведений ожидают решения</span></div>
     </header>
     <div className={styles.toolbar}>
-      <span>Показаны спорные записи со всех источников MWX</span>
+      <span>{cards} карточек источников со всех MWX</span>
       <span>Страница {page} из {pages}</span>
     </div>
     {message && <p className={styles.message} role="status">{message}</p>}
     {loading && <p className={styles.message} role="status">Загружаем очередь…</p>}
-    {!loading && !items.length && !message && <div className={styles.empty}><Check aria-hidden="true" /><h2>Очередь разобрана</h2><p>Спорных привязок сейчас нет.</p></div>}
+    {!loading && !groups.length && !message && <div className={styles.empty}><Check aria-hidden="true" /><h2>Очередь разобрана</h2><p>Спорных привязок сейчас нет.</p></div>}
     <section className={styles.list}>
-      {items.map((item) => <article className={styles.row} key={item.id}>
-        <div className={styles.candidate}>
-          {item.cover_image ? <img src={item.cover_image} alt="" /> : <div className={styles.cover} />}
-          <div><span>{item.source_key}</span><h2>{item.catalog_title}</h2><small>{item.source_title_id}</small></div>
+      {groups.map((group) => <article className={styles.row} key={group.key}>
+        <div className={styles.work}>
+          <h2>{group.title}</h2>
+          <span>{group.sources.length} источник{group.sources.length === 1 ? "" : group.sources.length < 5 ? "а" : "ов"}</span>
         </div>
+        <div className={styles.sources}>{group.sources.map((source) => renderSource(group, source))}</div>
         <div className={styles.matches}>
-          {item.matches.map((match) => <div className={styles.match} key={match.id}>
-            <div><strong>{match.title}</strong><Link href={`/title/${match.id}`} target="_blank">#{match.id}<ExternalLink aria-hidden="true" /></Link></div>
-            <button disabled={busy === item.id} onClick={() => void resolve(item, "link", match.id)}>Привязать</button>
-          </div>)}
-          <form onSubmit={(event) => { event.preventDefault(); const id = Number(ids[item.id]); if (Number.isInteger(id) && id > 0) void resolve(item, "link", id); }}>
-            <input inputMode="numeric" aria-label="Локальный ID тайтла" value={ids[item.id] || ""} onChange={(event) => setIds({...ids, [item.id]: event.target.value})} placeholder="Другой локальный ID" />
-            <button disabled={busy === item.id}>Привязать по ID</button>
+          {group.matches.map((match) => renderMatch(group, match))}
+          <form onSubmit={(event) => { event.preventDefault(); const id = Number(ids[group.key]); if (Number.isInteger(id) && id > 0) void resolve(group, "link", id); }}>
+            <input inputMode="numeric" aria-label="Локальный ID тайтла" value={ids[group.key] || ""} onChange={(event) => setIds({ ...ids, [group.key]: event.target.value })} placeholder="Другой локальный ID" />
+            <button disabled={busy === group.key}>Привязать по ID</button>
           </form>
         </div>
         <div className={styles.actions}>
-          <button disabled={busy === item.id} onClick={() => void resolve(item, "create")}><Plus aria-hidden="true" />Создать отдельный</button>
-          <button disabled={busy === item.id} onClick={() => void resolve(item, "skip")}><SkipForward aria-hidden="true" />Пропустить</button>
+          <button disabled={busy === group.key} onClick={() => void resolve(group, "create")}><Plus aria-hidden="true" />Создать отдельный</button>
+          <button disabled={busy === group.key} onClick={() => void resolve(group, "skip")}><SkipForward aria-hidden="true" />Пропустить</button>
         </div>
       </article>)}
     </section>

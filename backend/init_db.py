@@ -449,6 +449,28 @@ async def create_tables():
                 title, alt_titles, localized_titles
             )
         """))
+        # The ambiguity queue keeps what it judged from, so an administrator can
+        # compare two candidates without the page asking the source again.
+        await conn.execute(text(
+            "ALTER TABLE mwx_catalog_candidates ADD COLUMN IF NOT EXISTS match_ids JSON"
+        ))
+        await conn.execute(text(
+            "ALTER TABLE mwx_catalog_candidates ADD COLUMN IF NOT EXISTS metadata_snapshot JSON"
+        ))
+        await conn.execute(text(
+            "ALTER TABLE mwx_catalog_candidates ADD COLUMN IF NOT EXISTS match_scores JSON"
+        ))
+        # The queue is paged over these, one row per work rather than per site.
+        await conn.execute(text(
+            "ALTER TABLE mwx_catalog_candidates ADD COLUMN IF NOT EXISTS group_key VARCHAR"
+        ))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_mwx_catalog_candidates_group_key "
+            "ON mwx_catalog_candidates (group_key)"
+        ))
+        # The catalogue pass now looks an author up by name for every imported
+        # title, which is a sequential scan of the table without this.
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_authors_name ON authors (name)"))
     logger.info("Таблицы созданы")
 
 

@@ -1,0 +1,215 @@
+"""The ambiguity queue as an administrator meets it: one work, not one card.
+
+The endpoints are called directly, the way the rest of this suite calls them:
+what matters here is which rows end up grouped together and what a single
+decision does to all of them, neither of which a request round trip shows
+better.
+"""
+import pytest
+from fastapi import BackgroundTasks, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
+
+from app.api.admin import (
+    AmbiguousBulkRequest,
+    list_ambiguous_mwx,
+    resolve_ambiguous_mwx_group,
+)
+from app.models.models import (
+    Author, Base, MwxCatalogCandidate, SourceTitleMapping, Title, TitleAuthor, User,
+)
+from app.services.title_match import group_key_for
+
+
+async def _session():
+    engine = create_async_engine(
+        "sqlite+aiosqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    return async_sessionmaker(engine, expire_on_commit=False)()
+
+
+async def _admin(db) -> User:
+    admin = User(username="queue-admin", email="queue-admin@example.com",
+                 hashed_password="unused", is_admin=True)
+    db.add(admin)
+    await db.flush()
+    return admin
+
+
+async def _title(db, name: str, author: str | None = None, **fields) -> Title:
+    title = Title(mangadex_id=f"local-{name}-{fields.get('year', '')}", title=name, **fields)
+    db.add(title)
+    await db.flush()
+    if author:
+        person = Author(name=author)
+        db.add(person)
+        await db.flush()
+        db.add(TitleAuthor(title_id=title.id, author_id=person.id))
+        await db.flush()
+    return title
+
+
+def _card(source_key: str, name: str, matches, scores=None, **snapshot) -> MwxCatalogCandidate:
+    body = {"title": name, "alt_titles": [name], "authors": [], **snapshot}
+    return MwxCatalogCandidate(
+        source_key=source_key, source_title_id=f"{source_key}-{name}", catalog_title=name,
+        state="ambiguous", metadata_snapshot=body, match_ids=list(matches),
+        match_scores=scores, group_key=group_key_for(body, name),
+    )
+
+
+async def _queue(db, admin, **kwargs):
+    return await list_ambiguous_mwx(page=1, limit=25, source=None, current_user=admin, db=db, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_one_work_carried_by_three_sites_is_one_question():
+    db = await _session()
+    admin = await _admin(db)
+    first, second = await _title(db, "Kusuriya"), await _title(db, "Kusuriya", year=2017)
+    db.add_all([
+        _card("mwx-a", "Kusuriya no Hitorigoto", [first.id, second.id]),
+        _card("mwx-b", "Kusuriya No Hitorigoto!", [second.id]),
+        _card("mwx-c", "kusuriya-no-hitorigoto", [first.id]),
+    ])
+    await db.commit()
+
+    payload = await _queue(db, admin)
+    assert payload["total"] == 1 and payload["cards"] == 3
+    group = payload["items"][0]
+    assert [source["source_key"] for source in group["sources"]] == ["mwx-a", "mwx-b", "mwx-c"]
+    # The question is asked about the union of everything any card proposed.
+    assert {match["id"] for match in group["matches"]} == {first.id, second.id}
+
+
+@pytest.mark.asyncio
+async def test_matches_are_ordered_by_the_best_score_any_card_gave_them():
+    db = await _session()
+    admin = await _admin(db)
+    weak, strong = await _title(db, "Hero"), await _title(db, "Hero", year=2020)
+    db.add_all([
+        _card("mwx-a", "Hero", [weak.id, strong.id], [
+            {"title_id": weak.id, "score": 0.45, "signals": {"name": "exact"}},
+            {"title_id": strong.id, "score": 0.40, "signals": {"name": "exact"}},
+        ]),
+        _card("mwx-b", "Hero", [weak.id, strong.id], [
+            {"title_id": strong.id, "score": 0.66, "signals": {"name": "exact", "authors": "match"}},
+            {"title_id": weak.id, "score": 0.45, "signals": {"name": "exact"}},
+        ]),
+    ])
+    await db.commit()
+
+    matches = (await _queue(db, admin))["items"][0]["matches"]
+    assert [match["id"] for match in matches] == [strong.id, weak.id]
+    assert matches[0]["score"] == 0.66
+    assert matches[0]["signals"]["authors"] == "match"
+
+
+@pytest.mark.asyncio
+async def test_a_row_queued_before_the_key_existed_still_stands_alone():
+    # Legacy rows carry no group key and no ranking. Collapsing them into one
+    # group would hide unrelated works behind each other.
+    db = await _session()
+    admin = await _admin(db)
+    title = await _title(db, "Again")
+    other = await _title(db, "Again", year=2011)
+    db.add_all([
+        MwxCatalogCandidate(source_key="mwx-a", source_title_id="1", catalog_title="Again",
+                            state="ambiguous",
+                            error=f"multiple exact title matches:{title.id},{other.id}"),
+        MwxCatalogCandidate(source_key="mwx-b", source_title_id="2", catalog_title="Blame",
+                            state="ambiguous",
+                            error=f"multiple exact title matches:{title.id},{other.id}"),
+    ])
+    await db.commit()
+
+    payload = await _queue(db, admin)
+    assert payload["total"] == 2 and payload["cards"] == 2
+    # The ids still come out of the error text, so the page is never blank.
+    assert {match["id"] for match in payload["items"][0]["matches"]} == {title.id, other.id}
+    assert payload["items"][0]["matches"][0]["score"] is None
+
+
+@pytest.mark.asyncio
+async def test_linking_a_group_maps_every_site_to_the_chosen_title():
+    db = await _session()
+    admin = await _admin(db)
+    keep, decoy = await _title(db, "Kusuriya"), await _title(db, "Kusuriya", year=2017)
+    cards = [_card("mwx-a", "Kusuriya", [keep.id, decoy.id]),
+             _card("mwx-b", "Kusuriya", [keep.id, decoy.id])]
+    db.add_all(cards)
+    await db.commit()
+
+    result = await resolve_ambiguous_mwx_group(
+        AmbiguousBulkRequest(action="link", title_id=keep.id,
+                             candidate_ids=[card.id for card in cards]),
+        BackgroundTasks(), current_user=admin, db=db)
+    assert result["failed"] == [] and len(result["resolved"]) == 2
+
+    mappings = (await db.execute(select(SourceTitleMapping))).scalars().all()
+    assert {mapping.source_key for mapping in mappings} == {"mwx-a", "mwx-b"}
+    assert {mapping.title_id for mapping in mappings} == {keep.id}
+    rows = (await db.execute(select(MwxCatalogCandidate))).scalars().all()
+    assert {row.state for row in rows} == {"imported"}
+    # The evidence is spent once the question is answered.
+    assert all(row.match_ids is None and row.match_scores is None for row in rows)
+    assert (await _queue(db, admin))["total"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_card_that_cannot_be_linked_does_not_undo_the_others():
+    db = await _session()
+    admin = await _admin(db)
+    keep, taken = await _title(db, "Hero"), await _title(db, "Hero", year=2020)
+    good, clashing = _card("mwx-a", "Hero", [keep.id]), _card("mwx-b", "Hero", [keep.id])
+    db.add_all([good, clashing])
+    # That very source card is already confirmed as a different local work.
+    db.add(SourceTitleMapping(title_id=taken.id, source_key=clashing.source_key,
+                              source_title_id=clashing.source_title_id, confirmed=True))
+    await db.commit()
+    # The refusal rolls the session back, which expires everything loaded.
+    good_id, clashing_id, keep_id = good.id, clashing.id, keep.id
+
+    result = await resolve_ambiguous_mwx_group(
+        AmbiguousBulkRequest(action="link", title_id=keep_id, candidate_ids=[good_id, clashing_id]),
+        BackgroundTasks(), current_user=admin, db=db)
+    assert result["resolved"] == [good_id]
+    assert [item["source_key"] for item in result["failed"]] == ["mwx-b"]
+    assert (await db.get(MwxCatalogCandidate, good_id)).state == "imported"
+    assert (await db.get(MwxCatalogCandidate, clashing_id)).state == "ambiguous"
+
+
+@pytest.mark.asyncio
+async def test_skipping_a_group_retires_every_card_in_it():
+    db = await _session()
+    admin = await _admin(db)
+    title = await _title(db, "Hero")
+    cards = [_card("mwx-a", "Hero", [title.id]), _card("mwx-b", "Hero", [title.id])]
+    db.add_all(cards)
+    await db.commit()
+
+    result = await resolve_ambiguous_mwx_group(
+        AmbiguousBulkRequest(action="skip", candidate_ids=[card.id for card in cards]),
+        BackgroundTasks(), current_user=admin, db=db)
+    assert len(result["resolved"]) == 2 and result["title_id"] is None
+    rows = (await db.execute(select(MwxCatalogCandidate))).scalars().all()
+    assert {row.state for row in rows} == {"skipped"}
+
+
+@pytest.mark.asyncio
+async def test_a_decision_about_cards_that_are_already_answered_is_refused():
+    db = await _session()
+    admin = await _admin(db)
+    title = await _title(db, "Hero")
+    card = _card("mwx-a", "Hero", [title.id])
+    card.state = "imported"
+    db.add(card)
+    await db.commit()
+
+    with pytest.raises(HTTPException) as raised:
+        await resolve_ambiguous_mwx_group(
+            AmbiguousBulkRequest(action="skip", candidate_ids=[card.id]),
+            BackgroundTasks(), current_user=admin, db=db)
+    assert raised.value.status_code == 404

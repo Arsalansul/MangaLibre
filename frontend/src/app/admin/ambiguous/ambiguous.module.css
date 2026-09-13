@@ -11,19 +11,48 @@
 .toolbar span { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .message { padding: 12px 0; color: var(--muted-foreground); border-bottom: 1px solid var(--border); }
 .list { display: grid; }
-.row { display: grid; grid-template-columns: minmax(260px, .9fr) minmax(300px, 1.1fr) auto; gap: 32px; padding: 28px 0; border-bottom: 1px solid var(--border); }
-.candidate { display: grid; grid-template-columns: 68px 1fr; gap: 16px; min-width: 0; }
+.row { display: grid; grid-template-columns: minmax(280px, .85fr) minmax(340px, 1.15fr) auto; grid-template-areas: "work work work" "sources matches actions"; gap: 18px 32px; padding: 28px 0; border-bottom: 1px solid var(--border); }
+/* The work the group is about, named once above the sites that carry it. */
+.work { grid-area: work; display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.work h2 { margin: 0; font-family: Georgia, serif; font-size: 1.35rem; font-weight: 500; line-height: 1.25; }
+.work span { color: var(--primary); font-size: .72rem; text-transform: uppercase; letter-spacing: .09em; white-space: nowrap; }
+.sources { grid-area: sources; display: grid; gap: 18px; align-content: start; min-width: 0; }
+.sources > * + * { padding-top: 18px; border-top: 1px solid var(--border); }
+.candidate { display: grid; grid-template-columns: 68px 1fr; gap: 16px; min-width: 0; align-content: start; }
+.pick { grid-column: 1 / -1; display: flex; align-items: center; gap: 7px; color: var(--muted-foreground); font-size: .74rem; cursor: pointer; }
+.candidateBody { display: grid; gap: 8px; min-width: 0; }
 .candidate img, .cover { width: 68px; height: 94px; object-fit: cover; border-radius: 3px; background: var(--muted); }
 .candidate span { color: var(--primary); font-size: .72rem; text-transform: uppercase; letter-spacing: .09em; }
-.candidate h2 { margin: 6px 0; font-family: Georgia, serif; font-size: 1.25rem; font-weight: 500; line-height: 1.25; }
-.candidate small { display: block; color: var(--muted-foreground); overflow-wrap: anywhere; }
-.matches { display: grid; gap: 10px; align-content: start; }
-.match, .matches form { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; min-height: 48px; }
-.match > div { display: grid; gap: 3px; }
+.candidate h3 { margin: 6px 0 8px; font-family: Georgia, serif; font-size: 1.25rem; font-weight: 500; line-height: 1.25; }
+.candidate small { display: block; margin-top: 8px; color: var(--muted-foreground); font-size: .72rem; overflow-wrap: anywhere; }
+.matches { grid-area: matches; display: grid; gap: 10px; align-content: start; }
+.match { display: grid; grid-template-columns: 46px 1fr auto; gap: 12px; align-items: start; padding: 12px; border: 1px solid var(--border); border-radius: 5px; }
+.match img, .match .cover { width: 46px; height: 64px; }
+.matchBody { display: grid; gap: 6px; min-width: 0; }
+.matchHead { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.matchHead strong { font-weight: 500; line-height: 1.3; }
+.matches form { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; min-height: 48px; }
+/* The comparison itself: one line per fact, the same order on both sides, so
+   a difference is found by reading down rather than hunting for it. */
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; font-size: .8rem; }
+.facts > div { display: contents; }
+.facts dt { color: var(--muted-foreground); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.summary { margin: 0; color: var(--muted-foreground); font-size: .8rem; line-height: 1.5; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.alt { margin: 0; color: var(--muted-foreground); font-size: .76rem; overflow-wrap: anywhere; }
+/* Why the matcher ranked this one where it did, so the ranking can be argued
+   with rather than merely obeyed. */
+.signals { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 0; padding: 0; list-style: none; }
+.signals li { padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; font-size: .7rem; color: var(--muted-foreground); }
+.agrees { border-color: #65b785; color: #65b785; }
+.differs { border-color: #c96a6a; color: #c96a6a; }
+.unsure { opacity: .7; }
+.verdict { display: grid; justify-items: end; gap: 7px; }
+.score { font-variant-numeric: tabular-nums; font-size: .82rem; color: var(--muted-foreground); }
 .match a { display: inline-flex; align-items: center; gap: 4px; color: var(--muted-foreground); font-size: .76rem; }
 .match a svg { width: 12px; }
 .matches button, .actions button, .pagination button { min-height: 40px; padding: 0 13px; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: var(--foreground); cursor: pointer; }
-.actions { display: flex; flex-direction: column; gap: 9px; }
+.actions { grid-area: actions; display: flex; flex-direction: column; gap: 9px; }
 .actions button { display: inline-flex; align-items: center; gap: 7px; justify-content: center; white-space: nowrap; }
 .actions svg, .pagination svg { width: 15px; }
 .page button:disabled { opacity: .5; cursor: wait; }
@@ -33,5 +62,5 @@
 .empty svg { width: 34px; color: #65b785; }
 .empty h2 { margin: 14px 0 6px; color: var(--foreground); font-family: Georgia, serif; font-weight: 500; }
 .empty p { margin: 0; }
-@media (max-width: 900px) { .row { grid-template-columns: 1fr; gap: 20px; } .actions { flex-direction: row; } }
-@media (max-width: 620px) { .page { width: min(100% - 24px, 560px); padding-top: 32px; } .heading { align-items: flex-start; } .count { display: none; } .toolbar { align-items: stretch; flex-direction: column; } .matches form { grid-template-columns: 1fr; } .actions { flex-direction: column; } }
+@media (max-width: 900px) { .row { grid-template-columns: 1fr; grid-template-areas: "work" "sources" "matches" "actions"; gap: 20px; } .actions { flex-direction: row; } }
+@media (max-width: 620px) { .match { grid-template-columns: 46px 1fr; } .match > button { grid-column: 2; justify-self: start; } .page { width: min(100% - 24px, 560px); padding-top: 32px; } .heading { align-items: flex-start; } .count { display: none; } .toolbar { align-items: stretch; flex-direction: column; } .matches form { grid-template-columns: 1fr; } .actions { flex-direction: column; } }

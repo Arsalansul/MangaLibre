@@ -123,6 +123,15 @@ class MwxCatalogCandidate(Base):
     state = Column(String, nullable=False, default="pending", server_default="pending", index=True)
     attempts = Column(Integer, nullable=False, default=0, server_default="0")
     error = Column(Text, nullable=True)
+    # What an ambiguous decision was made from, kept so the queue can be
+    # drawn -- and richer signals compared -- without asking the source again.
+    match_ids = Column(JSON, nullable=True)
+    # The same candidates with the score and the signals behind it, best first.
+    match_scores = Column(JSON, nullable=True)
+    metadata_snapshot = Column(JSON, nullable=True)
+    # The normalised name every source card for one work shares, so the queue
+    # can ask about the work once instead of once per site that carries it.
+    group_key = Column(String, nullable=True, index=True)
     title_id = Column(Integer, ForeignKey("titles.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)

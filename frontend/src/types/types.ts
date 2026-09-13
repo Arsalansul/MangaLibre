@@ -244,13 +244,33 @@ export interface SourceTitleCandidate {
   exact_title_match: boolean;
 }
 
-export interface AmbiguousTitleMatch { id: number; title: string; cover_image: string | null; }
+export interface AmbiguousTitleMatch {
+  id: number;
+  title: string;
+  cover_image: string | null;
+  authors: string[];
+  year: number | null;
+  status: string | null;
+  description: string | null;
+  score: number | null;
+  signals: Record<string, string> | null;
+}
 export interface AmbiguousMwxCandidate {
   id: number;
   source_key: string;
   source_title_id: string;
   catalog_title: string;
   cover_image: string | null;
+  authors: string[];
+  description: string | null;
+  genres: string[];
+  status: string | null;
+  alt_titles: string[];
+}
+export interface AmbiguousGroup {
+  key: string;
+  title: string;
+  sources: AmbiguousMwxCandidate[];
   matches: AmbiguousTitleMatch[];
 }
 

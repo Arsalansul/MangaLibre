@@ -2,18 +2,21 @@
 
 import asyncio
 import re
-import unicodedata
 import uuid
 
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.models.models import MwxCatalogCandidate, MwxCatalogCursor, SourceTitleMapping, Title, TitleGenre
+from app.services.authors import author_keys, link_authors
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
-from app.services.chapter_providers.mwx import MwxChapterProvider
+from app.services.chapter_providers.mwx import MwxChapterProvider, plain
 from app.services.genres import get_or_create_genre
 from app.services.mwx_metadata import cover_proxy_url, metadata_snapshot
+from app.services.title_match import (
+    author_index_for, confident_leader, group_key_for, match_local_titles, rank_matches, title_names,
+)
 
 
 # Each individual MWX provider already admits at most two simultaneous
@@ -21,10 +24,6 @@ from app.services.mwx_metadata import cover_proxy_url, metadata_snapshot
 # to every source at once while still keeping slow sources from serializing
 # the entire import.
 METADATA_FETCH_CONCURRENCY = 12
-
-
-def normalized_name(value: str) -> str:
-    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", value).casefold())
 
 
 def database_text(value: object | None) -> str | None:
@@ -38,11 +37,21 @@ def database_text(value: object | None) -> str | None:
     return str(value).encode("utf-8", "replace").decode("utf-8")
 
 
-def title_names(title: Title) -> set[str]:
-    values = [title.title, *(title.localized_titles or {}).values()]
-    for alternative in title.alt_titles or []:
-        values.extend(alternative.values() if isinstance(alternative, dict) else [alternative])
-    return {normalized_name(value) for value in values if isinstance(value, str) and normalized_name(value)}
+async def scorable_titles(db, title_ids: list[int], cache: dict[int, Title]) -> list[Title]:
+    """The candidate titles with the fields the score reads already loaded.
+
+    A title created earlier in the same pass is not in the batch that was read
+    up front, and scoring a subset of the candidates is how a wrong leader wins
+    unopposed -- so fetch what is missing instead of dropping it.
+    """
+    missing = [title_id for title_id in title_ids if title_id not in cache]
+    if missing:
+        for title in (await db.execute(
+            select(Title).where(Title.id.in_(missing))
+            .options(selectinload(Title.genres), selectinload(Title.authors))
+        )).scalars():
+            cache[title.id] = title
+    return [cache[title_id] for title_id in title_ids if title_id in cache]
 
 
 def is_mwx(provider) -> bool:
@@ -67,7 +76,10 @@ async def discover_mwx_catalog(db, *, pages_per_source=3) -> dict:
             continue
         for entry in entries:
             source_id = database_text(entry.get("link"))
-            title = (database_text(entry.get("title")) or "").strip()
+            # The same cleanup the metadata pass applies. A catalogue name that
+            # keeps a source's escape sequences ("n          Priden") is what an
+            # administrator reads in the ambiguity queue.
+            title = plain(database_text(entry.get("title")) or "").strip()
             cover_image = database_text(entry.get("cover"))
             if not source_id or not title:
                 continue
@@ -104,12 +116,16 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
             .limit(budget_per_source)
         )).scalars().all()
         candidates.extend(rows)
-    titles = (await db.execute(select(Title).options(selectinload(Title.genres)))).scalars().all()
+    titles = (await db.execute(
+        select(Title).options(selectinload(Title.genres), selectinload(Title.authors))
+    )).scalars().all()
     name_index: dict[str, set[int]] = {}
     for title in titles:
         for name in title_names(title):
             name_index.setdefault(name, set()).add(title.id)
-    report = {"created": 0, "mapped_existing": 0, "ambiguous": 0, "failed": 0}
+    authors_by_title = author_index_for(titles)
+    titles_by_id = {title.id: title for title in titles}
+    report = {"created": 0, "mapped_existing": 0, "ambiguous": 0, "failed": 0, "auto_accepted": 0}
 
     # Database work must remain ordered: two source cards can resolve to the
     # same local title. Remote reads do not have that dependency, so fetch all
@@ -142,13 +158,28 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                 report["mapped_existing"] += 1
                 await db.commit()
                 continue
-            matches = set().union(*(name_index.get(normalized_name(name), set()) for name in snapshot["alt_titles"]))
+            matches = match_local_titles(snapshot, name_index, authors_by_title)
             if len(matches) > 1:
-                candidate.state = "ambiguous"
-                candidate.error = "multiple exact title matches:" + ",".join(map(str, sorted(matches)))
-                report["ambiguous"] += 1
-                await db.commit()
-                continue
+                # A shared name opens the question; the rest of the metadata
+                # usually answers it. Only a candidate that is both convincing
+                # and clearly ahead of the others is taken without asking.
+                ranked = rank_matches(snapshot, await scorable_titles(db, sorted(matches), titles_by_id))
+                leader = confident_leader(ranked)
+                if leader is None:
+                    candidate.state = "ambiguous"
+                    candidate.error = "multiple exact title matches:" + ",".join(map(str, sorted(matches)))
+                    # Keep what the decision was made from. Re-fetching a source
+                    # page to draw one queue row is a request per row, and the page
+                    # may have changed since -- or be gone.
+                    candidate.match_ids = [match.title_id for match in ranked] or sorted(matches)
+                    candidate.match_scores = [match.as_dict() for match in ranked]
+                    candidate.metadata_snapshot = snapshot
+                    candidate.group_key = group_key_for(snapshot, candidate.catalog_title)
+                    report["ambiguous"] += 1
+                    await db.commit()
+                    continue
+                matches = {leader}
+                report["auto_accepted"] += 1
             title = await db.get(Title, next(iter(matches))) if matches else None
             if title is None:
                 title = Title(mangadex_id="local:" + str(uuid.uuid4()), title=snapshot["title"],
@@ -165,6 +196,8 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                 report["created"] += 1
             else:
                 report["mapped_existing"] += 1
+            await link_authors(db, title.id, snapshot["authors"])
+            authors_by_title.setdefault(title.id, set()).update(author_keys(snapshot["authors"]))
             # A source can expose the same work through more than one catalogue
             # URL. The title already owns this provider, so retain its canonical
             # mapping and mark this duplicate candidate resolved instead of
@@ -235,13 +268,25 @@ async def import_mwx_title(
 
     metadata = await provider.get_metadata(source_title_id, include_chapters=False)
     snapshot = metadata_snapshot(provider, metadata)
-    titles = (await db.execute(select(Title).options(selectinload(Title.genres)))).scalars().all()
-    matches = [title for title in titles if title_names(title).intersection(
-        normalized_name(name) for name in snapshot["alt_titles"]
-    )]
-    if not force_create and len({title.id for title in matches}) > 1:
-        raise ValueError("Найдено несколько тайтлов с таким названием; требуется ручное объединение")
-    title = None if force_create else (matches[0] if matches else None)
+    titles = (await db.execute(
+        select(Title).options(selectinload(Title.genres), selectinload(Title.authors))
+    )).scalars().all()
+    name_index: dict[str, set[int]] = {}
+    for existing_title in titles:
+        for name in title_names(existing_title):
+            name_index.setdefault(name, set()).add(existing_title.id)
+    # The same rules the catalogue pass uses, so a title an administrator
+    # imports by hand lands on the card the automatic pass would have chosen.
+    matches = match_local_titles(snapshot, name_index, author_index_for(titles))
+    if len(matches) > 1:
+        titles_by_id = {title.id: title for title in titles}
+        leader = confident_leader(rank_matches(snapshot, [titles_by_id[id_] for id_ in sorted(matches)]))
+        if leader is None:
+            if not force_create:
+                raise ValueError("Найдено несколько тайтлов с таким названием; требуется ручное объединение")
+        else:
+            matches = {leader}
+    title = None if force_create else (await db.get(Title, next(iter(matches))) if matches else None)
     if title is None:
         title = Title(
             mangadex_id="local:" + str(uuid.uuid4()), title=snapshot["title"],
@@ -265,6 +310,7 @@ async def import_mwx_title(
     mapping.source_title_id = metadata["link"]
     mapping.confirmed = True
     mapping.metadata_snapshot = snapshot
+    await link_authors(db, title.id, snapshot["authors"])
     for name in snapshot["genres"]:
         genre_id = await get_or_create_genre(db, name)
         exists = await db.scalar(select(TitleGenre).where(

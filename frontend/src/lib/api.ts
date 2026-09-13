@@ -22,7 +22,7 @@ import type {
   Review,
   AdminTeamMember,
   AdminUser,
-  AmbiguousMwxCandidate,
+  AmbiguousGroup,
   ChapterProviderInfo,
   SourceTitleCandidate,
   ExternalSearchSource,
@@ -261,16 +261,16 @@ export async function searchTitles(params: {
   return data;
 }
 
-export async function fetchAmbiguousMwx(page = 1): Promise<{items: AmbiguousMwxCandidate[]; total: number; page: number; limit: number}> {
+export async function fetchAmbiguousMwx(page = 1): Promise<{items: AmbiguousGroup[]; total: number; cards: number; page: number; limit: number}> {
   const { data } = await api.get("/api/admin/mwx/ambiguous", { params: { page } });
   return data;
 }
 
-export async function resolveAmbiguousMwx(candidateId: number, action: "link" | "create" | "skip", titleId?: number) {
-  const { data } = await api.post(`/api/admin/mwx/ambiguous/${candidateId}/resolve`, {
-    action, ...(titleId ? { title_id: titleId } : {}),
+export async function resolveAmbiguousGroup(candidateIds: number[], action: "link" | "create" | "skip", titleId?: number) {
+  const { data } = await api.post("/api/admin/mwx/ambiguous/resolve", {
+    candidate_ids: candidateIds, action, ...(titleId ? { title_id: titleId } : {}),
   });
-  return data as { state: string; title_id?: number };
+  return data as { resolved: number[]; failed: { id: number; source_key: string; detail: string }[]; title_id: number | null };
 }
 
 export async function fetchExternalSearchSources(): Promise<ExternalSearchSource[]> {

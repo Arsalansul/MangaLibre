@@ -16,7 +16,8 @@ from app.models.models import Title, Genre, SourceTitleMapping
 from app.schemas.schemas import TitleListResponse
 from app.services.mangadex_service import mangadex_service
 from app.services.chapter_providers import TitleSearchProvider, chapter_provider_registry, mwx_search_provider
-from app.services.mwx_catalog import import_mwx_title, normalized_name, title_names
+from app.services.mwx_catalog import import_mwx_title
+from app.services.title_match import normalized_name, title_names
 from app.services.sync_service import SyncService
 
 router = APIRouter()

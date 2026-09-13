@@ -1,0 +1,97 @@
+"""One place to turn a source's free-text author field into author rows.
+
+MWX sources expose authorship as a single string with no agreed shape: one
+name, several of them separated by commas or ampersands, a role written in
+front, and -- on the sites that simply have no data -- a placeholder such as
+``Updating``. The placeholder is the dangerous case. Stored as a person it
+would link every title whose source left the field blank to the same author,
+which is exactly the kind of false signal the catalogue matcher then trusts.
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.models import Author, TitleAuthor
+
+
+_SPACE = re.compile(r"\s+")
+_TAGS = re.compile(r"<[^>]*>")
+_SEPARATORS = re.compile(r"\s*(?:[,;/|&+]|\band\b|\bи\b)\s*", re.IGNORECASE)
+_ROLE_PREFIX = re.compile(
+    r"^(?:story\s*(?:&|and)\s*art|story|art|author|artist|writer|mangaka"
+    r"|автор|художник|сценарий|рисунок)\s*[:：]\s*",
+    re.IGNORECASE,
+)
+# Every one of these is a site saying "no data" in its own words.
+_PLACEHOLDERS = {
+    "", "-", "--", "?", "??", "n/a", "na", "none", "null", "nil", "unknown",
+    "updating", "update", "tbd", "tba", "various",
+    # A role left on its own after the split ("Story: Oda, Art & Nakamura")
+    # names nobody.
+    "author", "authors", "artist", "artists", "art", "story", "writer",
+    "mangaka", "автор", "художник", "сценарий", "рисунок",
+    "неизвестно", "неизвестен", "нет данных", "не указан", "не указано",
+}
+# A person's name is short. Anything longer is a selector that escaped its
+# container and swallowed a paragraph of the page.
+MAX_AUTHOR_LENGTH = 80
+MAX_AUTHORS = 8
+
+
+def author_names(value: object) -> list[str]:
+    """Split one source's author field into individual people."""
+    if not isinstance(value, str):
+        return []
+    text = _SPACE.sub(" ", _TAGS.sub(" ", value)).strip()
+    names = []
+    for part in _SEPARATORS.split(text):
+        name = _ROLE_PREFIX.sub("", part).strip(" .　")
+        if not name or name.casefold() in _PLACEHOLDERS or len(name) > MAX_AUTHOR_LENGTH:
+            continue
+        names.append(name)
+    return list(dict.fromkeys(names))[:MAX_AUTHORS]
+
+
+def author_key(name: str) -> str:
+    """A comparable form of one person's name.
+
+    Sources disagree about the order of a name's parts -- ``YOU Ling`` and
+    ``Ling You`` are one person -- and about punctuation between them, so
+    compare the sorted set of words rather than the string as written.
+    """
+    words = re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", name).casefold())
+    return "".join(sorted(words))
+
+
+def author_keys(names: object) -> set[str]:
+    keys = {author_key(name) for name in names or [] if isinstance(name, str)}
+    keys.discard("")
+    return keys
+
+
+async def get_or_create_author(db: AsyncSession, name: str, role: str = "author") -> int:
+    author = await db.scalar(select(Author).where(Author.name == name, Author.role == role))
+    if author is None:
+        author = Author(name=name, role=role)
+        db.add(author)
+        await db.flush()
+    return author.id
+
+
+async def link_authors(db: AsyncSession, title_id: int, names: list[str]) -> None:
+    """Attach the source's authors to a title without removing anyone.
+
+    Additive on purpose, the way genres already are: a second source knowing
+    only the artist must not drop the writer the first source supplied.
+    """
+    for name in names:
+        author_id = await get_or_create_author(db, name)
+        exists = await db.scalar(select(TitleAuthor).where(
+            TitleAuthor.title_id == title_id, TitleAuthor.author_id == author_id,
+        ))
+        if exists is None:
+            db.add(TitleAuthor(title_id=title_id, author_id=author_id))

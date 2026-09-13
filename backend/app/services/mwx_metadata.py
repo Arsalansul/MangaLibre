@@ -10,6 +10,7 @@ from app.models.models import Genre, SourceTitleMapping, Title, TitleGenre, is_l
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
 from app.services.chapter_providers.mwx import MwxChapterProvider, plain
+from app.services.authors import author_names, link_authors
 from app.services.genres import get_or_create_genre, normalize_genre_name
 
 
@@ -31,7 +32,10 @@ def metadata_snapshot(provider, metadata: dict) -> dict:
     raw_title = plain(metadata.get("title", "")).strip(" |")
     raw_title = re.sub(r"\s*\[Doujinshi\]$", "", raw_title, flags=re.I)
     names = [raw_title, *re.split(r"\s*[|]\s*|\s+/\s+", raw_title)]
-    names += re.findall(r"\(([^)]+)\)", raw_title)
+    # What stands inside the brackets qualifies a name, it is not one: sources
+    # put the author there ("Montage (WATANABE Jun)"), the language ("Rabbit
+    # Hole (Korean)") or the year. Indexed as a name it made an author match
+    # every title they ever drew, so keep only the name in front of it.
     if "(" in raw_title:
         names.append(raw_title.split("(", 1)[0].strip())
     names += list(metadata.get("alt_titles", []))
@@ -60,6 +64,7 @@ def metadata_snapshot(provider, metadata: dict) -> dict:
         "status": status,
         "is_adult": bool(metadata.get("is_mature", False) or getattr(provider, "spec", {}).get("adult", False)),
         "genres": safe_genres,
+        "authors": author_names(metadata.get("author")),
     }
 
 
@@ -119,6 +124,7 @@ async def refresh_mwx_metadata(db) -> dict:
                 if genre_id not in existing_genre_ids:
                     db.add(TitleGenre(title_id=mapping.title_id, genre_id=genre_id))
                     existing_genre_ids.add(genre_id)
+            await link_authors(db, mapping.title_id, snapshot["authors"])
             mapping.metadata_snapshot = snapshot
             mapping.metadata_refreshed_at = datetime.now(timezone.utc)
             await db.commit()
