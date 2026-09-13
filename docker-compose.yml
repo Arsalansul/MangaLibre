@@ -140,12 +140,10 @@ services:
         # image, not restarting the container -- which is why the default is
         # empty and the browser just asks the origin it already has open.
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
-        # Baked in as well: `next build` writes the /api rewrite -- the one that
-        # keeps port 3000 usable without nginx in front of it -- into the route
-        # manifest, destination and all.
         API_URL_INTERNAL: http://backend:8000
-    ports:
-      - "127.0.0.1:3000:3000"
+    # Deliberately unpublished. nginx reaches this on the compose network, and
+    # a browser pointed straight at :3000 got pages whose every API call then
+    # failed -- there is one way into the site, and it is port 80.
     environment:
       # Used by server-side rendering only, which runs inside the network.
       API_URL_INTERNAL: http://backend:8000

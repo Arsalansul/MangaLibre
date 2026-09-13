@@ -64,7 +64,6 @@ Copy-Item .env.example .env
 После запуска доступны:
 
 - приложение через Nginx: <http://localhost>;
-- frontend напрямую: <http://localhost:3000>;
 - backend и Swagger UI: <http://localhost:8000> и <http://localhost:8000/api/docs>;
 - health check: <http://localhost:8000/api/health>.
 
