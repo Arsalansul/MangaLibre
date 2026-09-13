@@ -63,7 +63,11 @@ def chapter_number(item: dict, *, single: bool = False, parser: str | None = Non
         if single and re.search(r"one.?shot|сингл", label, re.I):
             return "oneshot", None
         raise ParserError(f"Cannot determine actual chapter number: {label[:100]}")
-    number = format(Decimal(match.group(1).replace(",", ".")).normalize(), "f")
+    raw_number = match.group(1).replace(",", ".")
+    # MangaKatana uses the fractional token as a sequence identifier: c315.10
+    # and c315.1 are two distinct chapters. Decimal normalization would merge
+    # them and make the whole source refresh fail.
+    number = raw_number if parser == "mangakatana" and "." in raw_number else format(Decimal(raw_number).normalize(), "f")
     volume = re.search(r"(?:volume|vol\.?|том)\s*:?\s*" + number_pattern, label, re.I)
     return number, volume.group(1).replace(",", ".") if volume else None
 

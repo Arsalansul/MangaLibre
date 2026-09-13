@@ -65,6 +65,17 @@ def test_mangarawclub_decimal_chapter_comes_from_the_slug():
     assert chapter == ("7.5", None)
 
 
+def test_mangakatana_decimal_suffix_is_a_sequence_identifier():
+    assert chapter_number({
+        "title": "Chapter 315.10: Turn Back the Pendulum 10",
+        "link": "https://mangakatana.com/manga/bleach.47/c315.10",
+    }, parser="mangakatana") == ("315.10", None)
+    assert chapter_number({
+        "title": "Chapter 315.01: Turn Back The Pendulum",
+        "link": "https://mangakatana.com/manga/bleach.47/c315.1",
+    }, parser="mangakatana") == ("315.1", None)
+
+
 def test_weebcentral_source_specific_label_uses_trailing_number():
     chapter = chapter_number({
         "title": "Duel 59",
