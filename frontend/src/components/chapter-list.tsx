@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useEffect } from "react";
-import { useQuery } from "react-query";
+import { useState, useEffect, useRef } from "react";
+import { useQuery, useQueryClient } from "react-query";
 import { fetchReadProgress, fetchTitleChapters, fetchTitleSources } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { Chapter, TitleSource } from "@/types/types";
@@ -33,6 +33,11 @@ const compareChapters = (left: Chapter, right: Chapter) => {
   return byNumber || left.language.localeCompare(right.language);
 };
 
+const sourceCounts = (sources: TitleSource[]) => sources
+  .map((source) => `${source.translation_key}:${source.chapters_count}`)
+  .sort()
+  .join("|");
+
 export function ChapterList({ titleId, initialChapters, initialSources }: ChapterListProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
@@ -41,6 +46,7 @@ export function ChapterList({ titleId, initialChapters, initialSources }: Chapte
   const locale = useUiLocale((state) => state.locale);
   const l = (ru: string, en: string) => localize(locale, ru, en);
   const { isAuthenticated } = useAuth();
+  const queryClient = useQueryClient();
 
   // Carry over the translation the reader last chose here or in the reader
   // itself, so the list they left is the list they come back to instead of
@@ -66,6 +72,22 @@ export function ChapterList({ titleId, initialChapters, initialSources }: Chapte
       refetchInterval: (data) => data?.some((source) => source.refresh_pending) ? 2000 : false,
     },
   );
+  const previousSourceState = useRef({
+    counts: sourceCounts(initialSources),
+    pending: initialSources.some((source) => source.refresh_pending),
+  });
+  useEffect(() => {
+    const nextState = {
+      counts: sourceCounts(sources),
+      pending: sources.some((source) => source.refresh_pending),
+    };
+    const chaptersChanged = previousSourceState.current.counts !== nextState.counts;
+    const refreshFinished = previousSourceState.current.pending && !nextState.pending;
+    previousSourceState.current = nextState;
+    if (chaptersChanged || refreshFinished) {
+      void queryClient.invalidateQueries(["chapters", titleId]);
+    }
+  }, [queryClient, sources, titleId]);
   // Always refetched on mount: the reader marks chapters read under the same key,
   // and coming back to a list that still calls the last chapter unread is worse
   // than the one request it costs.
