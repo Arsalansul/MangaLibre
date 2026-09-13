@@ -70,7 +70,10 @@ async def discover_mwx_catalog(db, *, pages_per_source=3) -> dict:
             db.add(cursor)
             await db.flush()
         try:
-            entries = await provider.get_catalog(max_pages=pages_per_source, start_page=cursor.next_page)
+            entries = await asyncio.wait_for(
+                provider.get_catalog(max_pages=pages_per_source, start_page=cursor.next_page),
+                timeout=90,
+            )
         except Exception as exc:
             report["sources_failed"].append({"source": source_key, "error": str(exc)})
             continue
@@ -104,7 +107,7 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
         .distinct()
         .order_by(MwxCatalogCandidate.source_key)
     )).scalars().all()
-    candidates = []
+    candidates_by_source = []
     for source_key in source_keys:
         rows = (await db.execute(
             select(MwxCatalogCandidate)
@@ -115,7 +118,15 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
             .order_by(MwxCatalogCandidate.created_at)
             .limit(budget_per_source)
         )).scalars().all()
-        candidates.extend(rows)
+        candidates_by_source.append(rows)
+    # Round-robin order prevents one slow catalogue from occupying all global
+    # fetch slots while the other sources wait behind it.
+    candidates = [
+        rows[index]
+        for index in range(max((len(rows) for rows in candidates_by_source), default=0))
+        for rows in candidates_by_source
+        if index < len(rows)
+    ]
     titles = (await db.execute(
         select(Title).options(selectinload(Title.genres), selectinload(Title.authors))
     )).scalars().all()
@@ -127,26 +138,19 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
     titles_by_id = {title.id: title for title in titles}
     report = {"created": 0, "mapped_existing": 0, "ambiguous": 0, "failed": 0, "auto_accepted": 0}
 
-    # Database work must remain ordered: two source cards can resolve to the
-    # same local title. Remote reads do not have that dependency, so fetch all
-    # metadata concurrently before applying the results one by one.
-    fetch_limit = asyncio.Semaphore(METADATA_FETCH_CONCURRENCY)
-
     async def fetch(candidate):
-        async with fetch_limit:
-            try:
-                provider = chapter_provider_registry.get(candidate.source_key)
-                metadata = await provider.get_metadata(candidate.source_title_id, include_chapters=False)
-                return candidate.id, metadata_snapshot(provider, metadata), metadata["link"], None
-            except Exception as exc:  # recorded against this candidate below
-                return candidate.id, None, None, exc
+        try:
+            provider = chapter_provider_registry.get(candidate.source_key)
+            metadata = await provider.get_metadata(candidate.source_title_id, include_chapters=False)
+            return candidate.id, metadata_snapshot(provider, metadata), metadata["link"], None
+        except Exception as exc:  # recorded against this candidate below
+            return candidate.id, None, None, exc
 
-    fetched = await asyncio.gather(*(fetch(candidate) for candidate in candidates))
-    for candidate_id, snapshot, source_title_id, fetch_error in fetched:
+    async def apply_result(candidate_id, snapshot, source_title_id, fetch_error):
         try:
             candidate = await db.get(MwxCatalogCandidate, candidate_id)
             if candidate is None or candidate.state not in {"pending", "retry"}:
-                continue
+                return
             if fetch_error is not None:
                 raise fetch_error
             mapping = await db.scalar(select(SourceTitleMapping).where(
@@ -157,7 +161,7 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                 candidate.state, candidate.title_id, candidate.error = "imported", mapping.title_id, None
                 report["mapped_existing"] += 1
                 await db.commit()
-                continue
+                return
             matches = match_local_titles(snapshot, name_index, authors_by_title)
             if len(matches) > 1:
                 # A shared name opens the question; the rest of the metadata
@@ -177,7 +181,7 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                     candidate.group_key = group_key_for(snapshot, candidate.catalog_title)
                     report["ambiguous"] += 1
                     await db.commit()
-                    continue
+                    return
                 matches = {leader}
                 report["auto_accepted"] += 1
             title = await db.get(Title, next(iter(matches))) if matches else None
@@ -217,6 +221,15 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
             retry.error = str(exc)[:1000]
             report["failed"] += 1
             await db.commit()
+
+    # Fetch only one global concurrency window at a time, then persist it. If
+    # the enclosing scheduled pass reaches its deadline, completed windows stay
+    # committed and the untouched candidates remain pending for the next run.
+    for offset in range(0, len(candidates), METADATA_FETCH_CONCURRENCY):
+        batch = candidates[offset:offset + METADATA_FETCH_CONCURRENCY]
+        fetched = await asyncio.gather(*(fetch(candidate) for candidate in batch))
+        for result in fetched:
+            await apply_result(*result)
     return report
 
 

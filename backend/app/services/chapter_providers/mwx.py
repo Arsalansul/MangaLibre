@@ -20,6 +20,7 @@ from app.vendor.mwx.engine import Engine, ParserError, load_source
 
 PARSER_DIR = Path(__file__).resolve().parents[2] / "vendor" / "mwx" / "parsers"
 MANIFEST = PARSER_DIR.parent / "sources.json"
+MWX_OPERATION_TIMEOUT_SECONDS = 60
 
 
 def plain(value: str) -> str:
@@ -157,7 +158,10 @@ class MwxChapterProvider:
 
     async def get_metadata(self, url, *, include_chapters=True):
         async with self._limit:
-            return await asyncio.to_thread(self._run, "manga", url, include_chapters=include_chapters)
+            return await asyncio.wait_for(
+                asyncio.to_thread(self._run, "manga", url, include_chapters=include_chapters),
+                timeout=MWX_OPERATION_TIMEOUT_SECONDS,
+            )
 
     def _catalog(self, max_pages, start_page):
         engine = MwxEngine(self.parser, hosts=self.html_hosts)

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -27,6 +28,7 @@ logger = logging.getLogger(__name__)
 # get through. Counted per source and reset by that source's next success, so a
 # single awkward title costs nothing.
 FAILURES_BEFORE_DROPPING_SOURCE = 5
+MWX_CATALOG_JOB_TIMEOUT_SECONDS = 25 * 60
 
 
 async def sync_catalog_on_startup() -> None:
@@ -155,9 +157,17 @@ async def sync_mwx_catalog_job() -> None:
     async with redis_lock_manager.lock("mwx-catalog-sync", ttl=900) as acquired:
         if not acquired:
             return
-        async with async_session() as db:
-            report = await sync_mwx_catalog(db, pages_per_source=3, metadata_budget_per_source=200)
-            logger.info("MWX catalogue discovery finished: %s", report)
+        try:
+            async with asyncio.timeout(MWX_CATALOG_JOB_TIMEOUT_SECONDS):
+                async with async_session() as db:
+                    report = await sync_mwx_catalog(db, pages_per_source=3, metadata_budget_per_source=200)
+                    logger.info("MWX catalogue discovery finished: %s", report)
+        except TimeoutError:
+            logger.warning(
+                "MWX catalogue iteration reached its %s-second deadline; "
+                "committed batches will continue on the next run",
+                MWX_CATALOG_JOB_TIMEOUT_SECONDS,
+            )
 
 
 async def sync_mwx_metadata_job() -> None:
