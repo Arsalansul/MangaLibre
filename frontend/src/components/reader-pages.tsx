@@ -36,10 +36,11 @@ const readerMessages = {
     expandInfo: "Развернуть информацию", previousChapter: "Предыдущая глава", pageAlt: "Страница {page} из {total}",
     pageShort: "Стр.", goToPage: "Перейти к странице",
     pageView: "Вид страниц", pageViewPages: "Страницами", pageViewStrip: "Лентой",
-    externalTitle: "Эта глава опубликована вне MangaDex", externalBody: "У главы нет страниц в читалке. Откройте официальный источник в новой вкладке — список глав останется здесь.",
-    openExternal: "Открыть внешнюю главу", pagesUnavailableTitle: "Страницы сейчас недоступны", pagesUnavailable: "MangaDex не вернул страницы этой главы. Попробуйте обновить её позже.",
+    externalTitle: "Эта глава опубликована на стороннем сайте", externalBody: "У главы нет страниц в читалке. Откройте официальный источник в новой вкладке — список глав останется здесь.",
+    openExternal: "Открыть внешнюю главу", pagesUnavailableTitle: "Страницы сейчас недоступны", pagesUnavailable: "{source} не вернул страницы этой главы. Попробуйте обновить её позже.",
+    sourceNamed: "Источник {name}", sourceUnnamed: "Источник",
     chapterMissing: "Эта глава не найдена в сохранённом списке.", backToChapters: "Вернуться к главам", emptyTitle: "В этой главе нет страниц",
-    emptyBody: "MangaDex вернул пустую главу. Вернитесь к списку и выберите другую или попробуйте обновить данные позже.", chaptersList: "К списку глав",
+    emptyBody: "{source} вернул пустую главу. Вернитесь к списку и выберите другую или попробуйте обновить данные позже.", chaptersList: "К списку глав",
     comments: "Комментарии", openComments: "Открыть комментарии главы", backToInfo: "Назад к информации",
     chapterDiscussion: "Обсуждение главы", openCommentsShort: "Открыть комментарии",
     chapterDiscussionHint: "Откроются в боковой панели — место в главе не потеряется",
@@ -59,10 +60,11 @@ const readerMessages = {
     expandInfo: "Expand information", previousChapter: "Previous chapter", pageAlt: "Page {page} of {total}",
     pageShort: "Page", goToPage: "Go to page",
     pageView: "Page view", pageViewPages: "Pages", pageViewStrip: "Strip",
-    externalTitle: "This chapter is published outside MangaDex", externalBody: "This chapter has no pages in the reader. Open the official source in a new tab — the chapter list will remain here.",
-    openExternal: "Open external chapter", pagesUnavailableTitle: "Pages are currently unavailable", pagesUnavailable: "MangaDex did not return pages for this chapter. Try refreshing it later.",
+    externalTitle: "This chapter is published on an external site", externalBody: "This chapter has no pages in the reader. Open the official source in a new tab — the chapter list will remain here.",
+    openExternal: "Open external chapter", pagesUnavailableTitle: "Pages are currently unavailable", pagesUnavailable: "{source} did not return pages for this chapter. Try refreshing it later.",
+    sourceNamed: "{name}", sourceUnnamed: "The source",
     chapterMissing: "This chapter was not found in the saved list.", backToChapters: "Back to chapters", emptyTitle: "This chapter has no pages",
-    emptyBody: "MangaDex returned an empty chapter. Choose another chapter or try refreshing the data later.", chaptersList: "Chapter list",
+    emptyBody: "{source} returned an empty chapter. Choose another chapter or try refreshing the data later.", chaptersList: "Chapter list",
     comments: "Comments", openComments: "Open chapter comments", backToInfo: "Back to reading information",
     chapterDiscussion: "Chapter discussion", openCommentsShort: "Open comments",
     chapterDiscussionHint: "They open in the side panel — you keep your place in the chapter",
@@ -220,6 +222,16 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     [chapterSources, readingLanguage],
   );
   const currentSource = chapterSources.find((source) => source.chapter_id === currentChapter?.id) ?? null;
+  // Whoever the chapter actually came from. Every failure the reader is told
+  // about here is a failure of that one source, and naming MangaDex for all of
+  // them sent readers of the other half a dozen sources off to refresh a site
+  // that has nothing to do with it. The source list is a separate request, so
+  // the unnamed form stands in whenever it did not arrive -- and it is the
+  // grammatical subject in both locales, which is what keeps the sentence
+  // agreeing with any name we drop into it.
+  const sourceSubject = currentSource
+    ? t("sourceNamed", { name: currentSource.source_name })
+    : t("sourceUnnamed");
   // A site can publish the same chapter once per translation group — MangaDex
   // offered three rows all reading "MangaDex". Name the group only where it is
   // what tells two rows apart, and mark the rows that just link off the site.
@@ -907,7 +919,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
         <div className={mobileComments ? "hidden xl:block" : undefined} style={drag !== null ? { transform: `translateX(${swipeTravel}px)`, transition: swipeMotion } : undefined}>
         <div className={`mx-auto w-full ${showStrip ? "max-w-[800px] bg-white" : "max-w-[900px] bg-[#d8c4a3] sm:px-5 sm:py-5 lg:px-8 lg:py-8"}`}>
           {currentChapter?.external_url ? <ReaderState icon={<ExternalLink className="h-9 w-9" />} title={t("externalTitle")} body={t("externalBody")}><a href={currentChapter.external_url} target="_blank" rel="noopener noreferrer" className="mt-8 inline-flex h-12 items-center gap-3 bg-[#b7352d] px-6 text-sm font-medium text-white hover:bg-[#c83c33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8e271f]">{t("openExternal")}<ExternalLink className="h-4 w-4" /></a></ReaderState>
-          : pagesError ? <ReaderState icon={<BookOpen className="h-9 w-9" />} title={t("pagesUnavailableTitle")} body={t(pagesError)}><Link href={`/title/${titleId}`} className="mt-7 inline-flex h-11 items-center border border-[#6b5e4e] px-5 text-sm font-medium hover:bg-black/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8e271f]">{t("backToChapters")}</Link></ReaderState>
+          : pagesError ? <ReaderState icon={<BookOpen className="h-9 w-9" />} title={t("pagesUnavailableTitle")} body={pagesError === "pagesUnavailable" ? t("pagesUnavailable", { source: sourceSubject }) : t("chapterMissing")}><Link href={`/title/${titleId}`} className="mt-7 inline-flex h-11 items-center border border-[#6b5e4e] px-5 text-sm font-medium hover:bg-black/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8e271f]">{t("backToChapters")}</Link></ReaderState>
           // Nothing between two slices of the strip: no gap, no card, and flex
           // rather than inline boxes so there is no whitespace to collapse either.
           // The images stay `block` and auto-height, which is what holds a slice at
@@ -917,7 +929,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
           // band at once and the counter jumps to the end. On white it reads as
           // paper still arriving, not as a hole.
           : pages.length ? <div className={`flex flex-col ${showStrip ? "" : "gap-4 sm:gap-5"}`}>{pages.map((src, index) => <figure key={src} id={`page-${index + 1}`} data-page={index + 1} ref={(node) => { pageRefs.current[index] = node; }} className={`min-h-[35vh] ${immersive ? "" : "scroll-mt-14"} xl:scroll-mt-0 ${showStrip ? "" : "overflow-hidden bg-[#eadfc8] sm:rounded-[10px] sm:border sm:border-[#b69c76] sm:p-3 sm:shadow-[0_10px_28px_rgba(63,43,23,.18)]"}`}><img src={src} alt={t("pageAlt", { page: index + 1, total: pages.length })} className="block h-auto w-full" loading={index === 0 ? "eager" : "lazy"} decoding={index ? "async" : "sync"} /></figure>)}</div>
-          : <ReaderState icon={<BookOpen className="h-9 w-9" />} title={t("emptyTitle")} body={t("emptyBody")}><Link href={`/title/${titleId}`} className="mt-7 inline-flex h-11 items-center border border-[#6b5e4e] px-5 text-sm font-medium hover:bg-black/5">{t("chaptersList")}</Link></ReaderState>}
+          : <ReaderState icon={<BookOpen className="h-9 w-9" />} title={t("emptyTitle")} body={t("emptyBody", { source: sourceSubject })}><Link href={`/title/${titleId}`} className="mt-7 inline-flex h-11 items-center border border-[#6b5e4e] px-5 text-sm font-medium hover:bg-black/5">{t("chaptersList")}</Link></ReaderState>}
         </div>
         {/* What used to be eight hundred pixels of discussion at the foot of
             every chapter is now four rows: the chapter is finished, here is the
