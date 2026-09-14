@@ -311,6 +311,29 @@ async def test_proxy_routes_to_signed_source_and_rejects_bad_token(monkeypatch):
         assert (await client.get("/images/invalid")).status_code == 404
 
 
+@pytest.mark.asyncio
+async def test_proxy_retries_transient_source_failure(monkeypatch):
+    provider = MwxChapterProvider(SPEC)
+    monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
+    calls = 0
+
+    def fetch_image(url, chapter):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ReadTimeout("temporary CDN timeout")
+        return png(), url, "image/png"
+
+    monkeypatch.setattr(provider, "fetch_image", fetch_image)
+    app = FastAPI()
+    app.include_router(api.router)
+    token = provider.image_url("https://read.yagami.me/a.png", "https://read.yagami.me/chapter").rsplit("/", 1)[1]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/images/" + token)
+    assert response.content == png()
+    assert calls == 2
+
+
 def test_manifest_enables_only_complete_source_specs():
     for spec in json.loads(MANIFEST.read_text("utf-8")):
         if spec["enabled"]:

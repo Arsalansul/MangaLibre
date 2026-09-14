@@ -1,5 +1,6 @@
 """Image proxy for enabled MWX providers only, with source-bound signed URLs."""
 import asyncio
+import logging
 
 import httpx
 from fastapi import APIRouter, HTTPException
@@ -18,6 +19,24 @@ from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
 
 router = APIRouter()
 _image_slots = asyncio.Semaphore(8)
+logger = logging.getLogger(__name__)
+
+
+async def _fetch_image(provider, url: str, chapter: str):
+    """Retry a transient CDN failure before returning a broken reader page."""
+    for attempt in range(2):
+        try:
+            if isinstance(provider, MwxChapterProvider):
+                async with provider._limit:
+                    return await asyncio.to_thread(provider.fetch_image, url, chapter)
+            return await asyncio.to_thread(provider.fetch_image, url, chapter)
+        except httpx.HTTPError as exc:
+            retryable = not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code in {
+                408, 425, 429, 500, 502, 503, 504,
+            }
+            if attempt or not retryable:
+                raise
+            await asyncio.sleep(0.25)
 
 
 @router.get("/images/{token}")
@@ -37,12 +56,10 @@ async def mwx_image(token: str):
         raise HTTPException(404, "Page link is invalid or expired")
     try:
         async with _image_slots:
-            if isinstance(provider, MwxChapterProvider):
-                async with provider._limit:
-                    content, _, media_type = await asyncio.to_thread(provider.fetch_image, url, chapter)
-            else:
-                content, _, media_type = await asyncio.to_thread(provider.fetch_image, url, chapter)
+            content, _, media_type = await _fetch_image(provider, url, chapter)
     except (httpx.HTTPError, ValueError, OSError) as exc:
+        logger.warning("MWX image proxy failed for source=%s host=%s", provider.key,
+                       httpx.URL(url).host, exc_info=True)
         raise HTTPException(502, "Source image is unavailable") from exc
     return Response(content, media_type=media_type,
                     headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"})
