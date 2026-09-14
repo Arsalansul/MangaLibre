@@ -44,6 +44,7 @@ const readerMessages = {
     chapterMissing: "Эта глава не найдена в сохранённом списке.", backToChapters: "Вернуться к главам", emptyTitle: "В этой главе нет страниц",
     emptyBody: "{source} вернул пустую главу. Вернитесь к списку и выберите другую или попробуйте обновить данные позже.", chaptersList: "К списку глав",
     comments: "Комментарии", openComments: "Открыть комментарии главы", backToInfo: "Назад к информации",
+    openCommentsCounted: "Открыть комментарии главы: {count}",
     chapterDiscussion: "Обсуждение главы", openCommentsShort: "Открыть комментарии",
     chapterDiscussionHint: "Откроются в боковой панели — место в главе не потеряется",
     firstChapter: "Это первая глава", chapterFinished: "Глава {number} прочитана",
@@ -69,6 +70,7 @@ const readerMessages = {
     chapterMissing: "This chapter was not found in the saved list.", backToChapters: "Back to chapters", emptyTitle: "This chapter has no pages",
     emptyBody: "{source} returned an empty chapter. Choose another chapter or try refreshing the data later.", chaptersList: "Chapter list",
     comments: "Comments", openComments: "Open chapter comments", backToInfo: "Back to reading information",
+    openCommentsCounted: "Open chapter comments: {count}",
     chapterDiscussion: "Chapter discussion", openCommentsShort: "Open comments",
     chapterDiscussionHint: "They open in the side panel — you keep your place in the chapter",
     firstChapter: "This is the first chapter", chapterFinished: "Chapter {number} finished",
@@ -1091,7 +1093,21 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
           </div></>)}</div><NavButton href={nextHref} label={t("nextChapter")}><ArrowRight className="h-4 w-4" /></NavButton>
         {currentChapter && !currentChapter.external_url && <>
           <span aria-hidden className="h-6 w-px shrink-0 bg-white/10 xl:hidden" />
-          <button type="button" onClick={mobileComments ? closeMobileComments : openMobileComments} aria-label={mobileComments ? t("backToPages") : t("openComments")} className="grid h-11 w-11 shrink-0 place-items-center border border-white/15 text-[#d7d1c8] hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31] xl:hidden">{mobileComments ? <X className="h-4 w-4" /> : <MessageCircle className="h-4 w-4" />}</button>
+          {/* The one place on a phone where the size of the discussion can be
+              read, and the square has to stay 44px wide for it: this bar is
+              four squares and a line, and a button that grew a digit would
+              shove the whole row sideways the moment the count arrived. So
+              the number goes under the icon rather than beside it. */}
+          <button type="button" onClick={mobileComments ? closeMobileComments : openMobileComments} aria-label={mobileComments ? t("backToPages") : commentCount === null ? t("openComments") : t("openCommentsCounted", { count: commentCount })} className="grid h-11 w-11 shrink-0 place-items-center border border-white/15 text-[#d7d1c8] hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31] xl:hidden">
+            {mobileComments ? <X className="h-4 w-4" /> : (
+              <span className="flex flex-col items-center leading-none">
+                <MessageCircle className="h-4 w-4" aria-hidden />
+                {/* Three digits stop being legible at this size, and no
+                    chapter thread that big needs an exact number on a bar. */}
+                {commentCount !== null && <span aria-hidden className="mt-1 tabular-nums text-[10px] text-[#9b978f]">{commentCount > 99 ? "99+" : commentCount}</span>}
+              </span>
+            )}
+          </button>
         </>}</div>
       </footer>
     </div>
