@@ -33,8 +33,11 @@ async def _catalog_query(
         limit=25,
         type=None,
         status=None,
-        genre=None,
-        tag=None,
+        genre=[],
+        tag=[],
+        exclude_genre=[],
+        exclude_tag=[],
+        match="all",
         year=None,
         age=None,
         min_rating=None,
@@ -46,7 +49,9 @@ async def _catalog_query(
         db=db,
     )
 
-    assert result == {"total": 0, "items": []}
+    assert (result["total"], result["items"]) == (0, [])
+    # The vocabulary echo is empty here; `test_genres.py` covers it.
+    assert result["applied"]["match"] == "all"
     return [
         statement.compile(
             dialect=postgresql.dialect(),

@@ -14,6 +14,7 @@ from app.api import catalog, covers, search, users, library, ratings, social, re
 from app.database.session import async_session
 from app.services.sync_service import SyncService
 from app.services.chapter_providers import chapter_provider_registry
+from app.services.catalog_cache import catalog_cache
 from app.services.page_cache import page_list_cache
 from app.services.redis_lock import redis_lock_manager
 from app.services.mwx_metadata import refresh_mwx_metadata
@@ -224,6 +225,7 @@ async def lifespan(app: FastAPI):
         await chapter_provider_registry.close_all()
         await redis_lock_manager.close()
         await page_list_cache.close()
+        await catalog_cache.close()
         await covers.close_client()
 
 

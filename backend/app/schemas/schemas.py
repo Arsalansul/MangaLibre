@@ -101,9 +101,28 @@ class TitleResponse(BaseModel):
         from_attributes = True
 
 
+class AppliedVocabularyFilters(BaseModel):
+    """The canonical spelling of the genre filter the request actually got.
+
+    A catalogue link outlives the vocabulary it was written against: the merge
+    deleted the row `?genre=драма` named and folded the one `?genre=yuri` did.
+    Both still mean a genre we have, so the API answers them and says here
+    which rows it used, letting the page replace the dead spelling in its
+    address bar instead of carrying it to the next request.
+    """
+
+    genre: List[str] = []
+    tag: List[str] = []
+    exclude_genre: List[str] = []
+    exclude_tag: List[str] = []
+    match: str = "all"
+
+
 class TitleListResponse(BaseModel):
     total: int
     items: List[TitleResponse]
+    # Absent on the endpoints that take no genre filter at all.
+    applied: Optional[AppliedVocabularyFilters] = None
 
 
 class RelatedTitleItem(BaseModel):

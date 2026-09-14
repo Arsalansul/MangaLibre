@@ -57,6 +57,15 @@ class Settings(BaseSettings):
     # a MangaDex At-Home base URL, good for about fifteen minutes -- so a cached
     # list cannot outlive the URLs it holds.
     PAGE_LIST_CACHE_TTL: int = 600  # 10 minutes
+    # How long a filtered catalogue total is reused. Counting a genre filter
+    # walks the join table, and an infinite scroll asks for the same total
+    # once per page even though it cannot change between them. A catalogue
+    # that gained a title reads the same for a few minutes either way.
+    CATALOG_COUNT_CACHE_TTL: int = 300  # 5 minutes
+    # The vocabulary listing counts every row in `title_genres` to put a
+    # number beside each filter option, and the vocabulary itself only
+    # changes when someone edits `genre_vocabulary.py` and redeploys.
+    CATALOG_VOCABULARY_CACHE_TTL: int = 900  # 15 minutes
     CHAPTER_PROVIDER: str = "mangadex"
     MANGAPDF_API_URL: str = "https://api.mangapdf.org"
     MANGAPDF_TIMEOUT_SECONDS: float = 20.0

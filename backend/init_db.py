@@ -485,6 +485,12 @@ async def create_tables():
         await conn.execute(text(
             "CREATE INDEX IF NOT EXISTS ix_genres_kind ON genres (kind)"
         ))
+        # The join table is keyed (title_id, genre_id), so every catalogue
+        # filter -- which asks the opposite question, which titles wear this
+        # genre -- scanned all four hundred and seventy thousand rows.
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_title_genres_genre_id ON title_genres (genre_id, title_id)"
+        ))
     logger.info("Таблицы созданы")
 
 

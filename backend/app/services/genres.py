@@ -13,6 +13,7 @@ from __future__ import annotations
 import html
 import logging
 import re
+from collections.abc import Sequence
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -82,3 +83,39 @@ async def resolve_genre_id(db: AsyncSession, name: str) -> int | None:
     if genre_id is None:
         logger.info("Ярлык вне словаря жанров, пропущен: %r", normalized)
     return genre_id
+
+
+async def resolve_filter_slugs(
+    db: AsyncSession, values: Sequence[str] | None
+) -> tuple[list[int], list[str]]:
+    """Turn what a catalogue link carries into genre ids and canonical slugs.
+
+    A link outlives the vocabulary it was written against. `?genre=драма`
+    pointed at a row the merge deleted and `?genre=yuri` at one it folded into
+    Girls' Love; both still name a genre we have, so both keep working. The
+    canonical slugs come back alongside the ids so the page can rewrite its
+    address bar rather than leave a dead spelling in it.
+
+    Order is the caller's, duplicates and unknown labels are dropped: a filter
+    the vocabulary cannot place would otherwise silently match nothing and read
+    as an empty catalogue rather than a typo.
+    """
+    keys = [alias_key(value) for value in (values or []) if value and value.strip()]
+    if not keys:
+        return [], []
+    rows = (await db.execute(
+        select(GenreAlias.alias, Genre.id, Genre.slug)
+        .join(Genre, Genre.id == GenreAlias.genre_id)
+        .where(GenreAlias.alias.in_(set(keys)))
+    )).all()
+    by_key = {alias: (genre_id, slug) for alias, genre_id, slug in rows}
+
+    ids: list[int] = []
+    slugs: list[str] = []
+    for key in keys:
+        found = by_key.get(key)
+        if found is None or found[0] in ids:
+            continue
+        ids.append(found[0])
+        slugs.append(found[1])
+    return ids, slugs

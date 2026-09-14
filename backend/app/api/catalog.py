@@ -1,3 +1,5 @@
+import hashlib
+import json
 import logging
 from datetime import datetime, timezone
 import httpx
@@ -9,7 +11,7 @@ from sqlalchemy.orm import selectinload
 from typing import Annotated, Optional, List
 
 from app.database.session import async_session, get_db
-from app.models.models import Title, Genre, Author, Chapter, LogicalChapter, SourceRelease, SourceTitleMapping, Team, TitleRelation, is_local_title
+from app.models.models import Title, Genre, TitleGenre, Author, Chapter, LogicalChapter, SourceRelease, SourceTitleMapping, Team, TitleRelation, is_local_title
 from app.schemas.schemas import ChapterSourceResponse, RelatedTitleListResponse, TitleResponse, TitleListResponse, TitleSourceResponse, TitleTeamResponse, ChapterResponse, TitleUpdate
 from app.services.mangadex_service import mangadex_service
 from app.services.chapter_listing import (
@@ -21,7 +23,9 @@ from app.services.chapter_listing import (
     translation_key,
 )
 from app.services.chapter_providers import chapter_provider_registry
+from app.services.catalog_cache import catalog_cache
 from app.services.cover_urls import public_cover_url, upstream_cover_url
+from app.services.genres import resolve_filter_slugs
 from app.services.storage import StorageBackend, absolute_media_url, get_storage
 from app.core.config import get_settings
 from app.services.page_cache import page_list_cache
@@ -168,20 +172,27 @@ async def get_catalog(
     limit: int = Query(25, ge=1, le=100),
     type: Optional[str] = None,
     status: Optional[str] = None,
-    genre: Optional[str] = None,
-    tag: Optional[str] = None,
+    genre: Annotated[list[str], Query()] = [],
+    tag: Annotated[list[str], Query()] = [],
+    exclude_genre: Annotated[list[str], Query()] = [],
+    exclude_tag: Annotated[list[str], Query()] = [],
+    match: str = Query(
+        "all",
+        pattern="^(all|any)$",
+        description="How several selected genres and tags combine",
+    ),
     year: Optional[int] = Query(None, ge=1900, le=2100),
-    age: Optional[str] = Query(None, regex="^(safe|adult)$"),
+    age: Optional[str] = Query(None, pattern="^(safe|adult)$"),
     min_rating: Optional[float] = Query(None, ge=0, le=10),
     min_chapters: Optional[int] = Query(None, ge=0),
     chapter_language: Optional[str] = Query(
         None,
-        regex="^(ru|en|ja|ko|zh)$",
+        pattern="^(ru|en|ja|ko|zh)$",
         description="Filter by languages with available chapters",
     ),
-    title_language: Optional[str] = Query(None, regex="^(ru|en|ja|ko|zh)$"),
-    sort: str = Query("rating", regex="^(rating|created_at|title|year)$"),
-    order: Optional[str] = Query(None, regex="^(asc|desc)$"),
+    title_language: Optional[str] = Query(None, pattern="^(ru|en|ja|ko|zh)$"),
+    sort: str = Query("rating", pattern="^(rating|created_at|title|year)$"),
+    order: Optional[str] = Query(None, pattern="^(asc|desc)$"),
     db: AsyncSession = Depends(get_db),
 ):
     offset = (page - 1) * limit
@@ -196,10 +207,33 @@ async def get_catalog(
         filters.append(Title.status == status)
     if year:
         filters.append(Title.year == year)
-    if genre:
-        filters.append(Title.genres.any(or_(Genre.slug == genre, Genre.name == genre)))
-    if tag:
-        filters.append(Title.genres.any(or_(Genre.slug == tag, Genre.name == tag)))
+    # Two controls, one vocabulary table, so the two parameters resolve the
+    # same way and then combine as one set: a reader picking two genres and a
+    # tag is asking one question about three labels, not two questions.
+    genre_ids, genre_slugs = await resolve_filter_slugs(db, genre)
+    tag_ids, tag_slugs = await resolve_filter_slugs(db, tag)
+    exclude_genre_ids, exclude_genre_slugs = await resolve_filter_slugs(db, exclude_genre)
+    exclude_tag_ids, exclude_tag_slugs = await resolve_filter_slugs(db, exclude_tag)
+    selected_ids = list(dict.fromkeys(genre_ids + tag_ids))
+    excluded_ids = list(dict.fromkeys(exclude_genre_ids + exclude_tag_ids))
+
+    if selected_ids:
+        wanted = select(TitleGenre.title_id).where(TitleGenre.genre_id.in_(selected_ids))
+        if match == "all" and len(selected_ids) > 1:
+            # One grouped pass rather than a predicate per label: the median
+            # title carries four genres, so an AND of three is already thin and
+            # the planner should see the whole condition at once.
+            wanted = wanted.group_by(TitleGenre.title_id).having(
+                func.count() == len(selected_ids)
+            )
+        filters.append(Title.id.in_(wanted))
+    if excluded_ids:
+        # Exclusion is absolute in either mode. "Any of these, but never that"
+        # is the request; a mode that softened it would make the control a
+        # suggestion, which is not what an exclude button reads as anywhere.
+        filters.append(Title.id.notin_(
+            select(TitleGenre.title_id).where(TitleGenre.genre_id.in_(excluded_ids))
+        ))
     if age == "safe":
         filters.append(Title.is_adult.is_(False))
     elif age == "adult":
@@ -304,27 +338,100 @@ async def get_catalog(
     }
     sort_column = sort_columns[sort]
     sort_order = order or ("asc" if sort == "title" else "desc")
-    query = query.order_by(
-        sort_column.asc() if sort_order == "asc" else sort_column.desc(),
-        Title.id.asc(),
-    )
+    chosen_order = sort_column.asc() if sort_order == "asc" else sort_column.desc()
+
+    if match == "any" and len(selected_ids) > 1:
+        # Under "any", a title carrying four of the selected labels and one
+        # carrying a single label are both results, and the reader did not ask
+        # for them in rating order -- they asked which of them fits best. The
+        # chosen sort stays, one step down, to order titles that fit equally.
+        matches = (
+            select(
+                TitleGenre.title_id.label("title_id"),
+                func.count().label("matches"),
+            )
+            .where(TitleGenre.genre_id.in_(selected_ids))
+            .group_by(TitleGenre.title_id)
+            .subquery()
+        )
+        query = query.join(matches, matches.c.title_id == Title.id)
+        query = query.order_by(matches.c.matches.desc(), chosen_order, Title.id.asc())
+    else:
+        query = query.order_by(chosen_order, Title.id.asc())
 
     query = query.offset(offset).limit(limit)
     query = query.options(*TITLE_LOAD_OPTIONS)
     result = await db.execute(query)
     titles = result.scalars().all()
 
-    total_result = await db.execute(count_query)
-    total = total_result.scalar()
+    # The total cannot change between pages of one infinite scroll, and it is
+    # the expensive half of the request: counting a genre filter walks the
+    # join table. It is also what the filter form's live count asks for on
+    # its own, once per pick, before the reader has applied anything.
+    async def count_titles() -> int:
+        return (await db.execute(count_query)).scalar() or 0
 
-    return {"total": total, "items": titles}
+    signature = hashlib.sha1(json.dumps([
+        type, status, year, age, min_rating, min_chapters,
+        requested_chapter_language, sorted(selected_ids), sorted(excluded_ids), match,
+    ], default=str).encode()).hexdigest()[:16]
+    total = await catalog_cache.get_or_compute(
+        "total:" + signature, settings.CATALOG_COUNT_CACHE_TTL, count_titles
+    )
+
+    return {
+        "total": total,
+        "items": titles,
+        "applied": {
+            "genre": genre_slugs,
+            "tag": tag_slugs,
+            "exclude_genre": exclude_genre_slugs,
+            "exclude_tag": exclude_tag_slugs,
+            "match": match,
+        },
+    }
 
 
 @router.get("/genres")
 async def get_genres(db: AsyncSession = Depends(get_db)):
-    """Жанры, доступные для фильтра каталога."""
-    result = await db.execute(select(Genre).order_by(Genre.name.asc()))
-    return [{"id": item.id, "name": item.name, "slug": item.slug} for item in result.scalars()]
+    """Словарь каталога: обе половины, оба языка, с числом тайтлов.
+
+    `kind` is what splits the Genre control from the Tag one -- they read the
+    same table and, before it existed, offered the same list. Both names ship
+    on every row because the reader's language lives in localStorage and the
+    catalogue renders on the server, so the choice can only be made in the
+    browser, after the labels have already arrived.
+    """
+
+    async def vocabulary() -> list[dict]:
+        counts = (
+            select(TitleGenre.genre_id.label("genre_id"), func.count().label("titles"))
+            .group_by(TitleGenre.genre_id)
+            .subquery()
+        )
+        rows = await db.execute(
+            select(Genre, func.coalesce(counts.c.titles, 0))
+            .outerjoin(counts, counts.c.genre_id == Genre.id)
+            .order_by(Genre.name.asc())
+        )
+        return [
+            {
+                "id": item.id,
+                "slug": item.slug,
+                "kind": item.kind,
+                # `name` is the spelling that founded the row, kept for clients
+                # written before the table had a column per language.
+                "name": item.name,
+                "name_ru": item.name_ru or item.name,
+                "name_en": item.name_en or item.name,
+                "count": count,
+            }
+            for item, count in rows
+        ]
+
+    return await catalog_cache.get_or_compute(
+        "vocabulary:v1", settings.CATALOG_VOCABULARY_CACHE_TTL, vocabulary
+    )
 
 
 @router.get("/popular", response_model=TitleListResponse)
@@ -376,7 +483,7 @@ async def search_mangadex(q: str = Query(..., min_length=1)):
 async def get_catalog_infinite(
     page: int = Query(1, ge=1),
     limit: int = Query(24, ge=1, le=100),
-    sort: str = Query("rating", regex="^(rating|created_at|title|year)$"),
+    sort: str = Query("rating", pattern="^(rating|created_at|title|year)$"),
 ):
     """Получить каталог с бесконечной пагинацией (загрузка из MangaDex API)"""
     # Параметры для MangaDex API
@@ -572,7 +679,7 @@ async def get_title_chapters(
     language: Annotated[
         Optional[str],
         Query(
-            regex=r"^[a-z]{2,3}(?:-[a-z]{2,4})?$",
+            pattern=r"^[a-z]{2,3}(?:-[a-z]{2,4})?$",
             description="Язык перевода MangaDex; без параметра возвращаются все языки",
         ),
     ] = None,
