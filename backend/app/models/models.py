@@ -205,8 +205,33 @@ class Genre(Base):
     id = Column(Integer, primary_key=True)
     name = Column(String, unique=True, nullable=False)
     slug = Column(String, unique=True, nullable=False)
+    # Two controls, one table: "genre" is the short authored list the Genre
+    # filter offers, "tag" the long list of themes and formats the importers
+    # bring in. Without the split both controls showed the same 194 options.
+    kind = Column(String, nullable=False, server_default="tag")
+    # `name` is whatever spelling founded the row; these are the pair the
+    # catalogue renders, picked by the reader's interface language.
+    name_ru = Column(String)
+    name_en = Column(String)
 
     titles = relationship("Title", secondary="title_genres", back_populates="genres")
+    aliases = relationship("GenreAlias", back_populates="genre", cascade="all, delete-orphan")
+
+
+class GenreAlias(Base):
+    """Every spelling that has ever meant one genre, folded to a lookup key.
+
+    Importers speak different languages and spell the same label several ways.
+    Before this table each spelling founded its own row, and the vocabulary
+    grew to 194 entries, half of them duplicates and typos of the other half.
+    """
+
+    __tablename__ = "genre_aliases"
+
+    alias = Column(String, primary_key=True)
+    genre_id = Column(Integer, ForeignKey("genres.id", ondelete="CASCADE"), nullable=False, index=True)
+
+    genre = relationship("Genre", back_populates="aliases")
 
 
 class TitleGenre(Base):

@@ -12,11 +12,11 @@ import uuid
 from sqlalchemy import select
 
 from app.database.session import async_session
-from app.models.models import Title, SourceTitleMapping, Genre, TitleGenre
+from app.models.models import Title, SourceTitleMapping, TitleGenre
 from app.scripts.import_mangabuff_title import matching_titles
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.mwx import plain
-from app.services.genres import get_or_create_genre, normalize_genre_name
+from app.services.genres import normalize_genre_name, resolve_genre_id
 from app.services.mwx_metadata import is_mwx_provider, metadata_snapshot
 from app.services.sync_service import SyncService
 
@@ -82,11 +82,10 @@ async def run(args):
                 normalized for raw in metadata.get("genres", [])
                 if (normalized := normalize_genre_name(plain(raw)))
             ):
-                genre = await db.scalar(select(Genre).where(Genre.name == name))
-                genre_id = genre.id if genre else await get_or_create_genre(db, name)
-                # Different source labels can normalize to the same genre slug.
-                # The join table is keyed by (title_id, genre_id), so add it once.
-                if genre_id not in genre_ids:
+                genre_id = await resolve_genre_id(db, name)
+                # Different source labels can mean the same genre. The join
+                # table is keyed by (title_id, genre_id), so add it once.
+                if genre_id is not None and genre_id not in genre_ids:
                     db.add(TitleGenre(title_id=title.id, genre_id=genre_id))
                     genre_ids.add(genre_id)
         title_id = title.id

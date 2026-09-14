@@ -13,10 +13,11 @@ history only; backend/alembic/env.py refuses to run and explains why.
 import asyncio
 import logging
 
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 
 from app.database.session import engine, async_session
-from app.models.models import Base, Genre
+from app.models.models import Base, Genre, GenreAlias
+from app.services.genre_vocabulary import CANON, alias_key, iter_aliases
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -471,31 +472,75 @@ async def create_tables():
         # The catalogue pass now looks an author up by name for every imported
         # title, which is a sequential scan of the table without this.
         await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_authors_name ON authors (name)"))
+        # The two halves of one table: a short authored list of genres and a
+        # long list of imported tags. Both filters read the same rows before
+        # this, so both offered all 194 options.
+        await conn.execute(text(
+            "ALTER TABLE genres ADD COLUMN IF NOT EXISTS kind VARCHAR NOT NULL DEFAULT 'tag'"
+        ))
+        # The catalogue is read in two languages; one `name` column can only
+        # be in one of them, and which one depended on who imported the row.
+        await conn.execute(text("ALTER TABLE genres ADD COLUMN IF NOT EXISTS name_ru VARCHAR"))
+        await conn.execute(text("ALTER TABLE genres ADD COLUMN IF NOT EXISTS name_en VARCHAR"))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_genres_kind ON genres (kind)"
+        ))
     logger.info("Таблицы созданы")
 
 
 async def seed_genres():
-    """Базовые жанры"""
-    genres_data = [
-        ("Экшен", "action"), ("Приключения", "adventure"), ("Комедия", "comedy"),
-        ("Драма", "drama"), ("Фэнтези", "fantasy"), ("Ужасы", "horror"),
-        ("Романтика", "romance"), ("Фантастика", "sci-fi"), ("Повседневность", "slice-of-life"),
-        ("Спорт", "sports"), ("Триллер", "thriller"), ("Детектив", "mystery"),
-        ("Психология", "psychological"), ("Сверхъестественное", "supernatural"),
-        ("История", "historical"), ("Боевые искусства", "martial-arts"),
-        ("Школьная жизнь", "school-life"), ("Исекай", "isekai"),
-        ("Реинкарнация", "reincarnation"), ("Магия", "magic"),
-        ("Игра", "game"), ("Гарем", "harem"),
-        ("Сёнэн", "shounen"), ("Сёдзё", "shoujo"), ("Сэйнэн", "seinen"), ("Дзёсэй", "josei"),
-    ]
+    """Приводит словарь жанров и тегов к каноническому виду.
 
+    The vocabulary is closed: importers resolve a label through the alias
+    table and skip what they cannot place, so this is the only writer of
+    the genres table. Rows an older build created and this list no longer
+    names are left alone -- clearing them out is the merge script's job,
+    because that moves title links and cannot be part of every startup.
+    """
     async with async_session() as db:
-        for name, slug in genres_data:
-            result = await db.execute(select(Genre).where(Genre.slug == slug))
-            if result.scalar_one_or_none() is None:
-                db.add(Genre(name=name, slug=slug))
+        existing = list((await db.execute(select(Genre))).scalars())
+        rows = {genre.slug: genre for genre in existing}
+        by_name = {alias_key(genre.name): genre for genre in existing}
+        for slug, (kind, name_ru, name_en) in CANON.items():
+            genre = rows.get(slug)
+            if genre is None:
+                # No row wears this slug, but one may wear the name under an
+                # older slug -- "Boys' Love" was slugged with the apostrophe
+                # still in it, which then travelled into catalogue URLs.
+                genre = by_name.get(alias_key(name_ru)) or by_name.get(alias_key(name_en))
+                if genre is not None:
+                    genre.slug = slug
+                else:
+                    genre = Genre(name=name_ru, slug=slug)
+                    db.add(genre)
+            genre.kind, genre.name_ru, genre.name_en = kind, name_ru, name_en
+        await db.flush()
+
+        ids = {
+            genre.slug: genre.id
+            for genre in (await db.execute(select(Genre))).scalars()
+        }
+        known = {
+            row.alias: row.genre_id
+            for row in (await db.execute(select(GenreAlias))).scalars()
+        }
+        added = 0
+        # A slug and an English name are often the same word, so the stream
+        # repeats itself; the alias is the key, so collapse it before writing.
+        for alias, slug in dict(iter_aliases()).items():
+            genre_id = ids.get(slug)
+            if genre_id is None or known.get(alias) == genre_id:
+                continue
+            if alias in known:
+                # The spelling moved to another genre: the map is the authority.
+                await db.execute(
+                    update(GenreAlias).where(GenreAlias.alias == alias).values(genre_id=genre_id)
+                )
+            else:
+                db.add(GenreAlias(alias=alias, genre_id=genre_id))
+            added += 1
         await db.commit()
-    logger.info(f"Добавлено жанров: {len(genres_data)}")
+    logger.info("Словарь: %d жанров и тегов, %d написаний обновлено", len(CANON), added)
 
 
 async def main():

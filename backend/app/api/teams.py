@@ -60,7 +60,7 @@ from app.schemas.schemas import (
     TitleResponse,
 )
 from app.services.chapter_providers.local import SOURCE_KEY
-from app.services.genres import get_or_create_genre
+from app.services.genres import resolve_genre_id
 from app.services.storage import LocalDiskStorage, StorageBackend, absolute_media_url, get_storage
 from app.services.title_metadata import ShikimoriCatalogue
 from app.services.upload_service import UploadRejected, ingest_chapter_archive
@@ -497,9 +497,17 @@ async def create_team_title(
     # Resolved before the Title exists. Appending to `title.genres` on a row that
     # has already been flushed makes SQLAlchemy load the collection first, and a
     # lazy load on an async session raises rather than waits.
-    genres = [
-        await db.get(Genre, await get_or_create_genre(db, name))
+    # A label outside the catalogue vocabulary is dropped rather than added
+    # to it: the filter lists a fixed set, and one team must not extend it.
+    # A list, not a generator: `await` would make a generator expression an
+    # async one, which dict.fromkeys cannot read.
+    resolved = [
+        await resolve_genre_id(db, name)
         for name in dict.fromkeys(genre.strip() for genre in payload.genres if genre.strip())
+    ]
+    genres = [
+        await db.get(Genre, genre_id)
+        for genre_id in dict.fromkeys(gid for gid in resolved if gid is not None)
     ]
 
     title = Title(

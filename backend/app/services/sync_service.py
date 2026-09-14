@@ -30,7 +30,7 @@ from app.services.chapter_providers import (
     chapter_provider_registry,
 )
 from app.services.cover_urls import upstream_cover_url
-from app.services.genres import get_or_create_genre
+from app.services.genres import resolve_genre_id
 from app.services.mangadex_service import mangadex_service
 
 logger = logging.getLogger(__name__)
@@ -241,8 +241,8 @@ class SyncService:
                     authors.append({"name": name, "role": role})
         return authors
 
-    async def _get_or_create_genre(self, name: str) -> int:
-        return await get_or_create_genre(self.db, name)
+    async def _resolve_genre_id(self, name: str) -> int | None:
+        return await resolve_genre_id(self.db, name)
 
     async def _sync_title_relations(self, title: Title, relationships: List[Dict]) -> None:
         for relationship in relationships:
@@ -336,7 +336,9 @@ class SyncService:
 
         # Sync genres
         for genre_name in genre_names:
-            genre_id = await self._get_or_create_genre(genre_name)
+            genre_id = await self._resolve_genre_id(genre_name)
+            if genre_id is None:
+                continue
             existing = await self.db.execute(
                 select(TitleGenre).where(
                     TitleGenre.title_id == title.id,

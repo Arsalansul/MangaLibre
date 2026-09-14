@@ -12,7 +12,7 @@ from app.services.authors import author_keys, link_authors
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
 from app.services.chapter_providers.mwx import MwxChapterProvider, plain
-from app.services.genres import get_or_create_genre
+from app.services.genres import resolve_genre_id
 from app.services.mwx_metadata import cover_proxy_url, metadata_snapshot
 from app.services.title_match import (
     author_index_for, confident_leader, group_key_for, match_local_titles, rank_matches, title_names,
@@ -207,7 +207,9 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                     source_title_id=source_title_id, confirmed=True, metadata_snapshot=snapshot))
             candidate.state, candidate.title_id, candidate.error = "imported", title.id, None
             for name in snapshot["genres"]:
-                genre_id = await get_or_create_genre(db, name)
+                genre_id = await resolve_genre_id(db, name)
+                if genre_id is None:
+                    continue
                 exists = await db.scalar(select(TitleGenre).where(
                     TitleGenre.title_id == title.id, TitleGenre.genre_id == genre_id))
                 if exists is None:
@@ -327,7 +329,9 @@ async def import_mwx_title(
     mapping.metadata_snapshot = snapshot
     await link_authors(db, title.id, snapshot["authors"])
     for name in snapshot["genres"]:
-        genre_id = await get_or_create_genre(db, name)
+        genre_id = await resolve_genre_id(db, name)
+        if genre_id is None:
+            continue
         exists = await db.scalar(select(TitleGenre).where(
             TitleGenre.title_id == title.id, TitleGenre.genre_id == genre_id,
         ))

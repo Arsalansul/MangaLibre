@@ -1,20 +1,26 @@
-"""One place to validate and turn a genre name into a genre row.
+"""One place to validate a genre label and find the row it belongs to.
 
-The slug is what makes the catalogue's genre filter work across sources that do
-not share a language: the database is seeded with Russian names and English
-slugs, MangaDex sends "Action", Shikimori sends both "Action" and "Экшен". Feed
-this the English name from either and they land on the same row, which is the
-row the filter on the catalogue page already links to.
+The catalogue filter only works if sources that do not share a language land
+on the same row: MangaDex sends "Action", Shikimori sends "Экшен", and one
+scraper has sent "экшн", "экшен" and "экщн". Slugging the label was supposed
+to do that and instead founded a row per spelling, so the lookup now goes
+through the alias table, and a label with no alias is skipped rather than
+made into a genre. Adding to the vocabulary is an edit to
+`app/services/genre_vocabulary.py`, which is a decision, not an import.
 """
 from __future__ import annotations
 
 import html
+import logging
 import re
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.models import Genre
+from app.models.models import Genre, GenreAlias
+from app.services.genre_vocabulary import alias_key
+
+logger = logging.getLogger(__name__)
 
 
 _SPACE = re.compile(r"\s+")
@@ -57,14 +63,22 @@ def genre_slug(name: str) -> str:
     return name.lower().replace(" ", "-").replace("/", "-")
 
 
-async def get_or_create_genre(db: AsyncSession, name: str) -> int:
+async def resolve_genre_id(db: AsyncSession, name: str) -> int | None:
+    """The id of the genre this label means, or ``None`` if we do not know it.
+
+    Returning ``None`` is the point: an unrecognised label used to become a
+    new filter option, and a catalogue whose vocabulary anyone can extend is
+    a catalogue nobody can filter. Unknown labels are logged so a real new
+    tag can be added to the vocabulary deliberately.
+    """
     normalized = normalize_genre_name(name)
     if normalized is None:
-        raise ValueError("Invalid genre name")
-    slug = genre_slug(normalized)
-    genre = await db.scalar(select(Genre).where(Genre.slug == slug))
-    if genre is None:
-        genre = Genre(name=normalized, slug=slug)
-        db.add(genre)
-        await db.flush()
-    return genre.id
+        return None
+    key = alias_key(normalized)
+    genre_id = await db.scalar(select(GenreAlias.genre_id).where(GenreAlias.alias == key))
+    if genre_id is None:
+        # Written before the alias table existed, or seeded by hand.
+        genre_id = await db.scalar(select(Genre.id).where(Genre.slug == genre_slug(normalized)))
+    if genre_id is None:
+        logger.info("Ярлык вне словаря жанров, пропущен: %r", normalized)
+    return genre_id

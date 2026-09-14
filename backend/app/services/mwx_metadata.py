@@ -6,12 +6,12 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app.models.models import Genre, SourceTitleMapping, Title, TitleGenre, is_local_title
+from app.models.models import SourceTitleMapping, Title, TitleGenre, is_local_title
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
 from app.services.chapter_providers.mwx import MwxChapterProvider, plain
 from app.services.authors import author_names, link_authors
-from app.services.genres import get_or_create_genre, normalize_genre_name
+from app.services.genres import normalize_genre_name, resolve_genre_id
 
 
 def is_mwx_provider(provider) -> bool:
@@ -119,9 +119,8 @@ async def refresh_mwx_metadata(db) -> dict:
             apply_snapshot(mapping.title, mapping.metadata_snapshot, snapshot)
             existing_genre_ids = {genre.id for genre in mapping.title.genres}
             for name in snapshot["genres"]:
-                genre = await db.scalar(select(Genre).where(Genre.name == name))
-                genre_id = genre.id if genre else await get_or_create_genre(db, name)
-                if genre_id not in existing_genre_ids:
+                genre_id = await resolve_genre_id(db, name)
+                if genre_id is not None and genre_id not in existing_genre_ids:
                     db.add(TitleGenre(title_id=mapping.title_id, genre_id=genre_id))
                     existing_genre_ids.add(genre_id)
             await link_authors(db, mapping.title_id, snapshot["authors"])
