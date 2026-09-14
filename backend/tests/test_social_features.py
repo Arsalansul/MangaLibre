@@ -47,8 +47,11 @@ async def _social_session():
     title = Title(mangadex_id="title-1", title="Title")
     db.add_all([owner, other, title])
     await db.flush()
-    # One chapter, two translations of it: a legacy row the reader addresses by
-    # its own id, and a release-only one it addresses by minus the release id.
+    # One chapter, two translations of it -- deliberately in different
+    # languages, because the thread hangs off the logical chapter and is
+    # shared by every release of it whatever language each one is in. A
+    # legacy row the reader addresses by its own id, and a release-only one
+    # it addresses by minus the release id.
     logical = LogicalChapter(title_id=title.id, chapter_number="1")
     db.add(logical)
     await db.flush()
@@ -57,9 +60,10 @@ async def _social_session():
     db.add(chapter)
     await db.flush()
     db.add(SourceRelease(logical_chapter_id=logical.id, source_key="legacy",
-                         source_chapter_id="c1", legacy_chapter_id=chapter.id))
+                         source_chapter_id="c1", language="en",
+                         legacy_chapter_id=chapter.id))
     release_only = SourceRelease(logical_chapter_id=logical.id, source_key="team",
-                                 source_chapter_id="c1-team")
+                                 source_chapter_id="c1-team", language="ru")
     db.add(release_only)
     await db.commit()
     return engine, db, owner, other, title, chapter, release_only
