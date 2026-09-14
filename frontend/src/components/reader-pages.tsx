@@ -11,6 +11,7 @@ import { useReaderPageView, type PageView } from "@/stores/page-view";
 import { fetchReadProgress, markChapterRead } from "@/lib/api";
 import { AddToLibraryButton } from "@/components/add-to-library-button";
 import { CommentsSection } from "@/components/comments-section";
+import { ReaderPageImage } from "@/components/reader-page-image";
 import { TeamVerifiedBadge } from "@/components/team-verified-badge";
 import type { Chapter, ChapterPages, ChapterSource, Title } from "@/types/types";
 
@@ -35,6 +36,7 @@ const readerMessages = {
     chapterAbsent: "нет этой главы", handoffHint: "Этот перевод заканчивается здесь — дальше переводит другая команда",
     expandInfo: "Развернуть информацию", previousChapter: "Предыдущая глава", pageAlt: "Страница {page} из {total}",
     pageShort: "Стр.", goToPage: "Перейти к странице",
+    pageFailed: "Страница не загрузилась", pageRetry: "Загрузить снова",
     pageView: "Вид страниц", pageViewPages: "Страницами", pageViewStrip: "Лентой",
     externalTitle: "Эта глава опубликована на стороннем сайте", externalBody: "У главы нет страниц в читалке. Откройте официальный источник в новой вкладке — список глав останется здесь.",
     openExternal: "Открыть внешнюю главу", pagesUnavailableTitle: "Страницы сейчас недоступны", pagesUnavailable: "{source} не вернул страницы этой главы. Попробуйте обновить её позже.",
@@ -59,6 +61,7 @@ const readerMessages = {
     chapterAbsent: "chapter unavailable", handoffHint: "This translation ends here — another team carries on",
     expandInfo: "Expand information", previousChapter: "Previous chapter", pageAlt: "Page {page} of {total}",
     pageShort: "Page", goToPage: "Go to page",
+    pageFailed: "This page did not load", pageRetry: "Load again",
     pageView: "Page view", pageViewPages: "Pages", pageViewStrip: "Strip",
     externalTitle: "This chapter is published on an external site", externalBody: "This chapter has no pages in the reader. Open the official source in a new tab — the chapter list will remain here.",
     openExternal: "Open external chapter", pagesUnavailableTitle: "Pages are currently unavailable", pagesUnavailable: "{source} did not return pages for this chapter. Try refreshing it later.",
@@ -96,6 +99,15 @@ function chapterDistance(left: Chapter, right: Chapter) {
 // route.
 const CHAPTERS_PANEL_KEY = "webmanga:reader-chapters-open";
 const INFO_PANEL_KEY = "webmanga:reader-info-open";
+
+// How many pages past the one being read are asked for outright. `loading=
+// "lazy"` hands that decision to the browser, and Chrome's threshold is about
+// 1250px below the viewport on 4G -- less than the height of a single page of
+// manga rendered 900px wide. So on a phone the lookahead came to under one
+// page: every page began loading at the moment the reader arrived at it, over
+// the connection least able to finish in time. This window is ours instead;
+// lazy stays behind it as the backstop for the rest of the chapter.
+const PRELOAD_AHEAD = 3;
 
 // Long enough to cover a browser's own smooth scroll of about a screen, short
 // enough that a reader who takes the wheel back is not left with a stale aim.
@@ -928,7 +940,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
           // unloaded strip has no height at all, every slice crosses the observer
           // band at once and the counter jumps to the end. On white it reads as
           // paper still arriving, not as a hole.
-          : pages.length ? <div className={`flex flex-col ${showStrip ? "" : "gap-4 sm:gap-5"}`}>{pages.map((src, index) => <figure key={src} id={`page-${index + 1}`} data-page={index + 1} ref={(node) => { pageRefs.current[index] = node; }} className={`min-h-[35vh] ${immersive ? "" : "scroll-mt-14"} xl:scroll-mt-0 ${showStrip ? "" : "overflow-hidden bg-[#eadfc8] sm:rounded-[10px] sm:border sm:border-[#b69c76] sm:p-3 sm:shadow-[0_10px_28px_rgba(63,43,23,.18)]"}`}><img src={src} alt={t("pageAlt", { page: index + 1, total: pages.length })} className="block h-auto w-full" loading={index === 0 ? "eager" : "lazy"} decoding={index ? "async" : "sync"} /></figure>)}</div>
+          : pages.length ? <div className={`flex flex-col ${showStrip ? "" : "gap-4 sm:gap-5"}`}>{pages.map((src, index) => <figure key={src} id={`page-${index + 1}`} data-page={index + 1} ref={(node) => { pageRefs.current[index] = node; }} className={`min-h-[35vh] ${immersive ? "" : "scroll-mt-14"} xl:scroll-mt-0 ${showStrip ? "" : "overflow-hidden bg-[#eadfc8] sm:rounded-[10px] sm:border sm:border-[#b69c76] sm:p-3 sm:shadow-[0_10px_28px_rgba(63,43,23,.18)]"}`}><ReaderPageImage src={src} alt={t("pageAlt", { page: index + 1, total: pages.length })} loading={index <= page - 1 + PRELOAD_AHEAD ? "eager" : "lazy"} decoding={index ? "async" : "sync"} failedLabel={t("pageFailed")} retryLabel={t("pageRetry")} /></figure>)}</div>
           : <ReaderState icon={<BookOpen className="h-9 w-9" />} title={t("emptyTitle")} body={t("emptyBody", { source: sourceSubject })}><Link href={`/title/${titleId}`} className="mt-7 inline-flex h-11 items-center border border-[#6b5e4e] px-5 text-sm font-medium hover:bg-black/5">{t("chaptersList")}</Link></ReaderState>}
         </div>
         {/* What used to be eight hundred pixels of discussion at the foot of
