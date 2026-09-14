@@ -108,6 +108,27 @@ class RedisLockManager:
             logger.warning("Redis claim unavailable for %s; proceeding: %s", name, exc)
             return True
 
+    async def shorten(self, name: str, ttl: int) -> None:
+        """Cut a claim short after the work it was covering came to nothing.
+
+        `claim` deliberately holds its slot for the whole interval, which is
+        right for a refresh that succeeded and wrong for one that did not: a
+        single SSL reset or unparsable chapter number would otherwise silence
+        every later visit for the rest of the interval, with no row written and
+        nothing in the log to say why. Shortened rather than deleted, so a
+        popular title cannot turn a failing source into one request per visitor.
+
+        `lt=True` makes this shorten-only: a caller passing a longer ttl by
+        mistake cannot extend a claim through the back door.
+        """
+        try:
+            redis = await self._get_redis()
+            await redis.expire(f"webmanga:claim:{name}", ttl, lt=True)
+        except Exception as exc:
+            # Same fail-open reasoning as claim(): the worst case is that the
+            # retry waits out the original interval, which is today's behaviour.
+            logger.warning("Redis claim %s could not be shortened: %s", name, exc)
+
     async def close(self) -> None:
         if self._redis is not None:
             await self._redis.aclose()

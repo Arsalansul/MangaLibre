@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -8,7 +9,9 @@ from app.services.sync_service import SyncService
 from app.services.chapter_providers import SourceChapter
 from app.services.chapter_providers.base import ChapterBatch, ProviderCapabilities
 from app.api.catalog import (
+    MWX_CHAPTER_RETRY_INTERVAL,
     _refresh_chapters_in_background,
+    _refresh_mwx_chapters,
     _refresh_mwx_chapters_in_background,
     get_title_chapters,
 )
@@ -234,3 +237,99 @@ async def test_get_title_chapters_can_filter_by_translation_language():
 
     assert result == [english]
     assert "chapters.language" in str(db.execute.await_args_list[2].args[0])
+
+
+def _claim_keeper(granted=True):
+    """Stand-in for the module-global manager, recording what it was asked."""
+    keeper = MagicMock()
+    keeper.claim = AsyncMock(return_value=granted)
+    keeper.shorten = AsyncMock()
+    return keeper
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_that_imported_nothing_lets_the_next_visit_try_again():
+    """The claim is taken before the work, so failure must give most of it back.
+
+    A reader's first visit is the one with nothing stored yet. One SSL reset
+    used to hold the title silent for half an hour, with no row written and
+    nothing in the log for the visits that returned at the claim.
+    """
+    db = _mock_db()
+    db.execute.return_value = _Result(rows=["mwx-a", "mwx-b"])
+    keeper = _claim_keeper()
+
+    with patch("app.api.catalog.redis_lock_manager", keeper),             patch("app.api.catalog.SyncService") as service_cls:
+        service_cls.return_value.sync_title_chapters = AsyncMock(side_effect=OSError("reset"))
+        await _refresh_mwx_chapters(7, db)
+
+    keeper.shorten.assert_awaited_once_with(
+        "mwx-chapter-refresh:7", MWX_CHAPTER_RETRY_INTERVAL
+    )
+
+
+@pytest.mark.asyncio
+async def test_one_source_succeeding_keeps_the_title_quiet_for_the_full_interval():
+    """Chapters landed, so a second pass would be work nobody asked for."""
+    db = _mock_db()
+    db.execute.return_value = _Result(rows=["mwx-a", "mwx-b"])
+    keeper = _claim_keeper()
+
+    with patch("app.api.catalog.redis_lock_manager", keeper),             patch("app.api.catalog.SyncService") as service_cls:
+        service_cls.return_value.sync_title_chapters = AsyncMock(
+            side_effect=[OSError("reset"), 12]
+        )
+        await _refresh_mwx_chapters(7, db)
+
+    keeper.shorten.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_source_with_no_new_chapters_counts_as_a_successful_pass():
+    """Nothing to import is an answer; only a source that failed is not."""
+    db = _mock_db()
+    db.execute.return_value = _Result(rows=["mwx-a"])
+    keeper = _claim_keeper()
+
+    with patch("app.api.catalog.redis_lock_manager", keeper),             patch("app.api.catalog.SyncService") as service_cls:
+        service_cls.return_value.sync_title_chapters = AsyncMock(return_value=0)
+        await _refresh_mwx_chapters(7, db)
+
+    keeper.shorten.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_visit_that_did_not_win_the_claim_cannot_shorten_it():
+    """Otherwise the second reader of a busy title cuts short the first's slot."""
+    db = _mock_db()
+    db.execute.return_value = _Result(rows=["mwx-a"])
+    keeper = _claim_keeper(granted=False)
+
+    with patch("app.api.catalog.redis_lock_manager", keeper),             patch("app.api.catalog.SyncService") as service_cls:
+        service_cls.return_value.sync_title_chapters = AsyncMock()
+        await _refresh_mwx_chapters(7, db)
+
+    service_cls.return_value.sync_title_chapters.assert_not_awaited()
+    keeper.shorten.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_refresh_still_gives_the_claim_back():
+    """Cancellation is a BaseException, so `except Exception` would miss it.
+
+    Shutdown mid-refresh left exactly the same dead claim behind as a failure.
+    """
+    db = _mock_db()
+    db.execute.return_value = _Result(rows=["mwx-a"])
+    keeper = _claim_keeper()
+
+    with patch("app.api.catalog.redis_lock_manager", keeper),             patch("app.api.catalog.SyncService") as service_cls:
+        service_cls.return_value.sync_title_chapters = AsyncMock(
+            side_effect=asyncio.CancelledError()
+        )
+        with pytest.raises(asyncio.CancelledError):
+            await _refresh_mwx_chapters(7, db)
+
+    keeper.shorten.assert_awaited_once_with(
+        "mwx-chapter-refresh:7", MWX_CHAPTER_RETRY_INTERVAL
+    )

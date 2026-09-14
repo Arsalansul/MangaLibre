@@ -7,6 +7,10 @@ from io import BytesIO
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
+# Imported for the side effect of registering AVIF with Pillow, which has no
+# decoder for it before 11.3. Without this every .avif cover -- mangakatana
+# serves nothing else -- reaches verify() below and leaves as a 502.
+import pillow_avif  # noqa: F401
 from PIL import Image
 
 IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"}

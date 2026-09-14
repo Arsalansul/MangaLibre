@@ -13,6 +13,10 @@ python-multipart==0.0.12
 httpx==0.27.2
 boto3==1.35.36
 pillow==10.4.0
+# Pillow gained AVIF support in 11.3; on 10.4 it cannot open one at all, and
+# 11k MWX covers are .avif -- every one of them answered 502. Dropped once
+# pillow moves to 11.3 or later.
+pillow-avif-plugin==1.4.6
 redis==5.1.1
 aioredis==2.0.1
 celery==5.4.0

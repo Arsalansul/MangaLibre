@@ -113,6 +113,12 @@ CHAPTER_REFRESH_INTERVAL = 600
 # MWX sites are slower and their chapter lists can be much larger. They are
 # refreshed only for a title a reader actually opens, once per 30 minutes.
 MWX_CHAPTER_REFRESH_INTERVAL = 30 * 60
+# How long a pass in which every source failed keeps the title quiet before the
+# next visit may try again. Long enough that a title being polled cannot turn a
+# failing source into a request per visitor, short enough that a reader who
+# reloads the page gets a second attempt rather than half an hour of silence.
+# A source that simply had no new chapters succeeded, and keeps the full interval.
+MWX_CHAPTER_RETRY_INTERVAL = 60
 
 
 async def _refresh_chapters(title_id: int, db: AsyncSession) -> None:
@@ -150,14 +156,29 @@ async def _refresh_mwx_chapters(title_id: int, db: AsyncSession) -> None:
         f"mwx-chapter-refresh:{title_id}", ttl=MWX_CHAPTER_REFRESH_INTERVAL
     ):
         return
-    for source_key in source_keys:
-        try:
-            await SyncService(db).sync_title_chapters(title_id, source_key)
-        except Exception:
-            await db.rollback()
-            logger.warning(
-                "MWX chapter refresh failed for title_id=%s source=%s",
-                title_id, source_key, exc_info=True,
+    succeeded = False
+    try:
+        for source_key in source_keys:
+            try:
+                await SyncService(db).sync_title_chapters(title_id, source_key)
+            except Exception:
+                await db.rollback()
+                logger.warning(
+                    "MWX chapter refresh failed for title_id=%s source=%s",
+                    title_id, source_key, exc_info=True,
+                )
+            else:
+                succeeded = True
+    finally:
+        # The claim is taken before the work, so a pass that imported nothing
+        # would otherwise hold the title silent for the whole interval -- the
+        # reader's first visit is exactly the one that has nothing stored yet,
+        # and every later visit returned at the claim without a word. `finally`
+        # rather than `except`, because cancellation leaves the same dead claim
+        # behind and does not pass through an `except Exception`.
+        if not succeeded:
+            await redis_lock_manager.shorten(
+                f"mwx-chapter-refresh:{title_id}", MWX_CHAPTER_RETRY_INTERVAL
             )
 
 
