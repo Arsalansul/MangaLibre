@@ -20,6 +20,17 @@ interface Props {
   onCount?: (count: number) => void;
 }
 
+// Сообщение / сообщения / сообщений -- and the teens go back to the last one,
+// which is why a bare `count + " сообщений"` reads wrong for most numbers.
+function ruMessages(value: number) {
+  const hundreds = value % 100;
+  const units = value % 10;
+  if (hundreds >= 11 && hundreds <= 14) return "сообщений";
+  if (units === 1) return "сообщение";
+  if (units >= 2 && units <= 4) return "сообщения";
+  return "сообщений";
+}
+
 export function CommentsSection({ target, initialComments, lazy = false, tone = "default", onCount }: Props) {
   const locale = useUiLocale((state) => state.locale);
   const l = (ru: string, en: string) => localize(locale, ru, en);
@@ -70,7 +81,8 @@ export function CommentsSection({ target, initialComments, lazy = false, tone = 
 
   // Only once the thread is in hand. A zero reported while it is still being
   // fetched would tell the reader "no comments" about a discussion nobody has
-  // opened yet, and there is no endpoint that counts without fetching.
+  // opened yet. Until then the reader has the counting endpoint to go on; this
+  // corrects it with the thread actually on screen.
   useEffect(() => {
     if (!enabled || loading || error) return;
     onCount?.(count);
@@ -105,7 +117,7 @@ export function CommentsSection({ target, initialComments, lazy = false, tone = 
     // `#chapter-comments` is a real address readers and the login flow use.
     <section ref={sectionRef} id={target.type === "chapter" && tone !== "panel" ? "chapter-comments" : undefined} className={`${styles.section} ${tone === "reader" ? styles.reader : ""} ${tone === "panel" ? styles.panel : ""}`} aria-labelledby={headingId}>
       <div className={styles.headingRow}>
-        <div><h2 id={headingId}>{l("Комментарии", "Comments")}</h2><p>{count ? l(`${count} сообщений в обсуждении`, `${count} messages in this discussion`) : l("Начните обсуждение", "Start the discussion")}</p></div>
+        <div><h2 id={headingId}>{l("Комментарии", "Comments")}</h2><p>{count ? l(`${count} ${ruMessages(count)} в обсуждении`, `${count} message${count === 1 ? "" : "s"} in this discussion`) : l("Начните обсуждение", "Start the discussion")}</p></div>
         <div className={styles.sort} role="group" aria-label={l("Сортировка комментариев", "Comment sorting")}>
           {(["newest", "popular"] as const).map((value) => <button key={value} type="button" aria-pressed={sort === value} onClick={() => setSort(value)}>{value === "newest" ? l("Новые", "Newest") : l("Популярные", "Popular")}</button>)}
         </div>

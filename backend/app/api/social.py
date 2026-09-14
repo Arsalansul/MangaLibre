@@ -90,6 +90,25 @@ async def get_chapter_comments(chapter_id: int, sort: Literal["newest", "popular
     return await _list_comments(db, Comment.logical_chapter_id == logical_id, sort, user_id)
 
 
+@router.get("/chapters/{chapter_id}/comments/count")
+async def get_chapter_comment_count(chapter_id: int, db: AsyncSession = Depends(get_db)):
+    """How big the discussion is, for the reader's badge, without fetching it.
+
+    Counts every row the thread would show, tombstones of deleted comments
+    included -- they stay in the list to hold their replies, and the section
+    counts them too, so leaving them out here would make the badge drop by
+    itself the moment the reader opened the panel.
+    """
+    logical_id = await _logical_chapter_id(db, chapter_id)
+    if logical_id is None:
+        # A chapter nobody has is an empty discussion, not an error -- the
+        # listing above answers the same way.
+        return {"count": 0}
+    count = await db.scalar(select(func.count(Comment.id)).where(
+        Comment.logical_chapter_id == logical_id))
+    return {"count": count or 0}
+
+
 async def _create_comment(db, user, data, title_id=None, logical_chapter_id=None):
     text = data.text.strip()
     if not text:

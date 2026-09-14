@@ -8,7 +8,7 @@ import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, Exte
 import { getLocalizedTitle, useTitleDisplayLanguage } from "@/lib/title-language";
 import { useUiLocale, type UiLocale } from "@/stores/ui-locale";
 import { useReaderPageView, type PageView } from "@/stores/page-view";
-import { fetchReadProgress, markChapterRead } from "@/lib/api";
+import { fetchChapterCommentCount, fetchReadProgress, markChapterRead } from "@/lib/api";
 import { AddToLibraryButton } from "@/components/add-to-library-button";
 import { CommentsSection } from "@/components/comments-section";
 import { ReaderPageImage } from "@/components/reader-page-image";
@@ -420,6 +420,25 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       // Storage can be unavailable; the reader simply records no progress.
     }
   }, []);
+
+  // The badge over the discussion, filled before the discussion is. Both
+  // copies of `CommentsSection` are lazy -- they load when they scroll into
+  // view, or when the panel switches to them -- so without this the number
+  // only ever appeared after the reader had already gone looking for it,
+  // which is exactly the moment it stops being useful. Whatever the section
+  // reports through `onCount` later wins: by then it has the real thread.
+  useEffect(() => {
+    const chapterId = currentChapter?.id;
+    if (!chapterId) return;
+    let active = true;
+    setCommentCount(null);
+    fetchChapterCommentCount(chapterId)
+      .then((count) => { if (active) setCommentCount(count); })
+      .catch(() => {
+        // No badge rather than a wrong one; the section still fills it in.
+      });
+    return () => { active = false; };
+  }, [currentChapter?.id]);
 
   // Keep the exact chapter the reader was opened on so the home hero can
   // resume it even when the chapter has not been marked as fully read yet.

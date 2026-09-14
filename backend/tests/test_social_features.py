@@ -9,6 +9,7 @@ from app.api.library import add_favorite, remove_favorite
 from app.api.ratings import rate_title
 from app.api.social import (
     add_chapter_comment,
+    get_chapter_comment_count,
     get_chapter_comments,
     add_title_comment,
     delete_comment,
@@ -216,6 +217,41 @@ async def test_comment_ownership_soft_delete_and_reactions() -> None:
         with pytest.raises(HTTPException) as deleted_reaction:
             await set_reaction(created.id, CommentReactionUpdate(value=1), other, db)
         assert deleted_reaction.value.status_code == 404
+    finally:
+        await db.close()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_chapter_comment_count_matches_the_thread_it_stands_for() -> None:
+    """The reader's badge is drawn before the thread is fetched, so the number
+    it shows has to be the number the thread will show -- tombstones and all."""
+    engine, db, owner, _, _title, chapter, release_only = await _social_session()
+    try:
+        assert await get_chapter_comment_count(chapter.id, db) == {"count": 0}
+
+        root = await add_chapter_comment(chapter.id, CommentCreate(text="first"), owner, db)
+        await add_chapter_comment(
+            -release_only.id, CommentCreate(text="reply", parent_id=root.id), owner, db)
+        gone = await add_chapter_comment(chapter.id, CommentCreate(text="regret"), owner, db)
+
+        # Either address answers for the same discussion, and agrees with the
+        # section's own tally of roots plus replies.
+        for chapter_id in (chapter.id, -release_only.id):
+            thread = await get_chapter_comments(chapter_id, "newest", owner.id, db)
+            shown = sum(1 + len(c.replies) for c in thread)
+            assert await get_chapter_comment_count(chapter_id, db) == {"count": shown} == {"count": 3}
+
+        # A deleted comment stays in the list as a tombstone, so it stays in
+        # the count -- otherwise the badge would drop when the panel opened.
+        await delete_comment(gone.id, owner, db)
+        thread = await get_chapter_comments(chapter.id, "newest", owner.id, db)
+        assert sum(1 + len(c.replies) for c in thread) == 3
+        assert await get_chapter_comment_count(chapter.id, db) == {"count": 3}
+
+        # A chapter nobody has, rather than an exception.
+        assert await get_chapter_comment_count(-999999, db) == {"count": 0}
+        assert await get_chapter_comment_count(999999, db) == {"count": 0}
     finally:
         await db.close()
         await engine.dispose()

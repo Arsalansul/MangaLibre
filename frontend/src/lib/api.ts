@@ -459,6 +459,18 @@ export async function fetchTargetComments(target: CommentTarget, sort: CommentSo
   return data;
 }
 
+/**
+ * How many comments a chapter has, without pulling the thread down with it.
+ *
+ * The reader draws the badge before anyone has opened the discussion, and
+ * the thread itself is fetched lazily -- this is the only thing that can
+ * put a number there in the meantime.
+ */
+export async function fetchChapterCommentCount(chapterId: number): Promise<number> {
+  const { data } = await api.get<{ count: number }>(`/api/social/chapters/${chapterId}/comments/count`);
+  return data.count;
+}
+
 export async function addComment(titleId: number, text: string): Promise<Comment> {
   return createComment({ type: "title", id: titleId }, { text });
 }
