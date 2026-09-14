@@ -1,3 +1,5 @@
+import asyncio
+import threading
 import time
 
 import httpx
@@ -9,6 +11,7 @@ from app.api import mwx as api
 from app.core.config import get_settings
 from app.scripts.import_mangabuff_title import matching_titles
 from app.services.chapter_providers import chapter_provider_registry
+from app.services.chapter_providers.base import SourceLimits
 from app.services.chapter_providers.mangabuff import MwxMangabuffProvider, image_token, validate_url
 
 
@@ -118,3 +121,39 @@ async def test_mangabuff_search_uses_its_mwx_recipe(monkeypatch):
 
     assert (await provider.search_titles("Бог смерти"))[0].title == "Бог смерти"
     assert await provider.search_titles("Бог смерти", page=2) == ()
+
+
+@pytest.mark.asyncio
+async def test_mangabuff_image_fetches_are_now_bounded(monkeypatch):
+    """This provider was the one with no concurrency guard of any kind."""
+    provider = MwxMangabuffProvider()
+    provider.limits = SourceLimits.create(html=2, image=2)
+    # Built here, not reused: a contended module global would bind to this
+    # test's function-scoped loop and break every async test after it.
+    monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(16))
+    monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
+    lock, live, peak = threading.Lock(), 0, 0
+
+    def fetch_image(url, chapter):
+        nonlocal live, peak
+        with lock:
+            live += 1
+            peak = max(peak, live)
+        time.sleep(0.05)
+        with lock:
+            live -= 1
+        return b"image-bytes", url, "image/jpeg"
+
+    monkeypatch.setattr(provider, "fetch_image", fetch_image)
+    app = FastAPI()
+    app.include_router(api.router)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                 base_url="http://test") as client:
+        responses = await asyncio.gather(*(
+            client.get("/images/" + image_token(
+                f"https://c3.mangabuff.ru/chapters/{index}.jpg",
+                "https://mangabuff.ru/manga/test/1/1"))
+            for index in range(5)
+        ))
+    assert [response.content for response in responses] == [b"image-bytes"] * 5
+    assert peak == 2

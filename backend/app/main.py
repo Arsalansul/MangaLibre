@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -183,6 +184,17 @@ async def sync_mwx_metadata_job() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Every blocking source fetch goes through asyncio.to_thread, whose default
+    # pool is min(32, cpu_count + 4) -- six threads on a two-core box. The MWX
+    # image ceiling, the per-source HTML ceilings and the chapter upload writes
+    # all queued behind those six, so the semaphores were measuring a queue
+    # they did not control. Sized above MWX_IMAGE_CONCURRENCY (enforced in
+    # Settings) so the semaphore is the real limit and the rest still runs.
+    # Starlette's own `def` endpoints use anyio's separate limiter, not this.
+    blocking_pool = ThreadPoolExecutor(
+        max_workers=settings.BLOCKING_THREAD_POOL_SIZE, thread_name_prefix="blocking"
+    )
+    asyncio.get_running_loop().set_default_executor(blocking_pool)
     scheduler = AsyncIOScheduler(job_defaults={"coalesce": True, "max_instances": 1})
     if not settings.PAUSE_BACKGROUND_SYNC:
         # Seeding runs once in the scheduler so application startup remains
@@ -227,6 +239,9 @@ async def lifespan(app: FastAPI):
         await page_list_cache.close()
         await catalog_cache.close()
         await covers.close_client()
+        # wait=False: a source read can be thirty seconds out, and stopping the
+        # container should not wait for it.
+        blocking_pool.shutdown(wait=False, cancel_futures=True)
 
 
 # The schema is closed on a public server: it is a browsable index of every

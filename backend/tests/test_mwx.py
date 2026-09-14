@@ -1,4 +1,7 @@
+import asyncio
 import json
+import threading
+import time
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -8,6 +11,8 @@ from fastapi import FastAPI
 from PIL import Image
 
 from app.api import mwx as api
+from app.services.chapter_providers import chapter_provider_registry
+from app.services.chapter_providers.base import SourceLimits
 from app.services.chapter_providers.mwx import MwxChapterProvider, MwxEngine, chapter_number, MANIFEST
 from app.services.mwx_transport import fetch_public, normalize_public_url, source_headers
 from app.vendor.mwx.engine import ParserError, apply_replace
@@ -332,6 +337,131 @@ async def test_proxy_retries_transient_source_failure(monkeypatch):
         response = await client.get("/images/" + token)
     assert response.content == png()
     assert calls == 2
+
+
+POISK_SPEC = {"parser": "mangapoisk", "name": "MangaPoisk", "language": "ru",
+              "html_hosts": ["mangapoisk.me"], "image_hosts": ["static2.mangapoisk.me"],
+              "enabled": True}
+
+
+def proxy_app():
+    app = FastAPI()
+    app.include_router(api.router)
+    return app
+
+
+def token_for(provider, url, chapter):
+    return provider.image_url(url, chapter).rsplit("/", 1)[1]
+
+
+# Semaphores are always built inside the test rather than reused from the
+# module: asyncio.Semaphore binds to a loop lazily and only once contended,
+# which is exactly what these tests do, so a contended module global would bind
+# to this test's function-scoped loop and poison every async test after it.
+
+
+@pytest.mark.asyncio
+async def test_html_work_does_not_wait_behind_a_page_image(monkeypatch):
+    """A chapter being read must not stop the catalogue reading the same source."""
+    provider = MwxChapterProvider(SPEC)
+    provider.limits = SourceLimits.create(html=2, image=1)
+    monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(8))
+    monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
+    in_flight, release = threading.Event(), threading.Event()
+
+    def fetch_image(url, chapter):
+        in_flight.set()
+        release.wait(5)
+        return png(), url, "image/png"
+
+    monkeypatch.setattr(provider, "fetch_image", fetch_image)
+    monkeypatch.setattr(provider, "_run", lambda *args, **kwargs: [])
+    token = token_for(provider, "https://read.yagami.me/a.png", "https://read.yagami.me/chapter")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=proxy_app()),
+                                 base_url="http://test") as client:
+        image = asyncio.create_task(client.get("/images/" + token))
+        await asyncio.to_thread(in_flight.wait, 5)
+        # The image holds the source's only image slot; the HTML side is free.
+        pages = await asyncio.wait_for(provider.get_pages("https://read.yagami.me/chapter"), 2)
+        assert pages.pages == ()
+        release.set()
+        assert (await asyncio.wait_for(image, 5)).content == png()
+
+
+@pytest.mark.asyncio
+async def test_per_source_image_limit_is_honoured(monkeypatch):
+    provider = MwxChapterProvider(SPEC)
+    provider.limits = SourceLimits.create(html=2, image=2)
+    monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(16))
+    monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
+    lock, live, peak = threading.Lock(), 0, 0
+
+    def fetch_image(url, chapter):
+        nonlocal live, peak
+        with lock:
+            live += 1
+            peak = max(peak, live)
+        time.sleep(0.05)
+        with lock:
+            live -= 1
+        return png(), url, "image/png"
+
+    monkeypatch.setattr(provider, "fetch_image", fetch_image)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=proxy_app()),
+                                 base_url="http://test") as client:
+        responses = await asyncio.gather(*(
+            client.get("/images/" + token_for(
+                provider, f"https://read.yagami.me/{index}.png", "https://read.yagami.me/chapter"))
+            for index in range(5)
+        ))
+    assert [response.content for response in responses] == [png()] * 5
+    assert peak == 2
+
+
+@pytest.mark.asyncio
+async def test_a_busy_source_does_not_starve_the_others(monkeypatch):
+    """The reason the per-source budget is taken before the process-wide one.
+
+    The other way round, tasks merely queueing behind a busy source's own limit
+    hold process-wide slots, and a second source never gets one at all.
+    """
+    busy, free = MwxChapterProvider(SPEC), MwxChapterProvider(POISK_SPEC)
+    busy.limits = SourceLimits.create(html=2, image=1)
+    free.limits = SourceLimits.create(html=2, image=1)
+    monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(3))
+    monkeypatch.setattr(api.chapter_provider_registry, "get",
+                        lambda key: busy if key == busy.key else free)
+    in_flight, release = threading.Event(), threading.Event()
+
+    def blocked(url, chapter):
+        in_flight.set()
+        release.wait(5)
+        return png(), url, "image/png"
+
+    monkeypatch.setattr(busy, "fetch_image", blocked)
+    monkeypatch.setattr(free, "fetch_image", lambda url, chapter: (png(), url, "image/png"))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=proxy_app()),
+                                 base_url="http://test") as client:
+        stuck = [asyncio.create_task(client.get("/images/" + token_for(
+            busy, f"https://read.yagami.me/{index}.png", "https://read.yagami.me/chapter")))
+            for index in range(3)]
+        await asyncio.to_thread(in_flight.wait, 5)
+        await asyncio.sleep(0.05)  # let the other two queue on busy's image slot
+        other = await asyncio.wait_for(client.get("/images/" + token_for(
+            free, "https://static2.mangapoisk.me/a.png",
+            "https://mangapoisk.me/manga/test/chapter/1-1")), 2)
+        assert other.content == png()
+        release.set()
+        assert all(response.content == png() for response in await asyncio.gather(*stuck))
+
+
+def test_every_proxied_mwx_provider_exposes_both_limits():
+    """_image_budget reaches any mwx-* provider, so each one needs the pair."""
+    providers = [chapter_provider_registry.get(key)
+                 for key in chapter_provider_registry.keys() if key.startswith("mwx-")]
+    assert providers
+    for provider in providers:
+        assert provider.limits.html_slots is not provider.limits.image_slots
 
 
 def test_manifest_enables_only_complete_source_specs():

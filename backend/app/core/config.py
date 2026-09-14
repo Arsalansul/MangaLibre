@@ -88,6 +88,31 @@ class Settings(BaseSettings):
     # Temporary maintenance mode: keep only the MWX catalogue importer alive.
     PAUSE_BACKGROUND_SYNC: bool = False
 
+    # MWX concurrency. Two queues per source, because for 14 of the 17 sources
+    # (plus Mangabuff) the chapter HTML and the page images are different
+    # hosts: one budget for both made a reader opening a chapter and the
+    # catalogue pass fight over the same two slots.
+    # HTML is the polite side -- it is scraping, not serving a reader. Note
+    # that seimanga's robots.txt asks for Crawl-Delay: 1, which a semaphore
+    # cannot express: this is "two at a time, as fast as the source answers",
+    # not "one per second". Honouring that needs a per-host rate limiter.
+    MWX_SOURCE_HTML_CONCURRENCY: int = 2
+    # The real per-reader ceiling: a chapter is ~20 images from one source, and
+    # a browser opens about six connections per origin anyway. Raising it
+    # widens the burst each source's CDN sees, and 429 is retried, so a source
+    # that starts refusing wants this lowered before anything else.
+    MWX_SOURCE_IMAGE_CONCURRENCY: int = 4
+    # Process-wide ceiling on top, so one popular source cannot use the whole
+    # process. 18 sources x MWX_SOURCE_IMAGE_CONCURRENCY is well past it, which
+    # is the point: this is the number that bounds memory and egress.
+    MWX_IMAGE_CONCURRENCY: int = 32
+    # asyncio.to_thread's pool, set explicitly in main.lifespan. The default is
+    # min(32, cpu_count + 4) -- six threads on a two-core box -- so every
+    # semaphore above was measuring a queue it did not control. Must stay
+    # comfortably above MWX_IMAGE_CONCURRENCY: source HTML fetches and chapter
+    # uploads share this pool, and at parity a busy reader starves both.
+    BLOCKING_THREAD_POOL_SIZE: int = 48
+
     # Where a team looks up a title this catalogue has never carried. Metadata
     # and covers only -- no chapter is ever read from it. See
     # app/services/title_metadata.py for why this catalogue and not AniList.
@@ -161,6 +186,22 @@ class Settings(BaseSettings):
         if self.UPLOAD_PUBLIC_URL.strip():
             return self.UPLOAD_PUBLIC_URL.strip().rstrip("/")
         return self.site_origin
+
+    @model_validator(mode="after")
+    def _thread_pool_outsizes_the_image_ceiling(self) -> "Settings":
+        """Keep the image semaphore from quietly becoming a fiction again.
+
+        Separate from the check below because that one returns early outside
+        production, and this invariant is just as wrong on a laptop.
+        """
+        if self.BLOCKING_THREAD_POOL_SIZE < self.MWX_IMAGE_CONCURRENCY + 8:
+            raise ValueError(
+                f"BLOCKING_THREAD_POOL_SIZE ({self.BLOCKING_THREAD_POOL_SIZE}) must "
+                f"exceed MWX_IMAGE_CONCURRENCY ({self.MWX_IMAGE_CONCURRENCY}) by at "
+                "least 8: image fetches would otherwise starve chapter uploads and "
+                "the catalogue pass, and the semaphore would stop being the real limit."
+            )
+        return self
 
     @model_validator(mode="after")
     def _reject_development_defaults(self) -> "Settings":

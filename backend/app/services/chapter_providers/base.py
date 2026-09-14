@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
@@ -18,6 +19,24 @@ class ProviderCapabilities:
     # other provider answers with a title's entire chapter list and then slices
     # it, so asking one of those for page two silently fetches page one again.
     chapter_page_size: int | None = 100
+
+
+@dataclass(frozen=True, slots=True)
+class SourceLimits:
+    """Two queues per source, because a source is two machines.
+
+    For 15 of the 18 MWX providers the chapter HTML and the page images come
+    from different hosts. One semaphore for both meant a reader opening a
+    chapter pushed the catalogue's own metadata requests out of the way, and a
+    catalogue pass handed that reader pages two at a time.
+    """
+
+    html_slots: asyncio.Semaphore
+    image_slots: asyncio.Semaphore
+
+    @classmethod
+    def create(cls, *, html: int, image: int) -> "SourceLimits":
+        return cls(asyncio.Semaphore(html), asyncio.Semaphore(image))
 
 
 @dataclass(frozen=True, slots=True)

@@ -13,7 +13,8 @@ from jose import jwt
 
 from app.core.config import get_settings
 from app.services.chapter_providers.base import (
-    ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter, SourceTitleCandidate,
+    ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter, SourceLimits,
+    SourceTitleCandidate,
 )
 from app.vendor.mwx.engine import Engine, ParserError, load_source
 
@@ -92,12 +93,26 @@ class MwxMangabuffProvider:
     )
     supports_title_search = True
 
+    def __init__(self):
+        settings = get_settings()
+        # The same two queues every other MWX source has. Until now this was
+        # the one provider with no ceiling at all: mangabuff.ru serves the HTML
+        # and c<N>.mangabuff.ru the images, and nothing bounded either. The
+        # image side is taken in the API layer (app/api/mwx.py). Per instance
+        # rather than per class, so a test's event loop cannot inherit a
+        # semaphore already bound to another one.
+        self.limits = SourceLimits.create(
+            html=settings.MWX_SOURCE_HTML_CONCURRENCY,
+            image=settings.MWX_SOURCE_IMAGE_CONCURRENCY,
+        )
+
     async def search_titles(self, query: str, *, page: int = 1):
         # MangaBuff's MWX recipe has a single search result page. Keep the
         # common facade pagination contract without repeating the same rows.
         if page != 1:
             return ()
-        items = await asyncio.to_thread(make_engine().search, query)
+        async with self.limits.html_slots:
+            items = await asyncio.to_thread(make_engine().search, query)
         return tuple(SourceTitleCandidate(
             source_id=item["link"], title=item["title"], cover_url=item.get("cover") or None,
         ) for item in items)
@@ -106,12 +121,14 @@ class MwxMangabuffProvider:
         validate_url(url)
         if not re.fullmatch(r"/manga/[^/]+/?", urlsplit(url).path):
             raise ValueError("Expected a Mangabuff title URL")
-        return await asyncio.to_thread(make_engine().manga, url, include_chapters=include_chapters)
+        async with self.limits.html_slots:
+            return await asyncio.to_thread(make_engine().manga, url, include_chapters=include_chapters)
 
     async def get_catalog(self, max_pages=1, start_page=1):
-        return await asyncio.to_thread(
-            lambda: make_engine().catalog(max_pages=max_pages, start_page=start_page)
-        )
+        async with self.limits.html_slots:
+            return await asyncio.to_thread(
+                lambda: make_engine().catalog(max_pages=max_pages, start_page=start_page)
+            )
 
     @staticmethod
     def chapters_from_metadata(metadata: dict) -> tuple[SourceChapter, ...]:
@@ -140,7 +157,8 @@ class MwxMangabuffProvider:
         validate_url(source_chapter_id)
         if not _CHAPTER.fullmatch(urlsplit(source_chapter_id).path):
             raise ValueError("Expected a Mangabuff chapter URL")
-        pages = await asyncio.to_thread(make_engine().chapter, source_chapter_id)
+        async with self.limits.html_slots:
+            pages = await asyncio.to_thread(make_engine().chapter, source_chapter_id)
         return ChapterPages(source_chapter_id, tuple(image_url(url, source_chapter_id) for url in pages))
 
     def fetch_image(self, url, chapter_url):

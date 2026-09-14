@@ -132,6 +132,10 @@ services:
       REDIS_URL: redis://127.0.0.1:6379/15
       SECRET_KEY: test-only-secret-key
       DEBUG: "False"
+    volumes:
+      # test_nginx_cache_policy.py reads nginx/includes/app.conf. The build
+      # context is ./backend, so the file is not otherwise in the image.
+      - ./nginx:/app/nginx:ro
     command: ["python", "-m", "pytest", "-q"]
 
   frontend:

@@ -14,7 +14,7 @@ import httpx
 from jose import jwt
 
 from app.core.config import get_settings
-from app.services.chapter_providers.base import ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter, SourceTitleCandidate
+from app.services.chapter_providers.base import ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter, SourceLimits, SourceTitleCandidate
 from app.services.mwx_transport import fetch_public, normalize_public_url, source_headers
 from app.vendor.mwx.engine import Engine, ParserError, load_source
 
@@ -147,7 +147,14 @@ class MwxChapterProvider:
         self.image_hosts = frozenset(spec["image_hosts"])
         self.capabilities = ProviderCapabilities(provides_pages=True, allows_embedding=False,
             allows_proxying=True, supported_languages=frozenset({self.language}), chapter_page_size=None)
-        self._limit = asyncio.Semaphore(2)
+        settings = get_settings()
+        # Two budgets, not one: html_hosts and image_hosts are different
+        # machines for all but three of the sources. The image side is taken in
+        # the API layer (app/api/mwx.py), where the blocking fetch is called.
+        self.limits = SourceLimits.create(
+            html=settings.MWX_SOURCE_HTML_CONCURRENCY,
+            image=settings.MWX_SOURCE_IMAGE_CONCURRENCY,
+        )
 
     def _run(self, operation, url, **kwargs):
         engine = MwxEngine(self.parser, hosts=self.html_hosts)
@@ -157,7 +164,7 @@ class MwxChapterProvider:
             engine.close()
 
     async def get_metadata(self, url, *, include_chapters=True):
-        async with self._limit:
+        async with self.limits.html_slots:
             return await asyncio.wait_for(
                 asyncio.to_thread(self._run, "manga", url, include_chapters=include_chapters),
                 timeout=MWX_OPERATION_TIMEOUT_SECONDS,
@@ -171,7 +178,7 @@ class MwxChapterProvider:
             engine.close()
 
     async def get_catalog(self, max_pages=1, start_page=1):
-        async with self._limit:
+        async with self.limits.html_slots:
             return await asyncio.to_thread(self._catalog, max_pages, start_page)
 
     @property
@@ -187,7 +194,7 @@ class MwxChapterProvider:
     async def search_titles(self, query: str, *, page: int = 1):
         if not self.supports_title_search:
             raise ParserError(f"{self.name}: поиск тайтлов не поддерживается")
-        async with self._limit:
+        async with self.limits.html_slots:
             rows = await asyncio.to_thread(self._search, query)
         return tuple(SourceTitleCandidate(
             source_id=item["link"], title=plain(item["title"]), cover_url=item.get("cover") or None,
@@ -256,7 +263,7 @@ class MwxChapterProvider:
         return ChapterBatch(items[offset:offset + limit], len(items))
 
     async def get_pages(self, source_chapter_id):
-        async with self._limit:
+        async with self.limits.html_slots:
             pages = await asyncio.to_thread(self._run, "chapter", source_chapter_id)
         return ChapterPages(source_chapter_id, tuple(self.image_url(url, source_chapter_id) for url in pages))
 

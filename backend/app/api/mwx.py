@@ -1,6 +1,7 @@
 """Image proxy for enabled MWX providers only, with source-bound signed URLs."""
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import APIRouter, HTTPException
@@ -18,18 +19,35 @@ from app.services.chapter_providers.mwx import MwxChapterProvider
 from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
 
 router = APIRouter()
-_image_slots = asyncio.Semaphore(8)
+# Process-wide ceiling on third-party image traffic. Real only because the
+# lifespan sizes asyncio.to_thread's pool above it (app/main.py); the default
+# pool is six threads on a two-core box, which every semaphore here used to
+# queue behind without knowing it.
+_image_slots = asyncio.Semaphore(get_settings().MWX_IMAGE_CONCURRENCY)
 logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def _image_budget(provider):
+    """Per-source first, process-wide second -- the order is the point.
+
+    The other way round, a task queued behind a popular source's own limit sat
+    on a process-wide slot while it waited, so one busy source could hold every
+    slot and no other source got served at all.
+    """
+    async with provider.limits.image_slots:
+        async with _image_slots:
+            yield
 
 
 async def _fetch_image(provider, url: str, chapter: str):
     """Retry a transient CDN failure before returning a broken reader page."""
     for attempt in range(2):
         try:
-            if isinstance(provider, MwxChapterProvider):
-                async with provider._limit:
-                    return await asyncio.to_thread(provider.fetch_image, url, chapter)
-            return await asyncio.to_thread(provider.fetch_image, url, chapter)
+            # Acquired inside the loop: holding two ceilings across the backoff
+            # would queue for the source that needs them most while doing nothing.
+            async with _image_budget(provider):
+                return await asyncio.to_thread(provider.fetch_image, url, chapter)
         except httpx.HTTPError as exc:
             retryable = not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code in {
                 408, 425, 429, 500, 502, 503, 504,
@@ -55,8 +73,10 @@ async def mwx_image(token: str):
     except (JWTError, ValueError, KeyError, TypeError, LookupError):
         raise HTTPException(404, "Page link is invalid or expired")
     try:
-        async with _image_slots:
-            content, _, media_type = await _fetch_image(provider, url, chapter)
+        # No budget taken here: _fetch_image takes it per attempt, and an
+        # asyncio.Semaphore is not re-entrant, so holding one here as well
+        # would halve capacity and undo the ordering above.
+        content, _, media_type = await _fetch_image(provider, url, chapter)
     except (httpx.HTTPError, ValueError, OSError) as exc:
         logger.warning("MWX image proxy failed for source=%s host=%s", provider.key,
                        httpx.URL(url).host, exc_info=True)
@@ -79,7 +99,10 @@ async def mwx_cover(title_id: int, db: AsyncSession = Depends(get_db)):
         if not isinstance(provider, (MwxChapterProvider, MwxMangabuffProvider)):
             raise ValueError("Not an enabled MWX provider")
         cover_url = mapping.metadata_snapshot["cover_image"]
-        async with _image_slots:
+        # Covers are CDN traffic like pages are, and a cold catalogue page asks
+        # for about thirty at once. MwxChapterProvider.fetch_cover passes
+        # hosts=None, so this bounds the source rather than one exact host.
+        async with _image_budget(provider):
             content, _, media_type = await asyncio.to_thread(
                 provider.fetch_cover, cover_url, mapping.source_title_id
             )
