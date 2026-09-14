@@ -112,7 +112,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Sear
         <div className="mb-8 border-b border-[#d2c3a8]/20 pb-6 lg:mb-10 lg:flex lg:items-end lg:justify-between">
           <div>
             <h1 className="font-serif text-4xl font-normal tracking-[-0.025em] text-[#eee6d8] sm:text-5xl"><UiText ru="Каталог" en="Catalog" /></h1>
-            <p className="mt-3 max-w-2xl text-sm leading-6 text-[#aaa193]"><UiText ru="Манга, манхва и маньхуа из MangaDex — на языке, который удобно читать." en="Manga, manhwa and manhua from MangaDex — in the language you prefer." /></p>
+            <p className="mt-3 max-w-2xl text-sm leading-6 text-[#aaa193]"><UiText ru="Манга, манхва и маньхуа на русском и других языках." en="Manga, manhwa and manhua in English and other languages." /></p>
           </div>
           {!failed && <p className="mt-5 text-sm tabular-nums text-[#8f887d] lg:mt-0" aria-live="polite">{total.toLocaleString()} <UiText ru="тайтлов" en="titles" /></p>}
         </div>
