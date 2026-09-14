@@ -31,6 +31,9 @@ import type {
   ExternalTitleDraft,
   Team,
   TeamLink,
+  VocabularyEntry,
+  VocabularyMatch,
+  CatalogResponse,
   TeamTitleDraft,
   TeamRelease,
   TeamReleasePage,
@@ -137,7 +140,7 @@ export async function syncTitleFromProvider(provider: string, titleId: number): 
 
 // ─── Catalog ───
 
-export async function fetchCatalog(params: {
+export interface CatalogParams {
   page?: number;
   limit?: number;
   type?: string;
@@ -145,21 +148,53 @@ export async function fetchCatalog(params: {
   sort?: string;
   order?: "asc" | "desc";
   year?: number;
-  genre?: string;
+  /** Genre slugs, all of them required unless `match` says otherwise. */
+  genre?: string[];
+  tag?: string[];
+  /** Absolute under either match mode. */
+  exclude_genre?: string[];
+  exclude_tag?: string[];
+  match?: VocabularyMatch;
   chapter_language?: string;
   /** @deprecated Use chapter_language. Kept for older API consumers. */
   title_language?: string;
-  tag?: string;
   age?: "safe" | "adult";
   min_rating?: number;
   min_chapters?: number;
-}): Promise<PaginatedResponse<Title>> {
-  const { data } = await api.get<PaginatedResponse<Title>>("/api/catalog/", { params });
+}
+
+// FastAPI reads a repeated key (`genre=a&genre=b`); axios would otherwise
+// send `genre[]=a`, which arrives as a parameter of a different name and
+// silently drops the whole filter.
+const repeatedKeys = { indexes: null } as const;
+
+export async function fetchCatalog(params: CatalogParams): Promise<CatalogResponse> {
+  const { data } = await api.get<CatalogResponse>("/api/catalog/", {
+    params,
+    paramsSerializer: repeatedKeys,
+  });
   return data;
 }
 
-export async function fetchGenres(): Promise<Array<{ id: number; name: string; slug: string }>> {
-  const { data } = await api.get<Array<{ id: number; name: string; slug: string }>>("/api/catalog/genres");
+/**
+ * How many titles the filter form currently in the sidebar would return.
+ *
+ * The reader is picking tags one at a time and cannot tell an AND of four
+ * from an AND of five until they apply it and find nothing. One row is
+ * fetched rather than none because `total` rides on the listing endpoint,
+ * and it is cached server-side by filter signature, so repeating the same
+ * question while the reader hesitates costs nothing.
+ */
+export async function fetchCatalogTotal(params: CatalogParams): Promise<number> {
+  const { data } = await api.get<CatalogResponse>("/api/catalog/", {
+    params: { ...params, page: 1, limit: 1 },
+    paramsSerializer: repeatedKeys,
+  });
+  return data.total;
+}
+
+export async function fetchGenres(): Promise<VocabularyEntry[]> {
+  const { data } = await api.get<VocabularyEntry[]>("/api/catalog/genres");
   return data;
 }
 

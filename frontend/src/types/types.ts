@@ -81,6 +81,39 @@ export interface PaginatedResponse<T> {
   items: T[];
 }
 
+/** One row of the catalogue vocabulary: a genre or a tag, in both languages. */
+export interface VocabularyEntry {
+  id: number;
+  slug: string;
+  /** Which of the two filter controls this row belongs to. */
+  kind: "genre" | "tag";
+  /** The spelling that founded the row. Prefer name_ru / name_en. */
+  name: string;
+  name_ru: string;
+  name_en: string;
+  /** How many titles wear it, for the number beside the option. */
+  count: number;
+}
+
+/** How several selected labels combine. `all` narrows, `any` widens and ranks. */
+export type VocabularyMatch = "all" | "any";
+
+export interface CatalogResponse extends PaginatedResponse<Title> {
+  /**
+   * The canonical spelling of the genre filter the request actually got.
+   * A link outlives the vocabulary it was written against, so `?genre=драма`
+   * is answered and comes back here as `drama` -- letting the page replace
+   * the dead spelling in its address bar rather than carry it onwards.
+   */
+  applied?: {
+    genre: string[];
+    tag: string[];
+    exclude_genre: string[];
+    exclude_tag: string[];
+    match: VocabularyMatch;
+  };
+}
+
 export interface User {
   id: number;
   username: string;
