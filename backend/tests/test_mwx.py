@@ -15,7 +15,7 @@ from app.services.chapter_providers.mwx import MwxChapterProvider, MwxEngine, ch
 from app.services.mwx_transport import (
     HostAllowList, fetch_public, fetch_public_async, normalize_public_url, source_headers,
 )
-from app.vendor.mwx.engine import ParserError, apply_replace
+from app.vendor.mwx.engine import ParserError, apply_replace, load_source, parse_items
 from app.services.title_match import title_names
 
 
@@ -44,6 +44,24 @@ def test_mwx_search_uses_parser_recipe_and_encodes_query(tmp_path):
         "link": "https://example.test/manga/one", "title": "Первый тайтл", "uniq": "one",
     }]
     assert requested == ["https://example.test/search?q=%D0%BA%D0%BE%D1%82+%D0%B8+%D0%BF%D1%91%D1%81"]
+
+
+def test_mangabuff_catalog_accepts_href_before_card_class():
+    spec = load_source("mangabuff", MANIFEST.parent / "parsers").data["manga_list_complete"]["add_manga"]
+    html = """
+        <div class="cards">
+          <a href="https://mangabuff.ru/manga/example" class="cards__item" data-id="1">
+            <div class="cards__img"></div>
+            <div class="cards__name">Пример</div>
+            <div class="cards__info">Манхва</div>
+          </a>
+        <ul class="pagination">
+    """
+    assert parse_items(html, spec, "https://mangabuff.ru/manga?page=1") == [{
+        "link": "https://mangabuff.ru/manga/example",
+        "title": "Пример",
+        "uniq": "Пример",
+    }]
 
 
 SPEC = {"parser": "yagami", "name": "Yagami", "language": "ru", "html_hosts": ["read.yagami.me"],

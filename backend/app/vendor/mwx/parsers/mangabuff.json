@@ -74,7 +74,7 @@
     "add_manga": {
       "start": "<div class=\"cards\">",
       "end": "<ul class=\"pagination\">",
-      "next": "class=\"cards__item\"",
+      "next": "<a ",
       "link": {
         "before": "class=\"cards__img\"",
         "token1": "href=\"",
