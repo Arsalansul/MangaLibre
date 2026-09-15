@@ -102,6 +102,26 @@ async def create_tables():
         await conn.execute(text(
             "ALTER TABLE user_library ADD COLUMN IF NOT EXISTS awareness_frontier VARCHAR"
         ))
+        # Password recovery needs one mutable timestamp on an existing table;
+        # create_all only creates the token table, it cannot add this column to
+        # a Docker volume that already has users.
+        await conn.execute(text(
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ"
+        ))
+        await conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS password_reset_tokens (
+                id SERIAL PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                token_hash VARCHAR(64) NOT NULL UNIQUE,
+                expires_at TIMESTAMPTZ NOT NULL,
+                used_at TIMESTAMPTZ,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+        """))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_password_reset_tokens_user_id "
+            "ON password_reset_tokens (user_id)"
+        ))
         await conn.execute(text(
             "ALTER TABLE user_library ADD COLUMN IF NOT EXISTS "
             "awareness_initialized BOOLEAN NOT NULL DEFAULT false"

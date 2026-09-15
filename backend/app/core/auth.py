@@ -1,3 +1,4 @@
+from datetime import timezone
 from typing import Optional
 
 from fastapi import Depends, HTTPException, status
@@ -14,6 +15,16 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/users/login")
 # asked. `auto_error=False` turns a missing or malformed Authorization header
 # into None instead of a 401, so one endpoint serves a reader and a visitor.
 optional_oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/users/login", auto_error=False)
+
+
+def _issued_before_password_change(payload: dict, user: User) -> bool:
+    changed_at = user.password_changed_at
+    if changed_at is None:
+        return False
+    if changed_at.tzinfo is None:
+        changed_at = changed_at.replace(tzinfo=timezone.utc)
+    issued_at = payload.get("iat")
+    return not isinstance(issued_at, (int, float)) or issued_at < changed_at.timestamp()
 
 
 async def get_current_user(
@@ -40,7 +51,7 @@ async def get_current_user(
         raise credentials_exception
     result = await db.execute(select(User).where(User.id == parsed_user_id))
     user = result.scalar_one_or_none()
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or _issued_before_password_change(payload, user):
         raise credentials_exception
 
     return user
@@ -70,7 +81,7 @@ async def get_optional_user(
 
     result = await db.execute(select(User).where(User.id == parsed_user_id))
     user = result.scalar_one_or_none()
-    return user if user is not None and user.is_active else None
+    return user if user is not None and user.is_active and not _issued_before_password_change(payload, user) else None
 
 
 async def get_current_admin(user: User = Depends(get_current_user)) -> User:

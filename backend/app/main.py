@@ -19,6 +19,7 @@ from app.services.catalog_cache import catalog_cache
 from app.services.page_cache import page_list_cache
 from app.services.rate_limit import rate_limiter
 from app.services import telegram
+from app.services.transactional_email import close_email_sender
 from app.services.redis_lock import redis_lock_manager
 from app.services.mwx_metadata import refresh_mwx_metadata
 from app.services.mwx_catalog import sync_mwx_catalog
@@ -243,6 +244,7 @@ async def lifespan(app: FastAPI):
         await covers.close_client()
         await rate_limiter.close()
         await telegram.close_client()
+        await close_email_sender()
         # wait=False: a source read can be thirty seconds out, and stopping the
         # container should not wait for it.
         blocking_pool.shutdown(wait=False, cancel_futures=True)

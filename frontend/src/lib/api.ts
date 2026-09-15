@@ -354,6 +354,16 @@ export async function loginUser(username: string, password: string): Promise<Tok
   return data;
 }
 
+export async function requestPasswordReset(email: string): Promise<{ detail: string }> {
+  const { data } = await api.post<{ detail: string }>("/api/users/password-reset/request", { email });
+  return data;
+}
+
+export async function confirmPasswordReset(token: string, password: string): Promise<{ detail: string }> {
+  const { data } = await api.post<{ detail: string }>("/api/users/password-reset/confirm", { token, password });
+  return data;
+}
+
 export async function fetchMe(): Promise<User> {
   const { data } = await api.get<User>("/api/users/me");
   return data;

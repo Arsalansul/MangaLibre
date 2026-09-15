@@ -1,10 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
+import secrets
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.database.session import get_db
@@ -17,19 +19,26 @@ from app.core.security import (
     token_identifier_hash,
 )
 from app.core.auth import get_current_user
-from app.models.models import RefreshSession, Team, TeamMember, User
+from app.core.config import get_settings
+from app.models.models import PasswordResetToken, RefreshSession, Team, TeamMember, User
 from app.schemas.schemas import (
     RefreshTokenRequest,
+    PasswordResetConfirm,
+    PasswordResetRequest,
     TeamMembershipResponse,
     Token,
     UserCreate,
     UserResponse,
     UserUpdate,
 )
+from app.services.rate_limit import RateLimitUnavailable, rate_limiter
+from app.services.transactional_email import deliver_password_reset
 
 router = APIRouter()
 _DUMMY_PASSWORD_HASH = hash_password("not-a-real-password")
 _INVALID_LOGIN = "Неверное имя пользователя или пароль"
+_INVALID_RESET = "Ссылка восстановления недействительна или устарела"
+_RESET_ACCEPTED = "Если аккаунт с таким email существует, мы отправили ссылку для восстановления"
 
 
 def _token_pair(user_id: int) -> tuple[dict, RefreshSession]:
@@ -92,6 +101,99 @@ async def login(
     db.add(session)
     await db.commit()
     return tokens
+
+
+@router.post("/password-reset/request", status_code=status.HTTP_202_ACCEPTED)
+async def request_password_reset(
+    payload: PasswordResetRequest,
+    request: Request,
+    background: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.mail_enabled:
+        raise HTTPException(status_code=503, detail="Восстановление пароля сейчас недоступно")
+
+    client_identity = request.client.host if request.client else "unknown"
+    email_identity = hashlib.sha256(payload.email.encode("utf-8")).hexdigest()
+    try:
+        ip_allowed = await rate_limiter.hit(
+            "password-reset-ip",
+            client_identity,
+            limit=settings.PASSWORD_RESET_RATE_LIMIT,
+            window_seconds=settings.PASSWORD_RESET_RATE_WINDOW_SECONDS,
+        )
+        email_allowed = await rate_limiter.hit(
+            "password-reset-email",
+            email_identity,
+            limit=settings.PASSWORD_RESET_RATE_LIMIT,
+            window_seconds=settings.PASSWORD_RESET_RATE_WINDOW_SECONDS,
+        )
+    except RateLimitUnavailable:
+        raise HTTPException(status_code=503, detail="Восстановление пароля сейчас недоступно")
+    if not ip_allowed or not email_allowed:
+        raise HTTPException(status_code=429, detail="Слишком много запросов. Попробуйте позже")
+
+    # Generate the same amount of secret material for known and unknown
+    # addresses. The public response never reveals whether the account exists.
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    user = (await db.execute(select(User).where(User.email == payload.email))).scalar_one_or_none()
+    if user and user.is_active:
+        now = datetime.now(timezone.utc)
+        await db.execute(
+            update(PasswordResetToken)
+            .where(PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None))
+            .values(used_at=now)
+        )
+        db.add(PasswordResetToken(
+            user_id=user.id,
+            token_hash=token_hash,
+            expires_at=now + timedelta(minutes=settings.PASSWORD_RESET_EXPIRE_MINUTES),
+        ))
+        await db.commit()
+        # Production has a configured canonical origin. The request origin is
+        # useful only in local development, where there is no public hostname.
+        site_origin = settings.site_origin or str(request.base_url).rstrip("/")
+        reset_url = f"{site_origin}/reset-password?token={raw_token}"
+        background.add_task(deliver_password_reset, user.email, reset_url)
+
+    return {"detail": _RESET_ACCEPTED}
+
+
+@router.post("/password-reset/confirm")
+async def confirm_password_reset(
+    payload: PasswordResetConfirm,
+    db: AsyncSession = Depends(get_db),
+):
+    token_hash = hashlib.sha256(payload.token.encode("utf-8")).hexdigest()
+    result = await db.execute(
+        select(PasswordResetToken)
+        .where(PasswordResetToken.token_hash == token_hash)
+        .with_for_update()
+    )
+    reset_token = result.scalar_one_or_none()
+    now = datetime.now(timezone.utc)
+    expires_at = reset_token.expires_at if reset_token else None
+    if expires_at is not None and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if not reset_token or reset_token.used_at is not None or expires_at is None or expires_at <= now:
+        raise HTTPException(status_code=400, detail=_INVALID_RESET)
+
+    user = (await db.execute(select(User).where(User.id == reset_token.user_id))).scalar_one_or_none()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=400, detail=_INVALID_RESET)
+
+    user.hashed_password = hash_password(payload.password)
+    user.password_changed_at = now
+    reset_token.used_at = now
+    await db.execute(
+        update(RefreshSession)
+        .where(RefreshSession.user_id == user.id, RefreshSession.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    await db.commit()
+    return {"detail": "Пароль изменён. Теперь можно войти с новым паролем"}
 
 
 async def _user_response(db: AsyncSession, user: User) -> UserResponse:

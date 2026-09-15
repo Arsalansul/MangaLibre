@@ -109,6 +109,14 @@ services:
       TELEGRAM_BUG_CHAT_ID: ${TELEGRAM_BUG_CHAT_ID:-}
       BUG_REPORT_RATE_LIMIT: ${BUG_REPORT_RATE_LIMIT:-3}
       BUG_REPORT_RATE_WINDOW_SECONDS: ${BUG_REPORT_RATE_WINDOW_SECONDS:-3600}
+      # Transactional mail stays server-side. Never expose the API key through
+      # a NEXT_PUBLIC variable or bake it into the frontend image.
+      MAIL_PROVIDER: ${MAIL_PROVIDER:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      PASSWORD_RESET_EXPIRE_MINUTES: ${PASSWORD_RESET_EXPIRE_MINUTES:-30}
+      PASSWORD_RESET_RATE_LIMIT: ${PASSWORD_RESET_RATE_LIMIT:-5}
+      PASSWORD_RESET_RATE_WINDOW_SECONDS: ${PASSWORD_RESET_RATE_WINDOW_SECONDS:-3600}
     volumes:
       - ./backend:/app
       - /app/__pycache__

@@ -1,6 +1,7 @@
 "use client";
 
 import axios from "axios";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Header } from "@/components/header";
@@ -70,7 +71,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen">
+    <div className="min-h-[100dvh]">
       <Header />
       <main className="mx-auto max-w-md px-4 py-12 sm:py-20">
         <section className="card p-6 sm:p-8" aria-labelledby="auth-title">
@@ -90,6 +91,13 @@ export default function LoginPage() {
             <AuthField label={l("Имя пользователя", "Username")} name="username" value={username} onChange={setUsername} autoComplete="username" minLength={mode === "register" ? 3 : 1} disabled={loading} />
             {mode === "register" && <AuthField label="Email" name="email" type="email" value={email} onChange={setEmail} autoComplete="email" disabled={loading} />}
             <AuthField label={l("Пароль", "Password")} name="password" type="password" value={password} onChange={setPassword} autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={mode === "register" ? 8 : 1} disabled={loading} hint={mode === "register" ? l("Не менее 8 символов", "At least 8 characters") : undefined} />
+            {mode === "login" && (
+              <div className="-mt-1 text-right">
+                <Link href="/forgot-password" className="text-sm text-[var(--link)] hover:underline">
+                  {l("Забыли пароль?", "Forgot your password?")}
+                </Link>
+              </div>
+            )}
             {mode === "register" && <AuthField label={l("Повторите пароль", "Confirm password")} name="confirm-password" type="password" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" minLength={8} disabled={loading} />}
             {error && <div role="alert" className="border border-red-900/70 bg-red-950/30 px-3 py-2 text-sm text-red-300">{error}</div>}
             <button type="submit" className="btn btn-primary w-full" disabled={loading} aria-busy={loading}>{loading ? l("Подождите…", "Please wait…") : mode === "login" ? l("Войти", "Sign in") : l("Создать аккаунт", "Create account")}</button>

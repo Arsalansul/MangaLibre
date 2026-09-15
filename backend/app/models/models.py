@@ -280,6 +280,7 @@ class User(Base):
     rating = Column(Integer, default=0, server_default="0")
     is_active = Column(Boolean, default=True, server_default=sql_text("true"))
     is_admin = Column(Boolean, default=False, server_default=sql_text("false"))
+    password_changed_at = Column(DateTime(timezone=True), nullable=True)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -292,6 +293,7 @@ class User(Base):
     reviews = relationship("Review", back_populates="user", passive_deletes=True)
     review_likes = relationship("ReviewLike", back_populates="user", cascade="all, delete-orphan")
     refresh_sessions = relationship("RefreshSession", back_populates="user", cascade="all, delete-orphan")
+    password_reset_tokens = relationship("PasswordResetToken", back_populates="user", cascade="all, delete-orphan")
 
 
 class RefreshSession(Base):
@@ -305,6 +307,19 @@ class RefreshSession(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     user = relationship("User", back_populates="refresh_sessions")
+
+
+class PasswordResetToken(Base):
+    __tablename__ = "password_reset_tokens"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash = Column(String(64), unique=True, nullable=False, index=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    used_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    user = relationship("User", back_populates="password_reset_tokens")
 
 
 class UserLibrary(Base):

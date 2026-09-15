@@ -195,6 +195,17 @@ class Settings(BaseSettings):
     BUG_REPORT_RATE_LIMIT: int = 3
     BUG_REPORT_RATE_WINDOW_SECONDS: int = 3600
 
+    # Transactional e-mail. The application talks to this small internal
+    # contract rather than to a provider from its auth code, so changing Resend
+    # later does not change the password-recovery flow.
+    MAIL_PROVIDER: str = ""
+    RESEND_API_KEY: str = ""
+    MAIL_FROM: str = ""
+    MAIL_API_TIMEOUT_SECONDS: float = 10.0
+    PASSWORD_RESET_EXPIRE_MINUTES: int = 30
+    PASSWORD_RESET_RATE_LIMIT: int = 5
+    PASSWORD_RESET_RATE_WINDOW_SECONDS: int = 3600
+
     # CORS. The site's own origin, not the API's: this lists the pages allowed
     # to call us from somewhere else. Port 3000 stopped being an entry point
     # when the frontend container stopped publishing it.
@@ -212,6 +223,11 @@ class Settings(BaseSettings):
     def bug_reports_enabled(self) -> bool:
         """Both halves or nothing: a token with no chat id has nowhere to send."""
         return bool(self.TELEGRAM_BOT_TOKEN.strip() and self.TELEGRAM_BUG_CHAT_ID.strip())
+
+    @property
+    def mail_enabled(self) -> bool:
+        provider = self.MAIL_PROVIDER.strip().lower()
+        return provider == "resend" and bool(self.RESEND_API_KEY.strip() and self.MAIL_FROM.strip())
 
     @property
     def site_origin(self) -> str:
@@ -296,6 +312,12 @@ class Settings(BaseSettings):
         local_origins = [origin for origin in self.CORS_ORIGINS if _is_local(origin)]
         if local_origins:
             problems.append("CORS_ORIGINS still lists " + ", ".join(local_origins))
+        if not self.mail_enabled:
+            problems.append(
+                "password recovery needs MAIL_PROVIDER=resend, RESEND_API_KEY and MAIL_FROM"
+            )
+        elif "@resend.dev" in self.MAIL_FROM.lower():
+            problems.append("MAIL_FROM still uses Resend's account-only test domain")
         if self.uses_s3_storage:
             # Half-configured object storage does not fail until the first team
             # uploads a chapter, and by then the failure belongs to them.
