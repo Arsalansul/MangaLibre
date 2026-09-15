@@ -201,6 +201,28 @@ def test_yaoipoisk_reversed_chapter_identifier_is_recovered():
     assert [(chapter.chapter_number, chapter.volume_number) for chapter in chapters] == [("45", "2")]
 
 
+@pytest.mark.parametrize("parser,host", [
+    ("mangahere", "www.mangahere.cc"),
+    ("mangakatana", "mangakatana.com"),
+    ("mangatown", "www.mangatown.com"),
+    ("yaoipoisk", "yaoipoisk.net"),
+])
+def test_volume_local_chapter_numbers_become_global_sequence(parser, host):
+    provider = MwxChapterProvider({
+        "parser": parser, "name": parser, "language": "en",
+        "html_hosts": [host], "image_hosts": ["images.test"], "enabled": True,
+    })
+    chapters = provider.chapters_from_metadata({"chapters": [
+        {"link": f"https://{host}/manga/work/v02/c002/", "title": "Vol.02 Ch.002"},
+        {"link": f"https://{host}/manga/work/v02/c001/", "title": "Vol.02 Ch.001"},
+        {"link": f"https://{host}/manga/work/v01/c002/", "title": "Vol.01 Ch.002"},
+        {"link": f"https://{host}/manga/work/v01/c001/", "title": "Vol.01 Ch.001"},
+    ]})
+    assert [(chapter.chapter_number, chapter.volume_number) for chapter in chapters] == [
+        ("1", "01"), ("2", "01"), ("3", "02"), ("4", "02"),
+    ]
+
+
 def test_duplicate_matching_includes_mangadex_style_alternative_titles():
     title = SimpleNamespace(
         title="Primary",

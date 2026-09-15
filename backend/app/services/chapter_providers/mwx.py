@@ -21,6 +21,7 @@ from app.vendor.mwx.engine import Engine, ParserError, load_source
 PARSER_DIR = Path(__file__).resolve().parents[2] / "vendor" / "mwx" / "parsers"
 MANIFEST = PARSER_DIR.parent / "sources.json"
 MWX_OPERATION_TIMEOUT_SECONDS = 60
+VOLUME_LOCAL_CHAPTER_SOURCES = frozenset({"mangahere", "mangakatana", "mangatown", "yaoipoisk"})
 
 
 def plain(value: str) -> str:
@@ -250,6 +251,35 @@ class MwxChapterProvider:
                 # row instead of making one bad duplicate hide the whole title.
                 if self.parser == "mangapoisk":
                     continue
+                # These sites contain two numbering schemes. Most titles use a
+                # normal global chapter number, but some restart at chapter 1
+                # in every volume. Once that pattern is proven by a collision,
+                # the page order is the only global identity the source gives
+                # us. Their feeds are newest-first, so reverse them and assign
+                # the publication sequence used by other sources.
+                if self.parser in VOLUME_LOCAL_CHAPTER_SOURCES:
+                    ordered = []
+                    seen_urls = set()
+                    for position, candidate in enumerate(reversed(chapters), 1):
+                        candidate_url = normalize_public_url(candidate["link"], self.html_hosts)
+                        if candidate_url in seen_urls:
+                            continue
+                        seen_urls.add(candidate_url)
+                        try:
+                            _, candidate_volume = chapter_number(
+                                candidate, single=len(chapters) == 1, parser=self.parser,
+                            )
+                        except ParserError:
+                            candidate_volume = None
+                        ordered.append(SourceChapter(
+                            source_id=candidate_url,
+                            chapter_number=str(len(ordered) + 1),
+                            volume_number=candidate_volume,
+                            language=self.language,
+                            title=plain(candidate.get("title", "")),
+                            pages_count=1,
+                        ))
+                    return tuple(ordered)
                 raise ParserError(f"Ambiguous chapter number {number}; source needs an adapter")
             items[url] = SourceChapter(source_id=url, chapter_number=number, volume_number=volume,
                 language=self.language, title=plain(item.get("title", "")), pages_count=1)
