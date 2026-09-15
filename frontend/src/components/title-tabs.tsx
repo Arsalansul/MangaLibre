@@ -22,6 +22,13 @@ export function TitleTabs({ titleId, chapters, sources, comments, reviewCount, r
   const router = useRouter(); const pathname = usePathname(); const search = useSearchParams();
   const queryClient = useQueryClient();
   const locale = useUiLocale((state) => state.locale);
+  // A mapped MWX source may already have one stale chapter, so `refresh_pending`
+  // alone cannot tell us that the background refresh started by the chapters
+  // request is still running. Briefly watch the cheap DB-backed source counts;
+  // the provider itself remains protected by the 30-minute backend claim.
+  const mwxRefreshWatchUntil = useRef(
+    sources.some((source) => source.source_key.startsWith("mwx-")) ? Date.now() + 90_000 : 0,
+  );
   const requested = search.get("tab") ?? "info"; const active = VALID.has(requested) ? requested : "info";
   const change = (tab: string) => { const params = new URLSearchParams(search.toString()); if (tab === "info") params.delete("tab"); else params.set("tab", tab); router.replace(`${pathname}${params.size ? `?${params}` : ""}`, { scroll: false }); };
   // This observer lives above TabsContent so chapter progress remains visible
@@ -32,7 +39,9 @@ export function TitleTabs({ titleId, chapters, sources, comments, reviewCount, r
     {
       initialData: sources,
       refetchOnMount: "always",
-      refetchInterval: (data) => data?.some((source) => source.refresh_pending) ? 2000 : false,
+      refetchInterval: (data) => (
+        data?.some((source) => source.refresh_pending) || Date.now() < mwxRefreshWatchUntil.current
+      ) ? 2000 : false,
     },
   );
   const sourcesPending = liveSources.some((source) => source.refresh_pending);
