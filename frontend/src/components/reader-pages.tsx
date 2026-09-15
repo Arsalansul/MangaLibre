@@ -4,12 +4,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "react-query";
-import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, ExternalLink, GalleryVertical, Languages, Library, List, MessageCircle, PanelLeftClose, PanelRightClose, Rows3, Scroll, Users, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Bug, Check, ChevronLeft, ChevronRight, ExternalLink, GalleryVertical, Languages, Library, List, MessageCircle, PanelLeftClose, PanelRightClose, Rows3, Scroll, Users, X } from "lucide-react";
 import { getLocalizedTitle, useTitleDisplayLanguage } from "@/lib/title-language";
 import { useUiLocale, type UiLocale } from "@/stores/ui-locale";
 import { useReaderPageView, type PageView } from "@/stores/page-view";
 import { fetchChapterCommentCount, fetchReadProgress, markChapterRead } from "@/lib/api";
+import { useBugReportConfig } from "@/lib/use-bug-report-config";
 import { AddToLibraryButton } from "@/components/add-to-library-button";
+import { BugReportDialog } from "@/components/bug-report-dialog";
 import { CommentsSection } from "@/components/comments-section";
 import { ReaderPageImage } from "@/components/reader-page-image";
 import { TeamVerifiedBadge } from "@/components/team-verified-badge";
@@ -49,6 +51,7 @@ const readerMessages = {
     chapterDiscussionHint: "Откроются в боковой панели — место в главе не потеряется",
     firstChapter: "Это первая глава", chapterFinished: "Глава {number} прочитана",
     backToPages: "Вернуться к страницам",
+    reportProblem: "Сообщить о проблеме", reportProblemAria: "Сообщить о проблеме с этой главой",
   },
   en: {
     titleFallback: "Title", chapter: "Chapter", unavailableChapter: "Chapter unavailable", skipToPages: "Skip to chapter pages",
@@ -75,6 +78,7 @@ const readerMessages = {
     chapterDiscussionHint: "They open in the side panel — you keep your place in the chapter",
     firstChapter: "This is the first chapter", chapterFinished: "Chapter {number} finished",
     backToPages: "Back to the pages",
+    reportProblem: "Report a problem", reportProblemAria: "Report a problem with this chapter",
   },
 } as const;
 
@@ -184,6 +188,14 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   // read, and a discussion of it is a page of spoilers they did not ask for.
   const [panelView, setPanelView] = useState<"info" | "comments">("info");
   const [commentCount, setCommentCount] = useState<number | null>(null);
+  // The reader is the one page with no floating bug button: it owns the
+  // viewport, and a control parked over the artwork is the one thing this
+  // screen exists to keep clear. The way in lives where the reader already goes
+  // to act on the chapter -- the info panel from xl up, the chapter sheet below
+  // it -- and both of those survive every state the pages can be in, including
+  // the ones worth reporting, where there are no pages at all.
+  const bugConfig = useBugReportConfig();
+  const [bugOpen, setBugOpen] = useState(false);
   const [chromeRestored, setChromeRestored] = useState(false);
   // On a 812px phone the two bars are 132px of the screen, and a reader halfway
   // through a chapter is reading rather than steering. They go away on a tap and
@@ -742,6 +754,11 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
 
   useEffect(() => {
     const navigate = (event: KeyboardEvent) => {
+      // A modal over the reader answers its own keys. Without this, Escape in
+      // the bug form both closed the dialog and sent the reader back to the
+      // title page, and an arrow key pressed anywhere but a field turned the
+      // chapter underneath the form they were still writing.
+      if (bugOpen) return;
       // Escape closes the comments before it closes the reader: they are the
       // nearer of the two things open, and this is the key the composer's own
       // get-me-out-of-here reflex reaches for, so it is answered before the
@@ -779,7 +796,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       window.removeEventListener("wheel", release);
       window.removeEventListener("touchstart", release);
     };
-  }, [glideBy, mobileComments, nextHref, page, pages.length, panelView, previousHref, router, scrollToPage, showStrip, titleId]);
+  }, [bugOpen, glideBy, mobileComments, nextHref, page, pages.length, panelView, previousHref, router, scrollToPage, showStrip, titleId]);
 
   // Switching the view relays every image on the screen, so the page the reader
   // was on has to be found again afterwards. Without that a mid-chapter switch
@@ -837,6 +854,25 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       </span>
     </button>
   );
+
+  // What the URL cannot say. `/read/12/3456` is two ids and a lookup before
+  // triage can start; this is the same chapter in the words the report will be
+  // read in. Capped to what the endpoint accepts.
+  const bugContext = [
+    titleName,
+    chapterLabel,
+    chapterLanguage,
+    pages.length > 0 ? `${t("pageShort")} ${page}/${pages.length}` : null,
+    currentSource ? [currentSource.source_name, currentSource.translator].filter(Boolean).join(" / ") : null,
+  ].filter(Boolean).join(" · ").slice(0, 300);
+  // One definition, two homes: both sit on the same dark chrome, so the row
+  // that reads correctly in the panel reads correctly in the sheet.
+  const bugReportRow = bugConfig?.enabled ? (
+    <button type="button" onClick={() => { setMobileChaptersOpen(false); setBugOpen(true); }} aria-label={t("reportProblemAria")}
+      className="flex h-11 w-full items-center gap-2 border border-white/15 px-3 text-left text-[#d7d1c8] hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]">
+      <Bug className="h-4 w-4 shrink-0" aria-hidden />{t("reportProblem")}
+    </button>
+  ) : null;
 
   // Right reveals what came before, left what comes next -- the card enters
   // from the edge the reader is pulling away from, the way a sheet of paper
@@ -903,6 +939,12 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
             one tap in — in the sheet the reader already opens to change what
             they are reading. */}
         <dl className="sticky top-0 z-10 -mx-3 -mt-3 mb-2 border-b border-white/10 bg-[#0b0d0c] p-3 text-sm"><div>{translationBlock}</div><div className="mt-5">{pageViewControl}</div></dl>
+        {/* Below the sticky block rather than inside it: the list is what the
+            sheet is for, and a third control pinned above it would take a
+            chapter's worth of a 60vh panel from every reader who opened this to
+            do the one thing it is named after. It is still the first thing in
+            view when the sheet opens, and it scrolls away like a chapter. */}
+        {bugReportRow && <div className="mb-2 pb-2">{bugReportRow}</div>}
         {chaptersInLanguage.map((chapter) => {
         const active = chapter.id === currentChapter?.id;
         const read = isRead(chapter);
@@ -1048,7 +1090,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
             <div className="border-b border-white/10 py-5 [&_.btn]:h-11 [&_.btn]:w-full [&_.btn]:justify-center [&_.btn]:border-white/20 [&_.btn]:bg-transparent [&_.btn]:text-[#e8e4dc] [&_.btn:hover]:border-white/40 [&_.btn:hover]:bg-white/[0.05] [&_.btn-secondary]:shadow-none">
               <AddToLibraryButton titleId={titleId} />
             </div>
-            <dl className="space-y-6 border-b border-white/10 py-7 text-sm"><div><dt className="flex items-center gap-2 text-[#89867f]"><Languages className="h-4 w-4" />{t("readingLanguage")}</dt><dd className="mt-3"><select value={readingLanguage} onChange={(event) => changeReadingLanguage(event.target.value)} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseTranslation")}>{availableLanguages.map((language) => <option key={language} value={language}>{languageLabel(language, locale)}</option>)}</select></dd><dd className="mt-2 text-xs leading-5 text-[#77746f]">{t("onlyAvailableLanguages")}</dd></div><div>{translationBlock}</div><div>{pageViewControl}</div><div>{commentsRow}</div></dl>
+            <dl className="space-y-6 border-b border-white/10 py-7 text-sm"><div><dt className="flex items-center gap-2 text-[#89867f]"><Languages className="h-4 w-4" />{t("readingLanguage")}</dt><dd className="mt-3"><select value={readingLanguage} onChange={(event) => changeReadingLanguage(event.target.value)} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseTranslation")}>{availableLanguages.map((language) => <option key={language} value={language}>{languageLabel(language, locale)}</option>)}</select></dd><dd className="mt-2 text-xs leading-5 text-[#77746f]">{t("onlyAvailableLanguages")}</dd></div><div>{translationBlock}</div><div>{pageViewControl}</div><div>{commentsRow}</div>{bugReportRow && <div>{bugReportRow}</div>}</dl>
             </div>
             <div className="mt-6 border-t border-white/10 pt-6"><p className="text-sm text-[#89867f]">{t("nextChapter")}</p><p className="mt-2 text-xl font-semibold">{continuation ? `${t("chapter")} ${continuation.chapter_number}` : t("lastChapter")}{handoffName && <span className="font-normal text-[#89867f]"> · {handoffName}</span>}</p>{handoff && <p className="mt-2 text-xs leading-5 text-[#89867f]">{t("handoffHint")}</p>}{nextHref && <Link href={nextHref} className="mt-5 flex h-12 items-center justify-between bg-[#b7352d] px-5 text-sm font-medium hover:bg-[#c83c33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]">{t("nextChapter")}<ChevronRight className="h-4 w-4" /></Link>}</div>
             <button onClick={() => setInfoOpen(false)} className="mt-6 flex h-11 items-center justify-center gap-2 border border-white/15 text-sm text-[#b8b3aa] hover:border-white/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]"><PanelRightClose className="h-4 w-4" />{t("collapsePanel")}</button>
@@ -1110,6 +1152,13 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
           </button>
         </>}</div>
       </footer>
+
+      {/* The same form the rest of the site opens, carrying what the rest of
+          the site cannot know. It portals out of the reader, so the 76px bar
+          and the panels are no more in its way than the artwork is. */}
+      {bugConfig?.enabled && (
+        <BugReportDialog open={bugOpen} onOpenChange={setBugOpen} maxLength={bugConfig.max_length} context={bugContext} />
+      )}
     </div>
   );
 }

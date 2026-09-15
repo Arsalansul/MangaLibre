@@ -483,6 +483,10 @@ export interface BugReportPayload {
   category: BugReportCategory;
   contact?: string;
   page_url?: string;
+  /** What the reader was looking at, in words, filled in by a page that knows
+   *  — the reader sends the title, chapter, page and source. The URL names the
+   *  same chapter as two ids, which is a lookup before triage can start. */
+  context?: string;
   /** Honeypot. Always empty when a person filled the form. */
   website?: string;
 }

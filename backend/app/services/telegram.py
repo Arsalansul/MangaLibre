@@ -63,6 +63,7 @@ def build_message(
     *,
     category: str,
     description: str,
+    context: str = "",
     page_url: str = "",
     contact: str = "",
     username: str = "",
@@ -79,7 +80,14 @@ def build_message(
     trusted: escaping is what keeps a description containing `<b>` from styling
     the message, or worse, breaking the parse and losing the report.
     """
-    lines = [f"\U0001f41e <b>{html.escape(category)}</b>", "", html.escape(description), ""]
+    header = f"\U0001f41e <b>{html.escape(category)}</b>"
+    # Where the reader was, on the header line rather than down with the
+    # metadata: in a group's chat list a report is two lines of preview, and
+    # "Chapter 12, page 5" there is the difference between triaging from the
+    # list and opening every message to find out what it is about.
+    if context:
+        header += f"\n<i>{html.escape(context)}</i>"
+    lines = [header, "", html.escape(description), ""]
     if page_url:
         lines.append(_field("Page", page_url))
     lines.append(_field("User", username or "anonymous"))

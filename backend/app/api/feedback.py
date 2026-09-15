@@ -93,6 +93,7 @@ async def report_bug(
     message = build_message(
         category=CATEGORY_LABELS.get(payload.category, CATEGORY_LABELS["other"]),
         description=payload.description,
+        context=payload.context or "",
         page_url=payload.page_url or "",
         contact=payload.contact or "",
         username=current_user.username if current_user else "",

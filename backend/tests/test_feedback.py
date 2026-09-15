@@ -86,6 +86,24 @@ def test_a_report_with_no_name_is_still_attributed():
     assert "Browser" not in message
 
 
+def test_where_the_reader_was_rides_on_the_header_line():
+    message = telegram.build_message(
+        category="Ошибка в главе",
+        description="страница 5 пустая",
+        context="Ван-Пис · Глава 12 · стр. 5 · <MangaDex>",
+    )
+    head, second = message.split("\n")[:2]
+    assert head == "\U0001f41e <b>Ошибка в главе</b>"
+    # Second line, so a group's chat list -- two lines of preview -- already
+    # says which chapter a report is about. Still escaped like everything else.
+    assert second == "<i>Ван-Пис · Глава 12 · стр. 5 · &lt;MangaDex&gt;</i>"
+
+
+def test_a_report_from_outside_the_reader_has_no_context_line():
+    message = telegram.build_message(category="Другое", description="сломалось")
+    assert message.split("\n")[1] == ""
+
+
 def test_a_browser_string_cannot_grow_without_limit():
     message = telegram.build_message(
         category="Другое", description="x", user_agent="M" * 4000
@@ -284,6 +302,14 @@ async def test_an_accepted_report_is_sent_after_the_answer(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_report_from_the_reader_carries_what_was_being_read(monkeypatch):
+    _, background = await _post(
+        monkeypatch, _payload(category="page", context="Ван-Пис · Глава 12 · стр. 5")
+    )
+    assert "<i>Ван-Пис · Глава 12 · стр. 5</i>" in background.tasks[0].args[0]
+
+
+@pytest.mark.asyncio
 async def test_a_filled_honeypot_is_answered_exactly_like_a_real_report(monkeypatch):
     result, background = await _post(monkeypatch, _payload(website="https://spam.example"))
 
@@ -353,3 +379,14 @@ def test_only_a_web_address_is_kept_as_the_page(page_url):
 
 def test_a_blank_contact_is_not_a_contact():
     assert BugReportRequest(description="сломалось", contact="   ").contact is None
+
+
+def test_a_blank_context_is_not_a_context():
+    assert BugReportRequest(description="сломалось", context="  ").context is None
+
+
+def test_a_context_past_the_limit_is_rejected():
+    # It is a label the reader's own page fills in, so anything longer than a
+    # label is not the reader's page.
+    with pytest.raises(ValidationError):
+        BugReportRequest(description="сломалось", context="ы" * 301)

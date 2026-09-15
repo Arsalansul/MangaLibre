@@ -2,10 +2,9 @@
 
 import { useState } from "react";
 import { usePathname } from "next/navigation";
-import { useQuery } from "react-query";
 import { Bug } from "lucide-react";
 import { localize, useUiLocale } from "@/stores/ui-locale";
-import { fetchBugReportConfig } from "@/lib/api";
+import { useBugReportConfig } from "@/lib/use-bug-report-config";
 import { BugReportDialog } from "@/components/bug-report-dialog";
 
 /**
@@ -28,14 +27,7 @@ export function BugReportButton() {
   const [open, setOpen] = useState(false);
 
   const onReader = pathname.startsWith("/read/");
-  // Asked once per session: a deploy with no Telegram bot should show no button
-  // rather than one that answers 503. `retry: false` because a failed ask is
-  // itself the answer -- no button.
-  const { data: config } = useQuery(["bug-report-config"], fetchBugReportConfig, {
-    enabled: !onReader,
-    staleTime: Infinity,
-    retry: false,
-  });
+  const config = useBugReportConfig(!onReader);
 
   if (onReader || !config?.enabled) return null;
 

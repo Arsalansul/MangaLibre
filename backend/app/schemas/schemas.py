@@ -664,6 +664,11 @@ class BugReportRequest(BaseModel):
     # reply at all.
     contact: Optional[str] = Field(default=None, max_length=200)
     page_url: Optional[str] = Field(default=None, max_length=2000)
+    # What the reader was looking at, in words, filled in by the page that knows
+    # -- the reader sends "Title · Chapter 12 · page 5 · Source". The URL
+    # names the same chapter as two ids, which is a lookup before triage can
+    # even start. Short on purpose: it is a label, not a second description.
+    context: Optional[str] = Field(default=None, max_length=300)
     # Honeypot. A field no human sees, so anything in it came from a bot filling
     # every input on the page. Named for what a bot expects to find rather than
     # for what it does.
@@ -677,9 +682,9 @@ class BugReportRequest(BaseModel):
             raise ValueError("Опишите, что пошло не так")
         return text
 
-    @field_validator("contact")
+    @field_validator("contact", "context")
     @classmethod
-    def normalize_contact(cls, value: Optional[str]) -> Optional[str]:
+    def blank_is_absent(cls, value: Optional[str]) -> Optional[str]:
         return (value or "").strip() or None
 
     @field_validator("page_url")

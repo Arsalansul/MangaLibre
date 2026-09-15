@@ -29,10 +29,15 @@ export function BugReportDialog({
   open,
   onOpenChange,
   maxLength,
+  context,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   maxLength: number;
+  /** What the reader was looking at, when the page opening this knows. Shown
+   *  rather than attached quietly: it is the one thing we add that the reader
+   *  could not have guessed, and seeing it is what stops them retyping it. */
+  context?: string;
 }) {
   const locale = useUiLocale((state) => state.locale);
   const l = (ru: string, en: string) => localize(locale, ru, en);
@@ -77,6 +82,7 @@ export function BugReportDialog({
         // Read here rather than on mount: the dialog survives navigation, and
         // the page that broke is the one the reader is looking at now.
         page_url: typeof window === "undefined" ? undefined : window.location.href,
+        context: context || undefined,
         website: website || undefined,
       });
       setStatus("sent");
@@ -157,6 +163,17 @@ export function BugReportDialog({
                   "Tell us what went wrong. The more specific, the faster it gets fixed.",
                 )}
               </Dialog.Description>
+
+              {/* Spelled out rather than attached quietly. A reader who can see
+                  that the chapter and page are already going along does not
+                  spend the first line of the description repeating them, and a
+                  reader who did not want them named can close the dialog. */}
+              {context && (
+                <p className="mt-4 border border-border bg-secondary px-3 py-2 text-xs leading-5 text-muted-foreground">
+                  {l("Приложим к сообщению:", "Sent along with your report:")}{" "}
+                  <span className="text-foreground">{context}</span>
+                </p>
+              )}
 
               <fieldset className="mt-6">
                 <legend className="text-sm font-medium text-foreground">{l("Что случилось?", "What happened?")}</legend>
