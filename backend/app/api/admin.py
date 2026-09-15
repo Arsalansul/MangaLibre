@@ -6,7 +6,7 @@ from sqlalchemy import String, cast, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.database.session import async_session, get_db
+from app.database.session import background_session, get_db
 from app.core.auth import get_current_admin, get_current_user
 from app.models.models import (
     LogicalChapter, MwxCatalogCandidate, SourceTitleMapping, Team, TeamMember, Title,
@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 async def _sync_resolved_mwx_title(title_id: int, source_key: str) -> None:
     """Fetch chapters immediately after an administrator confirms a mapping."""
-    async with async_session() as db:
+    async with background_session() as db:
         try:
             await SyncService(db).sync_title_chapters(title_id, source_key)
         except Exception:

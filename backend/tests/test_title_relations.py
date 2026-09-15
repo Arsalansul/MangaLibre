@@ -88,7 +88,7 @@ async def test_background_refresh_imports_missing_titles_for_followup_poll(monke
             "id": "related", "attributes": {"title": {"en": "Related"}}, "relationships": [],
         }},
     }
-    monkeypatch.setattr(catalog, "async_session", factory)
+    monkeypatch.setattr(catalog, "background_session", factory)
     monkeypatch.setattr(catalog.mangadex_service, "get_manga_detail", AsyncMock(side_effect=lambda manga_id: payloads[manga_id]))
 
     @asynccontextmanager
@@ -131,7 +131,7 @@ async def test_deleted_mangadex_target_becomes_terminal_and_stops_polling(monkey
             return source_payload
         raise httpx.HTTPStatusError("not found", request=gone_request, response=gone_response)
 
-    monkeypatch.setattr(catalog, "async_session", factory)
+    monkeypatch.setattr(catalog, "background_session", factory)
     monkeypatch.setattr(catalog.mangadex_service, "get_manga_detail", AsyncMock(side_effect=detail))
 
     @asynccontextmanager

@@ -34,7 +34,7 @@ async def _held_lock(*_args, **_kwargs):
 async def _run_pass(rows, sync_title_chapters):
     service = MagicMock()
     service.sync_title_chapters = sync_title_chapters
-    with patch.object(main, "async_session", lambda: _Session(rows)), \
+    with patch.object(main, "background_session", lambda: _Session(rows)), \
          patch.object(main, "SyncService", MagicMock(return_value=service)), \
          patch.object(main.redis_lock_manager, "lock", _held_lock):
         await main.sync_extra_chapter_providers_job()

@@ -12,7 +12,7 @@ from sqlalchemy import and_, func, select
 from app.core.config import get_settings
 from app.api import mwx
 from app.api import catalog, covers, feedback, search, users, library, ratings, social, reviews, admin, recommendations, nyora, teams, uploads
-from app.database.session import async_session
+from app.database.session import background_engine, background_session, engine
 from app.services.sync_service import SyncService
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.catalog_cache import catalog_cache
@@ -40,7 +40,7 @@ async def sync_catalog_on_startup() -> None:
     async with redis_lock_manager.lock("catalog-sync", ttl=300) as acquired:
         if not acquired:
             return
-        async with async_session() as db:
+        async with background_session() as db:
             sync = SyncService(db)
             await sync.sync_full_catalog(limit_per_page=100)
 
@@ -48,7 +48,7 @@ async def sync_catalog_on_startup() -> None:
 async def sync_full_catalog_job() -> None:
     async with redis_lock_manager.lock("catalog-sync", ttl=300) as acquired:
         if acquired:
-            async with async_session() as db:
+            async with background_session() as db:
                 sync = SyncService(db)
                 await sync.sync_full_catalog(limit_per_page=100)
 
@@ -56,7 +56,7 @@ async def sync_full_catalog_job() -> None:
 async def sync_popular_job() -> None:
     async with redis_lock_manager.lock("catalog-sync", ttl=300) as acquired:
         if acquired:
-            async with async_session() as db:
+            async with background_session() as db:
                 sync = SyncService(db)
                 await sync.sync_popular(limit=50)
 
@@ -64,7 +64,7 @@ async def sync_popular_job() -> None:
 async def sync_recent_job() -> None:
     async with redis_lock_manager.lock("catalog-sync", ttl=300) as acquired:
         if acquired:
-            async with async_session() as db:
+            async with background_session() as db:
                 sync = SyncService(db)
                 await sync.sync_recent(limit=50)
 
@@ -87,7 +87,7 @@ async def sync_extra_chapter_providers_job() -> None:
         stale_before = datetime.now(timezone.utc) - timedelta(
             hours=settings.EXTRA_PROVIDER_SYNC_INTERVAL_HOURS
         )
-        async with async_session() as db:
+        async with background_session() as db:
             metadata_report = await refresh_mwx_metadata(db)
             logger.info("MWX metadata refresh finished: %s", metadata_report)
             mappings = (await db.execute(
@@ -163,7 +163,7 @@ async def sync_mwx_catalog_job() -> None:
             return
         try:
             async with asyncio.timeout(MWX_CATALOG_JOB_TIMEOUT_SECONDS):
-                async with async_session() as db:
+                async with background_session() as db:
                     report = await sync_mwx_catalog(db, pages_per_source=3, metadata_budget_per_source=200)
                     logger.info("MWX catalogue discovery finished: %s", report)
         except TimeoutError:
@@ -179,7 +179,7 @@ async def sync_mwx_metadata_job() -> None:
     async with redis_lock_manager.lock("mwx-metadata-sync", ttl=300) as acquired:
         if not acquired:
             return
-        async with async_session() as db:
+        async with background_session() as db:
             metadata_report = await refresh_mwx_metadata(db)
             logger.info("MWX metadata refresh finished: %s", metadata_report)
 
@@ -246,6 +246,8 @@ async def lifespan(app: FastAPI):
         # wait=False: a source read can be thirty seconds out, and stopping the
         # container should not wait for it.
         blocking_pool.shutdown(wait=False, cancel_futures=True)
+        await engine.dispose()
+        await background_engine.dispose()
 
 
 # The schema is closed on a public server: it is a browsable index of every
@@ -284,6 +286,33 @@ app.include_router(teams.router, prefix="/api/teams", tags=["teams"])
 app.include_router(uploads.router, prefix="/api/uploads", tags=["uploads"])
 
 
+def _pool_usage(pool_engine, ceiling: int) -> dict:
+    """What a connection pool is doing, so the cliff is visible before it.
+
+    `in_use` climbing towards `ceiling` is the only early warning this shape of
+    failure gives. The pool queues rather than refuses, so response times stay
+    flat right up until the queue stops draining -- by which point the graph
+    that would have shown it coming is the one nobody was keeping.
+    """
+    pool = pool_engine.pool
+    if not hasattr(pool, "checkedout"):
+        # SQLite in tests, which is pooled by a class that counts nothing.
+        return {"pooled": False}
+    return {"in_use": pool.checkedout(), "idle": pool.checkedin(), "ceiling": ceiling}
+
+
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "version": settings.APP_VERSION}
+    return {
+        "status": "ok",
+        "version": settings.APP_VERSION,
+        "db_pools": {
+            "requests": _pool_usage(
+                engine, settings.DB_POOL_SIZE + settings.DB_MAX_OVERFLOW
+            ),
+            "background": _pool_usage(
+                background_engine,
+                settings.DB_BACKGROUND_POOL_SIZE + settings.DB_BACKGROUND_MAX_OVERFLOW,
+            ),
+        },
+    }

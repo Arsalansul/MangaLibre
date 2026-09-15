@@ -7,7 +7,7 @@ from sqlalchemy import select, and_
 from sqlalchemy.orm import selectinload
 from typing import List
 
-from app.database.session import async_session, get_db
+from app.database.session import background_session, get_db
 from app.core.auth import get_current_user
 from app.models.models import (
     LogicalChapter,
@@ -81,7 +81,7 @@ async def _refresh_reading_titles(title_ids: list[int]) -> None:
             async with redis_lock_manager.lock(f"reading-title:{title_id}", ttl=300) as acquired:
                 if not acquired:
                     continue
-                async with async_session() as db:
+                async with background_session() as db:
                     await SyncService(db).sync_title_chapters(title_id)
         except Exception:
             logger.warning("Reading shelf refresh failed for title_id=%s", title_id, exc_info=True)

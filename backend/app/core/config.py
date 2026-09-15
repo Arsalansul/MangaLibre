@@ -113,6 +113,34 @@ class Settings(BaseSettings):
     # uploads share this pool, and at parity a busy reader starves both.
     BLOCKING_THREAD_POOL_SIZE: int = 48
 
+    # Database connections. SQLAlchemy's own defaults are 5 plus 10 overflow
+    # with a 30-second wait, which is a cliff rather than a slope: the
+    # sixteenth concurrent query does not fail, it queues -- holding its
+    # request, its worker and its memory open while more arrive behind it --
+    # so latency stays flat until the queue stops draining and everything
+    # times out at once. Postgres is configured for 100 connections, and the
+    # application was using 15 of them.
+    DB_POOL_SIZE: int = 20
+    DB_MAX_OVERFLOW: int = 10
+    # Fail fast instead of queueing. A reader who has waited 30 seconds has
+    # already closed the tab; the wait only keeps a connection, a worker and a
+    # request's memory busy on their behalf, which is what turns a slow minute
+    # into an outage. Five seconds is long enough to ride out a burst and short
+    # enough that the queue drains.
+    DB_POOL_TIMEOUT: int = 5
+    # Hand back connections before Postgres, a restart or an idle timeout drops
+    # the socket underneath one. Paired with pool_pre_ping, which costs a round
+    # trip per checkout and turns a stale connection from a 500 into a reconnect.
+    DB_POOL_RECYCLE: int = 1800
+    # Work nobody is waiting on -- the scheduled syncs, and the refresh a title
+    # page queues after it has already answered -- gets its own pool. Opening
+    # one title page queues two of those refreshes, so a burst of readers is
+    # also a burst of scraping; sharing one pool let the scraping, which is by
+    # far the slower of the two, take the slots the readers needed. Small on
+    # purpose: it must not be able to crowd out someone who is waiting.
+    DB_BACKGROUND_POOL_SIZE: int = 5
+    DB_BACKGROUND_MAX_OVERFLOW: int = 5
+
     # Where a team looks up a title this catalogue has never carried. Metadata
     # and covers only -- no chapter is ever read from it. See
     # app/services/title_metadata.py for why this catalogue and not AniList.
@@ -211,6 +239,22 @@ class Settings(BaseSettings):
         if self.UPLOAD_PUBLIC_URL.strip():
             return self.UPLOAD_PUBLIC_URL.strip().rstrip("/")
         return self.site_origin
+
+    @model_validator(mode="after")
+    def _background_pool_stays_smaller_than_the_readers(self) -> "Settings":
+        """The split is only worth having while background is the smaller half.
+
+        Inverted, the separation still exists and does the opposite of its job:
+        scraping would hold more connections than the readers it was carved out
+        to protect.
+        """
+        if self.DB_BACKGROUND_POOL_SIZE >= self.DB_POOL_SIZE:
+            raise ValueError(
+                f"DB_BACKGROUND_POOL_SIZE ({self.DB_BACKGROUND_POOL_SIZE}) must stay "
+                f"below DB_POOL_SIZE ({self.DB_POOL_SIZE}): background work has nobody "
+                "waiting on it and must not be able to crowd out a reader who has."
+            )
+        return self
 
     @model_validator(mode="after")
     def _thread_pool_outsizes_the_image_ceiling(self) -> "Settings":

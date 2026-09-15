@@ -10,7 +10,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import selectinload
 from typing import Annotated, Optional, List
 
-from app.database.session import async_session, get_db
+from app.database.session import background_session, get_db
 from app.models.models import Title, Genre, TitleGenre, Author, Chapter, LogicalChapter, SourceRelease, SourceTitleMapping, Team, TitleRelation, is_local_title
 from app.schemas.schemas import ChapterSourceResponse, RelatedTitleListResponse, TitleResponse, TitleListResponse, TitleSourceResponse, TitleTeamResponse, ChapterResponse, TitleUpdate
 from app.services.mangadex_service import mangadex_service
@@ -62,7 +62,7 @@ async def _refresh_and_import_relations(title_id: int, mangadex_id: str) -> None
         async with redis_lock_manager.lock(f"title-relations:{title_id}", ttl=300) as acquired:
             if not acquired:
                 return
-            async with async_session() as db:
+            async with background_session() as db:
                 payload = await mangadex_service.get_manga_detail(mangadex_id)
                 source_data = payload.get("data")
                 if isinstance(source_data, dict):
@@ -139,7 +139,7 @@ async def _refresh_chapters(title_id: int, db: AsyncSession) -> None:
 
 async def _refresh_chapters_in_background(title_id: int) -> None:
     """The same refresh, after the response, on a session of its own."""
-    async with async_session() as db:
+    async with background_session() as db:
         await _refresh_chapters(title_id, db)
 
 
@@ -183,7 +183,7 @@ async def _refresh_mwx_chapters(title_id: int, db: AsyncSession) -> None:
 
 
 async def _refresh_mwx_chapters_in_background(title_id: int) -> None:
-    async with async_session() as db:
+    async with background_session() as db:
         await _refresh_mwx_chapters(title_id, db)
 
 
