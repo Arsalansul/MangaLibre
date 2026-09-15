@@ -16,6 +16,7 @@ from app.database.session import get_db
 from app.models.models import SourceTitleMapping
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.mwx import MwxChapterProvider
+from app.services.mwx_transport import normalize_public_url
 
 router = APIRouter()
 # Process-wide ceiling on third-party image traffic. The fetch itself is async
@@ -97,12 +98,32 @@ async def mwx_cover(title_id: int, db: AsyncSession = Depends(get_db)):
         provider = chapter_provider_registry.get(mapping.source_key)
         if not isinstance(provider, MwxChapterProvider):
             raise ValueError("Not an enabled MWX provider")
-        cover_url = mapping.metadata_snapshot["cover_image"]
+        cover_url = normalize_public_url(mapping.metadata_snapshot["cover_image"],
+                                         provider.cover_hosts)
+    except (ValueError, KeyError, LookupError) as exc:
+        # A host this source is not known to serve covers from is a verdict, not
+        # an outage, and 502 is not cacheable: the catalogue would ask the
+        # backend for the same rejected row on every single page view. 404 is
+        # held for ten minutes by nginx/includes/app.conf, so a source that
+        # moves its cover CDN costs six requests an hour, not one per visitor.
+        logger.warning("MWX cover rejected for source=%s title_id=%s", mapping.source_key, title_id)
+        raise HTTPException(404, "Cover is unavailable") from exc
+    try:
         # Covers are CDN traffic like pages are, and a cold catalogue page asks
-        # for about thirty at once. MwxChapterProvider.fetch_cover passes
-        # hosts=None, so this bounds the source rather than one exact host.
+        # for about thirty at once. Taken after the host verdict, so a rejected
+        # row never occupies a slot the readers are queueing for.
         async with _image_budget(provider):
             content, _, media_type = await provider.fetch_cover(cover_url, mapping.source_title_id)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code not in (404, 410):
+            raise HTTPException(502, "Source cover is unavailable") from exc
+        # The source dropped this cover. Permanent like a rejected host, and
+        # answered the same way for the same reason: as a 502 it would send
+        # every visitor of this catalogue page back through the image budget to
+        # be told 404 again, because only the 404 is the one nginx can hold.
+        logger.warning("MWX cover is gone upstream for source=%s title_id=%s",
+                       mapping.source_key, title_id)
+        raise HTTPException(404, "Cover is unavailable") from exc
     except (httpx.HTTPError, ValueError, OSError, KeyError, LookupError) as exc:
         raise HTTPException(502, "Source cover is unavailable") from exc
     return Response(content, media_type=media_type, headers={

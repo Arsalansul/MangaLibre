@@ -9,6 +9,11 @@
     "image_hosts": [
       "static.hentai.direct"
     ],
+    "cover_hosts": [
+      "img1.hentaicdn.com",
+      "img2.hentaicdn.com",
+      "img3.hentaicdn.com"
+    ],
     "enabled": true,
     "test_url": "https://hentai2read.com/amayaka_shishou/",
     "adult": true
@@ -23,6 +28,9 @@
     "image_hosts": [
       "manga-shi.org"
     ],
+    "cover_hosts": [
+      "manga-shi.org"
+    ],
     "enabled": true,
     "test_url": "https://manga-shi.org/manga/in-the-dungeon-with-my-childhood-friend/",
     "adult": false
@@ -35,6 +43,9 @@
       "mangabuff.ru"
     ],
     "image_hosts": [
+      "mangabuff.ru"
+    ],
+    "cover_hosts": [
       "mangabuff.ru"
     ],
     "image_host_shards": [
@@ -58,6 +69,9 @@
     "image_hosts": [
       "zjcdn.mangahere.org"
     ],
+    "cover_hosts": [
+      "fmcdn.mangahere.com"
+    ],
     "enabled": true,
     "test_url": "https://www.mangahere.cc/manga/solo_leveling/",
     "adult": false
@@ -71,6 +85,9 @@
     ],
     "image_hosts": [
       "i1.mangakatana.com"
+    ],
+    "cover_hosts": [
+      "mangakatana.com"
     ],
     "enabled": true,
     "test_url": "https://mangakatana.com/manga/fechippuru-our-innocent-love.21962",
@@ -86,6 +103,9 @@
     "image_hosts": [
       "img3.cdnlibs.org"
     ],
+    "cover_hosts": [
+      "cover.cdnlibs.org"
+    ],
     "enabled": true,
     "test_url": "https://api.cdnlibs.org/api/manga/144736--madara/?&fields[]=genres&fields[]=tags&fields[]=authors&fields[]=summary&",
     "adult": false
@@ -98,6 +118,9 @@
       "www.manganato.gg"
     ],
     "image_hosts": [
+      "img-r1.2xstorage.com"
+    ],
+    "cover_hosts": [
       "img-r1.2xstorage.com"
     ],
     "enabled": true,
@@ -114,6 +137,9 @@
     "image_hosts": [
       "static2.mangapoisk.me"
     ],
+    "cover_hosts": [
+      "static2.mangapoisk.me"
+    ],
     "enabled": true,
     "test_url": "https://mangapoisk.me/manga/the-solo-leveling-ragnarok-abs3boq",
     "adult": false
@@ -126,6 +152,9 @@
       "www.mgeko.cc"
     ],
     "image_hosts": [
+      "imgsrv5.com"
+    ],
+    "cover_hosts": [
       "imgsrv5.com"
     ],
     "enabled": true,
@@ -142,6 +171,9 @@
     "image_hosts": [
       "zjcdn.mangahere.org"
     ],
+    "cover_hosts": [
+      "fmcdn.mangahere.com"
+    ],
     "enabled": true,
     "test_url": "https://www.mangatown.com/manga/shokugeki_no_soma/",
     "adult": false
@@ -156,6 +188,9 @@
     "image_hosts": [
       "rcdn.kyut.dev"
     ],
+    "cover_hosts": [
+      "rawkuma.net"
+    ],
     "enabled": true,
     "test_url": "https://rawkuma.net/manga/destiny-lovers/",
     "adult": false
@@ -168,6 +203,9 @@
       "1.seimanga.me"
     ],
     "image_hosts": [
+      "sei.one-way.work"
+    ],
+    "cover_hosts": [
       "sei.one-way.work"
     ],
     "enabled": true,
@@ -184,6 +222,9 @@
     "image_hosts": [
       "ii1.unicomics.ru"
     ],
+    "cover_hosts": [
+      "unicomics.ru"
+    ],
     "enabled": true,
     "test_url": "https://unicomics.ru/comics/series/100-bullets",
     "adult": false
@@ -196,6 +237,9 @@
       "wamanga.ru"
     ],
     "image_hosts": [
+      "wamanga.ru"
+    ],
+    "cover_hosts": [
       "wamanga.ru"
     ],
     "enabled": true,
@@ -213,6 +257,9 @@
       "hot.planeptune.us",
       "official.lowee.us"
     ],
+    "cover_hosts": [
+      "temp.compsci88.com"
+    ],
     "enabled": true,
     "test_url": "https://weebcentral.com/series/01J76XY7E4JCPK14V53BVQWD9Y/Bleach",
     "adult": false
@@ -225,6 +272,9 @@
       "read.yagami.me"
     ],
     "image_hosts": [
+      "read.yagami.me"
+    ],
+    "cover_hosts": [
       "read.yagami.me"
     ],
     "enabled": true,
@@ -241,6 +291,9 @@
     "image_hosts": [
       "img3.hentaicdn.org"
     ],
+    "cover_hosts": [
+      "cover.hentaicdn.org"
+    ],
     "enabled": true,
     "test_url": "https://hapi.hentaicdn.org/api/manga/223841--sad-little-fox/?fields[]=genres&fields[]=tags&fields[]=authors&fields[]=summary&",
     "adult": true
@@ -253,6 +306,9 @@
       "yaoipoisk.net"
     ],
     "image_hosts": [
+      "static2.yaoipoisk.net"
+    ],
+    "cover_hosts": [
       "static2.yaoipoisk.net"
     ],
     "enabled": true,

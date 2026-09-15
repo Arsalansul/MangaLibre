@@ -8,12 +8,18 @@ has readable releases from the source. Page URLs are returned through
 links; page bytes are not persisted locally.
 
 The enabled allowlist is `backend/app/vendor/mwx/sources.json`. It contains exact
-HTML and image hosts discovered during an end-to-end check. A source whose image
-CDN is sharded across numbered subdomains adds `image_host_shards` entries such
-as `{"prefix": "c", "domain": "mangabuff.ru"}`; the manifest carries no pattern
-syntax, and the dot boundary and digits-only label are enforced in code
-(`HostAllowList` in `mwx_transport.py`). HTML hosts are always exact: their
-normalized URLs are the stored title identity. The proxy also rejects
+HTML, image and cover hosts discovered during an end-to-end check. Covers are a
+list of their own because nine of the eighteen sources fetch them from a
+different CDN than chapter pages, and MangaTown fetches them from MangaHere's --
+so neither the image hosts nor the source's own domain can stand in for them. A
+source whose CDN is sharded across numbered subdomains adds `image_host_shards`
+(or `cover_host_shards`) entries such as `{"prefix": "c", "domain":
+"mangabuff.ru"}`; the manifest carries no pattern syntax, and the dot boundary
+and digits-only label are enforced in code (`HostAllowList` in
+`mwx_transport.py`). HTML hosts are always exact: their normalized URLs are the
+stored title identity. A cover whose host is not listed is answered 404 rather
+than 502, because the verdict is permanent and only a 404 is cacheable — see the
+`/api/mwx/covers/` block in `nginx/includes/app.conf`. The proxy also rejects
 private DNS results, credentials in URLs, unexpected media types, responses over
 20 MiB and unsigned or expired links. Parser cookies, authorization and API keys
 are removed and never forwarded.

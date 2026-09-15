@@ -40,9 +40,20 @@ def probe(parser):
                 size = image.size
                 image.verify()
             checked.append({"index": index, "bytes": len(data), "size": size})
+        result["stage"] = "cover"
+        # Covers get their own observed hosts because they usually have their
+        # own CDN, and the proxy allows a cover host only if it is listed
+        # (MwxChapterProvider.fetch_cover). Fetched rather than parsed so the
+        # redirect hops are seen, which is how image_hosts is collected too.
+        cover_hosts = set()
+        if metadata.get("cover"):
+            data, _, _ = fetch_public(engine.client, metadata["cover"], hosts=None,
+                headers=source_headers(config, referer=config["host"]), image=True, visited=cover_hosts)
+            checked.append({"cover": True, "bytes": len(data)})
         spec = {"parser": parser, "name": str(config["title"]),
                 "language": {"cn": "zh", "jp": "ja"}.get(config["language"], config["language"]),
-                "html_hosts": sorted(engine.visited), "image_hosts": sorted(image_hosts), "enabled": False}
+                "html_hosts": sorted(engine.visited), "image_hosts": sorted(image_hosts),
+                "cover_hosts": sorted(cover_hosts), "enabled": False}
         result.update(spec=spec, checked=checked, stage="numbering")
         provider = MwxChapterProvider(spec)
         result["normalized_chapters"] = len(provider.chapters_from_metadata(metadata))

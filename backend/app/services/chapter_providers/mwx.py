@@ -180,11 +180,16 @@ class MwxChapterProvider:
         # normalized URLs become SourceTitleMapping.source_title_id -- and it
         # also normalizes URLs arriving from the database and from callers.
         # Only image CDNs shard.
+        known = {"image_hosts", "image_host_shards", "cover_hosts", "cover_host_shards"}
         unknown = {key for key in spec
-                   if key.startswith("image_host") and key not in {"image_hosts", "image_host_shards"}}
+                   if (key.startswith("image_host") or key.startswith("cover_host")) and key not in known}
         if unknown:
             raise ValueError(f"{self.key}: unrecognised image host keys {sorted(unknown)}")
         self.image_hosts = HostAllowList.from_spec(spec["image_hosts"], spec.get("image_host_shards", ()))
+        # Covers come from their own CDN at nine of the eighteen sources, and
+        # mangatown serves its covers from mangahere's, so this cannot be
+        # derived from image_hosts -- it is its own observed list.
+        self.cover_hosts = HostAllowList.from_spec(spec["cover_hosts"], spec.get("cover_host_shards", ()))
         self.capabilities = ProviderCapabilities(provides_pages=True, allows_embedding=False,
             allows_proxying=True, supported_languages=frozenset({self.language}), chapter_page_size=None)
         settings = get_settings()
@@ -375,12 +380,14 @@ class MwxChapterProvider:
     async def fetch_cover(self, url, title_url):
         normalize_public_url(title_url, self.html_hosts)
         config = self._source_config()
-        # Cover CDNs are not always the same hosts as chapter images. The URL
-        # came from the parsed title page; DNS validation still prevents access
-        # to private addresses while the source Referer makes hotlink-protected
-        # covers work.
+        # Cover CDNs are rarely the chapter image hosts, which is why this list
+        # is separate -- but it is a list. The URL is chosen by the parsed title
+        # page, so without one a source decides what bytes this origin serves,
+        # and nginx holds a cover for a week: an unchecked answer outlives the
+        # request that fetched it. The source Referer keeps hotlink-protected
+        # covers working.
         headers = source_headers(config, referer=config["host"])
-        return await fetch_public_async(self.image_client.get(), url, hosts=None,
+        return await fetch_public_async(self.image_client.get(), url, hosts=self.cover_hosts,
                                         headers=headers, image=True)
 
     async def close(self):

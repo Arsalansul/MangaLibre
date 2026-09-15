@@ -7,6 +7,7 @@ and the route needs a database session.
 import asyncio
 from io import BytesIO
 
+import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
 from PIL import Image
@@ -20,7 +21,7 @@ from app.services.chapter_providers.base import SourceLimits
 from app.services.chapter_providers.mwx import MwxChapterProvider
 
 SPEC = {"parser": "yagami", "name": "Yagami", "language": "ru", "html_hosts": ["read.yagami.me"],
-        "image_hosts": ["read.yagami.me"], "enabled": True}
+        "image_hosts": ["read.yagami.me"], "cover_hosts": ["read.yagami.me"], "enabled": True}
 
 
 def png():
@@ -95,6 +96,69 @@ async def test_cover_route_is_404_when_no_source_has_one():
             with pytest.raises(HTTPException) as failure:
                 await api.mwx_cover(title.id, db=db)
         assert failure.value.status_code == 404
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_cover_from_an_unlisted_host_is_a_cacheable_404(monkeypatch):
+    """A host this source does not serve covers from is a verdict, not an outage.
+
+    502 is not cacheable, so the catalogue would ask the backend for the same
+    rejected row on every page view; 404 is held for ten minutes. The verdict is
+    also reached without the source's image budget, which the held slot proves:
+    with image=1 taken, a route that queued for it would time out instead.
+    """
+    engine, factory = await _factory()
+    provider = MwxChapterProvider(SPEC)
+    provider.limits = SourceLimits.create(html=2, image=1)
+    monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(8))
+    monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
+
+    async def fetch_cover(url, title_url):
+        raise AssertionError("a rejected host must never be fetched")
+
+    monkeypatch.setattr(provider, "fetch_cover", fetch_cover)
+    try:
+        async with factory() as db:
+            title = await _title(db, snapshots=[
+                ("mwx-yagami", {"cover_image": "https://read.yagami.me.evil.test/cover.png"}),
+            ])
+            async with provider.limits.image_slots:
+                with pytest.raises(HTTPException) as failure:
+                    await asyncio.wait_for(api.mwx_cover(title.id, db=db), 2)
+        assert failure.value.status_code == 404
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize("status, expected", [(404, 404), (410, 404), (403, 502), (500, 502)])
+@pytest.mark.asyncio
+async def test_a_cover_the_source_dropped_stops_costing_a_request_per_visitor(
+        status, expected, monkeypatch):
+    """A cover that is gone is as permanent as a rejected host, so it is a 404
+    that nginx holds. A 403 or a 500 may be the source having a bad minute and
+    stays a 502, which is what proxy_cache_use_stale exists to cover."""
+    engine, factory = await _factory()
+    provider = MwxChapterProvider(SPEC)
+    provider.limits = SourceLimits.create(html=2, image=2)
+    monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(8))
+    monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
+
+    async def fetch_cover(url, title_url):
+        request = httpx.Request("GET", url)
+        raise httpx.HTTPStatusError("gone", request=request,
+                                    response=httpx.Response(status, request=request))
+
+    monkeypatch.setattr(provider, "fetch_cover", fetch_cover)
+    try:
+        async with factory() as db:
+            title = await _title(db, snapshots=[
+                ("mwx-yagami", {"cover_image": "https://read.yagami.me/cover.png"}),
+            ])
+            with pytest.raises(HTTPException) as failure:
+                await api.mwx_cover(title.id, db=db)
+        assert failure.value.status_code == expected
     finally:
         await engine.dispose()
 

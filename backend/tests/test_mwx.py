@@ -65,7 +65,7 @@ def test_mangabuff_catalog_accepts_href_before_card_class():
 
 
 SPEC = {"parser": "yagami", "name": "Yagami", "language": "ru", "html_hosts": ["read.yagami.me"],
-        "image_hosts": ["read.yagami.me"], "enabled": True}
+        "image_hosts": ["read.yagami.me"], "cover_hosts": ["read.yagami.me"], "enabled": True}
 
 
 @pytest.mark.parametrize("label,url,number,volume", [
@@ -146,7 +146,7 @@ def test_mangapoisk_keeps_negative_chapters_and_skips_unnumbered_extras():
     provider = MwxChapterProvider({
         "parser": "mangapoisk", "name": "MangaPoisk", "language": "ru",
         "html_hosts": ["mangapoisk.me"], "image_hosts": ["static2.mangapoisk.me"],
-        "enabled": True,
+        "cover_hosts": ["static2.mangapoisk.me"], "enabled": True,
     })
     chapters = provider.chapters_from_metadata({"chapters": [
         {
@@ -172,7 +172,7 @@ def test_mangapoisk_keeps_first_duplicate_chapter_number():
     provider = MwxChapterProvider({
         "parser": "mangapoisk", "name": "MangaPoisk", "language": "ru",
         "html_hosts": ["mangapoisk.me"], "image_hosts": ["static2.mangapoisk.me"],
-        "enabled": True,
+        "cover_hosts": ["static2.mangapoisk.me"], "enabled": True,
     })
     chapters = provider.chapters_from_metadata({"chapters": [
         {
@@ -203,7 +203,7 @@ def test_yaoipoisk_reversed_chapter_identifier_is_recovered():
     provider = MwxChapterProvider({
         "parser": "yaoipoisk", "name": "YaoiPoisk", "language": "ru",
         "html_hosts": ["yaoipoisk.net"], "image_hosts": ["static2.yaoipoisk.net"],
-        "enabled": True,
+        "cover_hosts": ["static2.yaoipoisk.net"], "enabled": True,
     })
     chapters = provider.chapters_from_metadata({"chapters": [{
         "link": "https://yaoipoisk.net/manga/honey-bear/chapter/45-4",
@@ -228,7 +228,8 @@ def test_yaoipoisk_reversed_chapter_identifier_is_recovered():
 def test_volume_local_chapter_numbers_become_global_sequence(parser, host):
     provider = MwxChapterProvider({
         "parser": parser, "name": parser, "language": "en",
-        "html_hosts": [host], "image_hosts": ["images.test"], "enabled": True,
+        "html_hosts": [host], "image_hosts": ["images.test"],
+        "cover_hosts": ["images.test"], "enabled": True,
     })
     chapters = provider.chapters_from_metadata({"chapters": [
         {"link": f"https://{host}/manga/work/v02/c002/", "title": "Vol.02 Ch.002"},
@@ -441,7 +442,7 @@ async def test_proxy_retries_transient_source_failure(monkeypatch):
 
 POISK_SPEC = {"parser": "mangapoisk", "name": "MangaPoisk", "language": "ru",
               "html_hosts": ["mangapoisk.me"], "image_hosts": ["static2.mangapoisk.me"],
-              "enabled": True}
+              "cover_hosts": ["static2.mangapoisk.me"], "enabled": True}
 
 
 def proxy_app():
@@ -566,18 +567,25 @@ def test_manifest_enables_only_complete_source_specs():
     for spec in json.loads(MANIFEST.read_text("utf-8")):
         if spec["enabled"]:
             assert spec["html_hosts"] and spec["image_hosts"] and spec["language"]
-            assert all(not set(host) & set("*?[") for host in spec["html_hosts"] + spec["image_hosts"])
-            # Widening is image-only and never expressed as pattern syntax; the
-            # rule itself is asserted from the data, so a careless edit to any
-            # source has to pass this too.
+            # Covers are proxied from a stable path that nginx holds for a week,
+            # so an unlisted cover host is an unlisted host whose answer outlives
+            # the request. Every enabled source has to say where its covers live.
+            assert spec["cover_hosts"]
+            assert all(not set(host) & set("*?[")
+                       for host in spec["html_hosts"] + spec["image_hosts"] + spec["cover_hosts"])
+            # Widening never applies to the HTML side and is never expressed as
+            # pattern syntax; the rule itself is asserted from the data, so a
+            # careless edit to any source has to pass this too.
             assert not any(key.startswith("html_host") and key != "html_hosts" for key in spec)
-            hosts = HostAllowList.from_spec(spec["image_hosts"], spec.get("image_host_shards", ()))
-            for shard in spec.get("image_host_shards", ()):
-                prefix, domain = shard["prefix"], shard["domain"]
-                assert f"{prefix}1.{domain}" in hosts
-                assert domain + ".evil.test" not in hosts
-                assert "evil" + domain not in hosts
-                assert f"{prefix}1.{domain}.evil.test" not in hosts
+            for kind in ("image", "cover"):
+                hosts = HostAllowList.from_spec(spec[f"{kind}_hosts"],
+                                                spec.get(f"{kind}_host_shards", ()))
+                for shard in spec.get(f"{kind}_host_shards", ()):
+                    prefix, domain = shard["prefix"], shard["domain"]
+                    assert f"{prefix}1.{domain}" in hosts
+                    assert domain + ".evil.test" not in hosts
+                    assert "evil" + domain not in hosts
+                    assert f"{prefix}1.{domain}.evil.test" not in hosts
 
 
 def test_duplicate_genre_labels_normalize_to_one_slug():
@@ -722,3 +730,44 @@ def test_duplicate_detection_checks_localized_and_alternative_names():
     assert matching_titles([row], ["Unlimited Germancer"])
     assert matching_titles([row], ["Название"])
     assert not matching_titles([row], ["Unrelated title"])
+
+
+# Covers were the one outbound path that accepted any public host, because the
+# URL comes from the parsed title page and the manifest only recorded the hosts
+# seen while fetching chapter pages. These pin the shape of the list that
+# replaced `hosts=None`, and the two facts that make it a separate list.
+
+
+def test_cover_hosts_are_not_the_chapter_image_hosts():
+    """Nine of the eighteen sources fetch covers from a different CDN today."""
+    differ = [spec["parser"] for spec in json.loads(MANIFEST.read_text("utf-8"))
+              if spec["enabled"] and set(spec["cover_hosts"]) != set(spec["image_hosts"])]
+    assert len(differ) >= 9
+
+
+def test_a_source_may_take_its_covers_from_another_sources_cdn():
+    """MangaTown serves covers from MangaHere's CDN, which is why deriving
+    cover hosts from image hosts -- or from the source's own domain -- is wrong."""
+    mangatown = chapter_provider_registry.get("mwx-mangatown")
+    assert "fmcdn.mangahere.com" in mangatown.cover_hosts
+    # ...and the separation runs both ways: a cover host is not thereby a page
+    # host, so a hostile title page cannot smuggle chapter images through it.
+    assert "fmcdn.mangahere.com" not in mangatown.image_hosts
+    assert "zjcdn.mangahere.org" not in mangatown.cover_hosts
+
+
+@pytest.mark.asyncio
+async def test_a_cover_from_an_unlisted_host_is_never_requested():
+    calls = []
+
+    def upstream(request):
+        calls.append(str(request.url))
+        return httpx.Response(200, content=png(), headers={"content-type": "image/png"})
+
+    provider = MwxChapterProvider(SPEC)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+        provider.image_client.get = lambda: client
+        with pytest.raises(ValueError):
+            await provider.fetch_cover("https://read.yagami.me.evil.test/cover.png",
+                                       "https://read.yagami.me/manga/1")
+    assert calls == []
