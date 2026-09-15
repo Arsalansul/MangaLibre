@@ -28,6 +28,26 @@
     "adult": false
   },
   {
+    "parser": "mangabuff",
+    "name": "MangaBuff",
+    "language": "ru",
+    "html_hosts": [
+      "mangabuff.ru"
+    ],
+    "image_hosts": [
+      "mangabuff.ru"
+    ],
+    "image_host_shards": [
+      {
+        "prefix": "c",
+        "domain": "mangabuff.ru"
+      }
+    ],
+    "enabled": true,
+    "test_url": "https://mangabuff.ru/manga/bog-smerti",
+    "adult": false
+  },
+  {
     "parser": "mangahere",
     "name": "MangaHere",
     "language": "en",

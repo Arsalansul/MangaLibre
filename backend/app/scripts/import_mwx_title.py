@@ -7,18 +7,44 @@ import argparse
 import asyncio
 import json
 import re
+import unicodedata
 import uuid
 
 from sqlalchemy import select
 
 from app.database.session import async_session
 from app.models.models import Title, SourceTitleMapping, TitleGenre
-from app.scripts.import_mangabuff_title import matching_titles
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.mwx import plain
 from app.services.genres import normalize_genre_name, resolve_genre_id
 from app.services.mwx_metadata import is_mwx_provider, metadata_snapshot
 from app.services.sync_service import SyncService
+
+
+def normalize(value):
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", value).casefold())
+
+
+def matching_titles(rows, names):
+    """Names already in the catalogue that plausibly denote this same work.
+
+    Lived in import_mangabuff_title until MangaBuff stopped being a source with
+    its own importer; this was always the shared half of that script.
+    """
+    wanted = {normalize(name) for name in names if len(normalize(name)) >= 5}
+    matches = []
+    for row in rows:
+        alternatives = row.alt_titles or []
+        names_in_db = [row.title, *(row.localized_titles or {}).values()]
+        for alt in alternatives:
+            names_in_db.extend(alt.values() if isinstance(alt, dict) else [alt])
+        found = {normalize(name) for name in names_in_db if isinstance(name, str)}
+        if any(a == b or (min(len(a), len(b)) >= 10
+                         and min(len(a), len(b)) / max(len(a), len(b)) >= 0.8
+                         and (a in b or b in a))
+               for a in wanted for b in found):
+            matches.append({"id": row.id, "title": row.title})
+    return matches
 
 
 def metadata_names(metadata, aliases=()):

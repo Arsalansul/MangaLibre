@@ -16,7 +16,8 @@ from jose import jwt
 from app.core.config import get_settings
 from app.services.chapter_providers.base import ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter, SourceLimits, SourceTitleCandidate
 from app.services.mwx_transport import (
-    SourceImageClient, fetch_public, fetch_public_async, normalize_public_url, source_headers,
+    HostAllowList, SourceImageClient, fetch_public, fetch_public_async, normalize_public_url,
+    source_headers,
 )
 from app.vendor.mwx.engine import Engine, ParserError, load_source
 
@@ -104,7 +105,35 @@ class MwxEngine(Engine):
                     and "/chapters/" in url and re.search(r"[?&]page=(?:[2-9]|[1-9][0-9]+)(?:&|$)", url)):
                 return "", url
             raise
-        return data.decode(self.source.data.get("encoding") or "utf-8", errors="replace"), final
+        text = data.decode(self.source.data.get("encoding") or "utf-8", errors="replace")
+        # Kept from the title page only: the chapter-list pages fetched
+        # afterwards would otherwise overwrite it. See manga() below.
+        if self.parser == "mangabuff" and re.fullmatch(r"/manga/[^/]+/?", urlsplit(final).path):
+            self.title_html = text
+        return text, final
+
+    def manga(self, url, *, include_chapters=True):
+        result = super().manga(url, include_chapters=include_chapters)
+        if self.parser == "mangabuff":
+            # MangaBuff lists alternative names in a block no recipe field
+            # addresses, and import duplicate detection
+            # (app/scripts/import_mwx_title.py) reads alt_titles to decide
+            # whether a work is already in the catalogue.
+            block = re.search(r'<h3 class="manga__name-alt">(.*?)</h3>',
+                              getattr(self, "title_html", ""), re.S)
+            result["alt_titles"] = [
+                html.unescape(name).strip() for name in
+                re.findall(r"<span>(.*?)</span>", block.group(1) if block else "", re.S)
+            ]
+            # The recipe has add_tags and no add_genres, so the engine leaves
+            # genres empty -- and mwx_metadata builds the snapshot from genres
+            # alone. The /genres/ links are the genre subset of a tag block
+            # that also carries two dozen content labels.
+            result["genres"] = list(dict.fromkeys(
+                html.unescape(name).strip() for name in re.findall(
+                    r'<a href="https://mangabuff\.ru/genres/[^"]+" class="tags__item">([^<]+)</a>',
+                    getattr(self, "title_html", ""))))
+        return result
 
     def chapter(self, url):
         if self.parser == "mangapoisk":
@@ -147,7 +176,15 @@ class MwxChapterProvider:
         self.name = spec["name"]
         self.language = spec["language"]
         self.html_hosts = frozenset(spec["html_hosts"])
-        self.image_hosts = frozenset(spec["image_hosts"])
+        # html_hosts stays exact on purpose: it is the identity side -- its
+        # normalized URLs become SourceTitleMapping.source_title_id -- and it
+        # also normalizes URLs arriving from the database and from callers.
+        # Only image CDNs shard.
+        unknown = {key for key in spec
+                   if key.startswith("image_host") and key not in {"image_hosts", "image_host_shards"}}
+        if unknown:
+            raise ValueError(f"{self.key}: unrecognised image host keys {sorted(unknown)}")
+        self.image_hosts = HostAllowList.from_spec(spec["image_hosts"], spec.get("image_host_shards", ()))
         self.capabilities = ProviderCapabilities(provides_pages=True, allows_embedding=False,
             allows_proxying=True, supported_languages=frozenset({self.language}), chapter_page_size=None)
         settings = get_settings()

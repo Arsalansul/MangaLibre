@@ -13,7 +13,7 @@ from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.base import SourceLimits
 from app.services.chapter_providers.mwx import MwxChapterProvider, MwxEngine, chapter_number, MANIFEST
 from app.services.mwx_transport import (
-    fetch_public, fetch_public_async, normalize_public_url, source_headers,
+    HostAllowList, fetch_public, fetch_public_async, normalize_public_url, source_headers,
 )
 from app.vendor.mwx.engine import ParserError, apply_replace
 from app.services.title_match import title_names
@@ -548,10 +548,159 @@ def test_manifest_enables_only_complete_source_specs():
     for spec in json.loads(MANIFEST.read_text("utf-8")):
         if spec["enabled"]:
             assert spec["html_hosts"] and spec["image_hosts"] and spec["language"]
-            assert all("*" not in host for host in spec["html_hosts"] + spec["image_hosts"])
+            assert all(not set(host) & set("*?[") for host in spec["html_hosts"] + spec["image_hosts"])
+            # Widening is image-only and never expressed as pattern syntax; the
+            # rule itself is asserted from the data, so a careless edit to any
+            # source has to pass this too.
+            assert not any(key.startswith("html_host") and key != "html_hosts" for key in spec)
+            hosts = HostAllowList.from_spec(spec["image_hosts"], spec.get("image_host_shards", ()))
+            for shard in spec.get("image_host_shards", ()):
+                prefix, domain = shard["prefix"], shard["domain"]
+                assert f"{prefix}1.{domain}" in hosts
+                assert domain + ".evil.test" not in hosts
+                assert "evil" + domain not in hosts
+                assert f"{prefix}1.{domain}.evil.test" not in hosts
 
 
 def test_duplicate_genre_labels_normalize_to_one_slug():
     from app.services.genres import genre_slug
     labels = ["Action / Adventure", "Action - Adventure"]
     assert len({genre_slug(label) for label in labels}) == 1
+
+
+# MangaBuff was the pilot source and carried its own provider class until it
+# became an ordinary manifest entry. Its chapter images come from numbered CDN
+# shards -- c3 today, c4 the day the source adds one -- which is the single
+# thing no exact host list could express, so the rule and its near misses are
+# pinned here rather than left to a live probe.
+
+MANGABUFF = next(spec for spec in json.loads(MANIFEST.read_text("utf-8"))
+                 if spec["parser"] == "mangabuff")
+
+
+def mangabuff():
+    return chapter_provider_registry.get("mwx-mangabuff")
+
+
+@pytest.mark.parametrize("url", [
+    # c4 was never served to us; the whole point is that it works on the day
+    # MangaBuff adds it, without a deploy.
+    "https://c4.mangabuff.ru/chapters/test/1.jpeg",
+    "https://C3.MANGABUFF.RU/chapters/test/1.jpeg",
+    "https://mangabuff.ru/cover.jpg",
+])
+def test_numbered_image_shards_and_the_exact_host_are_allowed(url):
+    assert normalize_public_url(url, mangabuff().image_hosts)
+
+
+@pytest.mark.parametrize("url", [
+    "https://mangabuff.ru.evil.test/a", "https://c3.mangabuff.ru.evil.test/a",
+    "https://evilmangabuff.ru/a", "https://c3.evil.mangabuff.ru/a",
+    "https://cx.mangabuff.ru/a", "https://c.mangabuff.ru/a",
+    "https://c3.mangabuff.ru./a", "https://c٣.mangabuff.ru/a",
+    "https://c3.mangabuff.ru:8443/a", "https://x@c3.mangabuff.ru/a",
+])
+def test_shards_do_not_widen_past_one_numbered_label(url):
+    with pytest.raises(ValueError):
+        normalize_public_url(url, mangabuff().image_hosts)
+
+
+def test_html_hosts_stay_exact_where_images_shard():
+    """The HTML side is identity: its URLs are stored as source_title_id."""
+    with pytest.raises(ValueError):
+        normalize_public_url("https://c3.mangabuff.ru/manga/x", mangabuff().html_hosts)
+
+
+def test_a_token_is_minted_only_for_an_admissible_host():
+    """/api/mwx/images/{token} trusts the URL inside the JWT, so this is the gate."""
+    provider, chapter = mangabuff(), "https://mangabuff.ru/manga/test/1/1"
+    assert "/api/mwx/images/" in provider.image_url("https://c4.mangabuff.ru/p.jpg", chapter)
+    with pytest.raises(ValueError):
+        provider.image_url("https://c4.mangabuff.ru.evil.test/p.jpg", chapter)
+
+
+@pytest.mark.asyncio
+async def test_admitting_a_shard_does_not_admit_its_redirects(monkeypatch):
+    monkeypatch.setattr("app.services.mwx_transport.check_public_dns_async", _no_dns_check)
+    calls = []
+
+    def upstream(request):
+        calls.append(str(request.url))
+        return httpx.Response(302, headers={"location": "https://127.0.0.1/private"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+        with pytest.raises(ValueError):
+            await fetch_public_async(client, "https://c3.mangabuff.ru/a",
+                                     hosts=mangabuff().image_hosts, headers={}, image=True)
+    assert calls == ["https://c3.mangabuff.ru/a"]
+
+
+@pytest.mark.parametrize("change", [
+    {"image_host_shards": [{"prefix": "c", "domain": "ru"}]},
+    {"image_host_shards": [{"prefix": "c", "domain": "other-site.test"}]},
+    {"image_host_shards": [{"prefix": "c*", "domain": "mangabuff.ru"}]},
+    {"image_host_pattern": "c*.mangabuff.ru"},
+])
+def test_a_malformed_widening_rule_fails_at_construction(change):
+    """build_mwx_providers runs at import, so this takes the process down loudly."""
+    with pytest.raises(ValueError):
+        MwxChapterProvider({**MANGABUFF, **change})
+
+
+def test_mangabuff_chapters_use_the_generic_numbering():
+    chapters = mangabuff().chapters_from_metadata({"chapters": [
+        {"link": "https://mangabuff.ru/manga/test/1/95", "title": "Том 1\n Глава 95"},
+        {"link": "https://mangabuff.ru/manga/test/1/1.50", "title": "Глава 1.5"},
+    ]})
+    assert [(c.chapter_number, c.volume_number) for c in chapters] == [("95", "1"), ("1.5", None)]
+    assert chapters[0].title == "Том 1 Глава 95"
+    assert chapters[0].external_url is None
+
+
+def test_mangabuff_alternative_names_are_read_from_the_title_page(monkeypatch):
+    """No recipe field addresses this block, and import dedup reads alt_titles."""
+    monkeypatch.setattr("app.vendor.mwx.engine.Engine.manga",
+                        lambda *args, **kwargs: {"title": "Бог смерти"})
+    engine = MwxEngine("mangabuff", hosts=frozenset(MANGABUFF["html_hosts"]))
+    engine.title_html = '<h3 class="manga__name-alt"><span>Death God</span><span>死神</span></h3>'
+    try:
+        result = engine.manga("https://mangabuff.ru/manga/bog-smerti")
+    finally:
+        engine.close()
+    assert result["alt_titles"] == ["Death God", "死神"]
+
+
+def test_mangabuff_genres_are_the_linked_subset_of_its_tag_block(monkeypatch):
+    """Its recipe has add_tags only, and snapshots are built from genres."""
+    monkeypatch.setattr("app.vendor.mwx.engine.Engine.manga", lambda *args, **kwargs: {})
+    engine = MwxEngine("mangabuff", hosts=frozenset(MANGABUFF["html_hosts"]))
+    engine.title_html = (
+        '<a href="https://mangabuff.ru/genres/action" class="tags__item">Экшен</a>'
+        '<a href="https://mangabuff.ru/tags/revenge" class="tags__item">Месть</a>'
+    )
+    try:
+        assert engine.manga("https://mangabuff.ru/manga/bog-smerti")["genres"] == ["Экшен"]
+    finally:
+        engine.close()
+
+
+def test_only_the_title_page_is_kept_for_alternative_names(monkeypatch):
+    """The chapter-list pages fetched afterwards would otherwise overwrite it."""
+    monkeypatch.setattr("app.services.chapter_providers.mwx.fetch_public",
+                        lambda client, url, **kwargs: (url.encode(), url, "text/html"))
+    engine = MwxEngine("mangabuff", hosts=frozenset(MANGABUFF["html_hosts"]))
+    try:
+        engine.fetch("https://mangabuff.ru/manga/bog-smerti")
+        engine.fetch("https://mangabuff.ru/manga/bog-smerti/chapters?page=2")
+    finally:
+        engine.close()
+    assert engine.title_html == "https://mangabuff.ru/manga/bog-smerti"
+
+
+def test_duplicate_detection_checks_localized_and_alternative_names():
+    from app.scripts.import_mwx_title import matching_titles
+    row = SimpleNamespace(id=1, title="Other name", localized_titles={"ru": "Название"},
+                          alt_titles=[{"en": "Unlimited Germancer"}])
+    assert matching_titles([row], ["Unlimited Germancer"])
+    assert matching_titles([row], ["Название"])
+    assert not matching_titles([row], ["Unrelated title"])

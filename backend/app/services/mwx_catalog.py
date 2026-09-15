@@ -10,7 +10,6 @@ from sqlalchemy.orm import selectinload
 from app.models.models import MwxCatalogCandidate, MwxCatalogCursor, SourceTitleMapping, Title, TitleGenre
 from app.services.authors import author_keys, link_authors
 from app.services.chapter_providers import chapter_provider_registry
-from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
 from app.services.chapter_providers.mwx import MwxChapterProvider, plain
 from app.services.genres import resolve_genre_id
 from app.services.mwx_metadata import cover_proxy_url, metadata_snapshot
@@ -55,7 +54,7 @@ async def scorable_titles(db, title_ids: list[int], cache: dict[int, Title]) -> 
 
 
 def is_mwx(provider) -> bool:
-    return isinstance(provider, (MwxChapterProvider, MwxMangabuffProvider))
+    return isinstance(provider, MwxChapterProvider)
 
 
 async def discover_mwx_catalog(db, *, pages_per_source=3) -> dict:

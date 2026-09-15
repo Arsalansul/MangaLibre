@@ -8,21 +8,28 @@ has readable releases from the source. Page URLs are returned through
 links; page bytes are not persisted locally.
 
 The enabled allowlist is `backend/app/vendor/mwx/sources.json`. It contains exact
-HTML and image hosts discovered during an end-to-end check. The proxy also rejects
+HTML and image hosts discovered during an end-to-end check. A source whose image
+CDN is sharded across numbered subdomains adds `image_host_shards` entries such
+as `{"prefix": "c", "domain": "mangabuff.ru"}`; the manifest carries no pattern
+syntax, and the dot boundary and digits-only label are enforced in code
+(`HostAllowList` in `mwx_transport.py`). HTML hosts are always exact: their
+normalized URLs are the stored title identity. The proxy also rejects
 private DNS results, credentials in URLs, unexpected media types, responses over
 20 MiB and unsigned or expired links. Parser cookies, authorization and API keys
 are removed and never forwarded.
 
 ## Current result
 
-Seventeen sources passed metadata, chapter numbering, source-picker API, page
+Eighteen sources passed metadata, chapter numbering, source-picker API, page
 extraction, and real proxy downloads for the first, middle and last sample page:
 
-- Hentai2Read, Manga-shi, MangaHere, MangaKatana, MangaLib, MangaNato;
-- MangaPoisk, Manga Geko, MangaTown, Rawkuma, SeiManga, UniComics;
-- WaManga, Weeb Central, Yagami, YaoiLib and YaoiPoisk.
+- Hentai2Read, Manga-shi, MangaBuff, MangaHere, MangaKatana, MangaLib;
+- MangaNato, MangaPoisk, Manga Geko, MangaTown, Rawkuma, SeiManga;
+- UniComics, WaManga, Weeb Central, Yagami, YaoiLib and YaoiPoisk.
 
-MangaBuff is a separate provider and passed all 13 pages of its pilot chapter.
+MangaBuff was the pilot source and had its own provider class until it was
+folded into the manifest; `docs/mangabuff-pilot.md` described that arrangement
+and is gone with it.
 
 Disabled after live checks:
 

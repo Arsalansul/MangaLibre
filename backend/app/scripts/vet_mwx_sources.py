@@ -73,7 +73,7 @@ async def main(args):
                 result = {"parser": parser, "status": "failed", "error": str(exc)}
             (OUTPUT / f"{parser}.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), "utf-8")
             print(json.dumps({k: result.get(k) for k in ["parser", "status", "stage", "error"]}, ensure_ascii=False), flush=True)
-    parsers = args.source or [p.stem for p in sorted(PARSER_DIR.glob("*.json")) if p.stem != "mangabuff"]
+    parsers = args.source or [p.stem for p in sorted(PARSER_DIR.glob("*.json"))]
     await asyncio.gather(*(worker(parser) for parser in parsers))
 
 

@@ -1,4 +1,4 @@
-"""Check actual image bytes, either directly or through a running API."""
+"""Check actual image bytes of one MWX source, directly or through a running API."""
 import argparse
 import asyncio
 from io import BytesIO
@@ -8,13 +8,13 @@ import httpx
 from PIL import Image
 
 from app.api.mwx import mwx_image
-from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
+from app.services.chapter_providers import chapter_provider_registry
 
 
 async def run(args):
     async with httpx.AsyncClient(timeout=60) as client:
         if args.title_id:
-            response = await client.get(f"{args.api}/api/catalog/{args.title_id}/chapters", params={"source": "mwx-mangabuff"})
+            response = await client.get(f"{args.api}/api/catalog/{args.title_id}/chapters", params={"source": args.source})
             response.raise_for_status()
             chapters = response.json()
             assert chapters, "No chapters returned"
@@ -30,8 +30,8 @@ async def run(args):
                     response.raise_for_status()
                     inspect(index, response.content)
         else:
-            provider = MwxMangabuffProvider()
-            chapters = await provider.get_chapters(args.url, languages=frozenset({"ru"}))
+            provider = chapter_provider_registry.get(args.source)
+            chapters = await provider.get_chapters(args.url, languages=frozenset({provider.language}))
             pages = await provider.get_pages(chapters.items[0].source_id)
             print("chapter", chapters.items[0].source_id, "pages", len(pages.pages))
             for index in sorted({0, len(pages.pages) // 2, len(pages.pages) - 1}):
@@ -48,6 +48,7 @@ def inspect(index, data):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", default="mwx-mangabuff")
     parser.add_argument("--url")
     parser.add_argument("--title-id", type=int)
     parser.add_argument("--api", default="http://127.0.0.1:8000")

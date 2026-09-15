@@ -16,7 +16,6 @@ from app.database.session import get_db
 from app.models.models import SourceTitleMapping
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.mwx import MwxChapterProvider
-from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
 
 router = APIRouter()
 # Process-wide ceiling on third-party image traffic. The fetch itself is async
@@ -65,7 +64,7 @@ async def mwx_image(token: str):
         data = jwt.decode(token, get_settings().SECRET_KEY, algorithms=["HS256"], audience="mwx-image",
                           options={"require_exp": True, "require_aud": True})
         provider = chapter_provider_registry.get(data["source"])
-        if not isinstance(provider, (MwxChapterProvider, MwxMangabuffProvider)):
+        if not isinstance(provider, MwxChapterProvider):
             raise ValueError("Not an enabled MWX provider")
         url, chapter = data["url"], data["chapter"]
         if not isinstance(url, str) or not isinstance(chapter, str):
@@ -96,7 +95,7 @@ async def mwx_cover(title_id: int, db: AsyncSession = Depends(get_db)):
         raise HTTPException(404, "Cover is unavailable")
     try:
         provider = chapter_provider_registry.get(mapping.source_key)
-        if not isinstance(provider, (MwxChapterProvider, MwxMangabuffProvider)):
+        if not isinstance(provider, MwxChapterProvider):
             raise ValueError("Not an enabled MWX provider")
         cover_url = mapping.metadata_snapshot["cover_image"]
         # Covers are CDN traffic like pages are, and a cold catalogue page asks

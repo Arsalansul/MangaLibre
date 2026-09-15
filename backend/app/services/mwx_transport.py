@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 import socket
+from dataclasses import dataclass
 from io import BytesIO
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -19,7 +21,55 @@ MAX_IMAGE_BYTES = 20 * 1024 * 1024
 SAFE_HEADERS = {"accept", "accept-language", "user-agent", "referer", "site-id", "content-type"}
 
 
-def normalize_public_url(url: str, hosts: frozenset[str] | None) -> str:
+@dataclass(frozen=True, slots=True)
+class HostAllowList:
+    """Exact hosts, plus numbered subdomains for sources that shard their CDN.
+
+    The manifest supplies data, never pattern syntax: a shard is
+    ``{"prefix": "c", "domain": "mangabuff.ru"}``, and the dot boundary, the
+    anchoring and the digits-only label are decided here. A glob or regex in
+    the manifest would put those decisions in a file nobody type-checks, where
+    one missing character turns `*.mangabuff.ru` into `*mangabuff.ru` -- which
+    admits `evilmangabuff.ru`, a domain an attacker can register today.
+    """
+
+    exact: frozenset[str]
+    shards: tuple[tuple[str, str], ...] = ()
+
+    @classmethod
+    def from_spec(cls, hosts, shards=()) -> "HostAllowList":
+        """Built at import time by build_mwx_providers, so a bad manifest
+        stops the process instead of quietly widening one source."""
+        exact = frozenset(hosts)
+        rules = []
+        for shard in shards:
+            prefix, domain = shard.get("prefix", ""), shard.get("domain", "")
+            if (not re.fullmatch(r"[a-z]*", prefix)
+                    or not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", domain)
+                    or domain not in exact):
+                raise ValueError(f"Invalid image host shard: {shard!r}")
+            rules.append((prefix, domain))
+        return cls(exact, tuple(rules))
+
+    def __contains__(self, host: object) -> bool:
+        if host in self.exact:
+            return True
+        label, dot, parent = str(host).partition(".")
+        for prefix, domain in self.shards:
+            if not dot or parent != domain or not label.startswith(prefix):
+                continue
+            digits = label[len(prefix):]
+            # Explicit ASCII range, not str.isdigit(): that accepts Unicode
+            # digits, so a host spelled with Arabic-Indic digits would pass.
+            # Requiring
+            # ASCII digits here is also what keeps the shard a single extra label --
+            # c3.evil.mangabuff.ru fails on the parent, c3x on the digits.
+            if digits and all("0" <= character <= "9" for character in digits):
+                return True
+        return False
+
+
+def normalize_public_url(url: str, hosts: frozenset[str] | HostAllowList | None) -> str:
     if not isinstance(url, str) or len(url) > 4096 or any(ord(c) < 32 for c in url) or "\\" in url:
         raise ValueError("Invalid source URL")
     parts = urlsplit(url)
@@ -95,7 +145,7 @@ def _validated_body(data: bytearray, url: str, media_type: str, *, image: bool):
     return bytes(data), url, media_type
 
 
-def fetch_public(client: httpx.Client, url: str, *, hosts: frozenset[str] | None,
+def fetch_public(client: httpx.Client, url: str, *, hosts: frozenset[str] | HostAllowList | None,
                  headers: dict, image: bool = False, visited: set[str] | None = None):
     limit = MAX_IMAGE_BYTES if image else 5 * 1024 * 1024
     for _ in range(5):
@@ -120,7 +170,8 @@ def fetch_public(client: httpx.Client, url: str, *, hosts: frozenset[str] | None
     raise ValueError("Too many source redirects")
 
 
-async def fetch_public_async(client: httpx.AsyncClient, url: str, *, hosts: frozenset[str] | None,
+async def fetch_public_async(client: httpx.AsyncClient, url: str, *,
+                             hosts: frozenset[str] | HostAllowList | None,
                              headers: dict, image: bool = False, visited: set[str] | None = None):
     """The image path's twin of fetch_public, over a pooled client.
 

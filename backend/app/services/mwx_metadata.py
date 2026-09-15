@@ -8,14 +8,13 @@ from sqlalchemy.orm import selectinload
 
 from app.models.models import SourceTitleMapping, Title, TitleGenre, is_local_title
 from app.services.chapter_providers import chapter_provider_registry
-from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
 from app.services.chapter_providers.mwx import MwxChapterProvider, plain
 from app.services.authors import author_names, link_authors
 from app.services.genres import normalize_genre_name, resolve_genre_id
 
 
 def is_mwx_provider(provider) -> bool:
-    return isinstance(provider, (MwxChapterProvider, MwxMangabuffProvider))
+    return isinstance(provider, MwxChapterProvider)
 
 
 def cover_proxy_url(title_id: int) -> str:
