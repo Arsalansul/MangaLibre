@@ -1,5 +1,4 @@
 import asyncio
-import threading
 import time
 
 import httpx
@@ -71,7 +70,7 @@ async def test_pages_are_signed_proxy_urls(monkeypatch):
 async def test_proxy_upstream_validation(monkeypatch, status, media, body, expected):
     real_client = httpx.AsyncClient
     provider = chapter_provider_registry.get("mwx-mangabuff")
-    def fetch_image(url, chapter):
+    async def fetch_image(url, chapter):
         if status != 200 or media == "text/html" or not body or len(body) > 16:
             raise ValueError("bad upstream image")
         return body, url, media
@@ -132,16 +131,14 @@ async def test_mangabuff_image_fetches_are_now_bounded(monkeypatch):
     # test's function-scoped loop and break every async test after it.
     monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(16))
     monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
-    lock, live, peak = threading.Lock(), 0, 0
+    live, peak = 0, 0
 
-    def fetch_image(url, chapter):
+    async def fetch_image(url, chapter):
         nonlocal live, peak
-        with lock:
-            live += 1
-            peak = max(peak, live)
-        time.sleep(0.05)
-        with lock:
-            live -= 1
+        live += 1
+        peak = max(peak, live)
+        await asyncio.sleep(0.05)
+        live -= 1
         return b"image-bytes", url, "image/jpeg"
 
     monkeypatch.setattr(provider, "fetch_image", fetch_image)

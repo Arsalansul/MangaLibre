@@ -16,11 +16,11 @@ from app.services.chapter_providers.base import (
     ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter, SourceLimits,
     SourceTitleCandidate,
 )
+from app.services.mwx_transport import SourceImageClient, fetch_public_async
 from app.vendor.mwx.engine import Engine, ParserError, load_source
 
 SOURCE_DIR = Path(__file__).resolve().parents[2] / "vendor" / "mwx"
 HEADERS = {"User-Agent": "MangaWatcherX", "Referer": "https://mangabuff.ru/"}
-MAX_IMAGE_BYTES = 20 * 1024 * 1024
 _CHAPTER = re.compile(r"^/manga/[^/]+/([0-9]+(?:\.[0-9]+)?)/([0-9]+(?:\.[0-9]+)?)/?$")
 
 
@@ -105,6 +105,10 @@ class MwxMangabuffProvider:
             html=settings.MWX_SOURCE_HTML_CONCURRENCY,
             image=settings.MWX_SOURCE_IMAGE_CONCURRENCY,
         )
+        self.image_client = SourceImageClient(
+            connections=settings.MWX_SOURCE_IMAGE_CONCURRENCY + 4,
+            keepalive=settings.MWX_SOURCE_IMAGE_CONCURRENCY,
+        )
 
     async def search_titles(self, query: str, *, page: int = 1):
         # MangaBuff's MWX recipe has a single search result page. Keep the
@@ -161,31 +165,28 @@ class MwxMangabuffProvider:
             pages = await asyncio.to_thread(make_engine().chapter, source_chapter_id)
         return ChapterPages(source_chapter_id, tuple(image_url(url, source_chapter_id) for url in pages))
 
-    def fetch_image(self, url, chapter_url):
-        validate_url(url, image=True)
-        validate_url(chapter_url)
-        with httpx.Client(timeout=30, follow_redirects=False, headers=HEADERS) as client:
-            response = client.get(url)
-            response.raise_for_status()
-            media_type = response.headers.get("content-type", "").split(";", 1)[0].lower()
-            if media_type not in {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"}:
-                raise ValueError("Source did not return an image")
-            if not response.content or len(response.content) > MAX_IMAGE_BYTES:
-                raise ValueError("Invalid image size")
-            return response.content, str(response.url), media_type
+    async def _fetch_source_image(self, url: str):
+        """The same transport every other MWX source uses, which this one never had.
 
-    def fetch_cover(self, url, title_url):
-        validate_url(url, image=True)
+        Until now this provider read the whole body with client.get and only
+        then compared its length to the cap -- so the cap could not actually
+        refuse anything -- served back whatever Content-Type the source
+        claimed, and skipped the private-address check entirely.
+        """
+        host = urlsplit(validate_url(url, image=True)).hostname
+        # Pinned to the exact host the token authorised. Images live on
+        # c<N>.mangabuff.ru, which no fixed allowlist can enumerate, and this
+        # still stops a redirect from carrying the fetch off the source.
+        return await fetch_public_async(self.image_client.get(), url, hosts=frozenset({host}),
+                                        headers=HEADERS, image=True)
+
+    async def fetch_image(self, url, chapter_url):
+        validate_url(chapter_url)
+        return await self._fetch_source_image(url)
+
+    async def fetch_cover(self, url, title_url):
         validate_url(title_url)
-        with httpx.Client(timeout=30, follow_redirects=False, headers=HEADERS) as client:
-            response = client.get(url)
-            response.raise_for_status()
-            media_type = response.headers.get("content-type", "").split(";", 1)[0].lower()
-            if media_type not in {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"}:
-                raise ValueError("Source did not return an image")
-            if not response.content or len(response.content) > MAX_IMAGE_BYTES:
-                raise ValueError("Invalid image size")
-            return response.content, str(response.url), media_type
+        return await self._fetch_source_image(url)
 
     async def close(self):
-        pass
+        await self.image_client.aclose()

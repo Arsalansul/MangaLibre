@@ -19,10 +19,10 @@ from app.services.chapter_providers.mwx import MwxChapterProvider
 from app.services.chapter_providers.mangabuff import MwxMangabuffProvider
 
 router = APIRouter()
-# Process-wide ceiling on third-party image traffic. Real only because the
-# lifespan sizes asyncio.to_thread's pool above it (app/main.py); the default
-# pool is six threads on a two-core box, which every semaphore here used to
-# queue behind without knowing it.
+# Process-wide ceiling on third-party image traffic. The fetch itself is async
+# now, so this no longer queues behind the thread pool -- but decoding each
+# image still runs there (mwx_transport._validated_body), which is why
+# app/main.py sizes that pool above this number.
 _image_slots = asyncio.Semaphore(get_settings().MWX_IMAGE_CONCURRENCY)
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ async def _fetch_image(provider, url: str, chapter: str):
             # Acquired inside the loop: holding two ceilings across the backoff
             # would queue for the source that needs them most while doing nothing.
             async with _image_budget(provider):
-                return await asyncio.to_thread(provider.fetch_image, url, chapter)
+                return await provider.fetch_image(url, chapter)
         except httpx.HTTPError as exc:
             retryable = not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code in {
                 408, 425, 429, 500, 502, 503, 504,
@@ -103,9 +103,7 @@ async def mwx_cover(title_id: int, db: AsyncSession = Depends(get_db)):
         # for about thirty at once. MwxChapterProvider.fetch_cover passes
         # hosts=None, so this bounds the source rather than one exact host.
         async with _image_budget(provider):
-            content, _, media_type = await asyncio.to_thread(
-                provider.fetch_cover, cover_url, mapping.source_title_id
-            )
+            content, _, media_type = await provider.fetch_cover(cover_url, mapping.source_title_id)
     except (httpx.HTTPError, ValueError, OSError, KeyError, LookupError) as exc:
         raise HTTPException(502, "Source cover is unavailable") from exc
     return Response(content, media_type=media_type, headers={

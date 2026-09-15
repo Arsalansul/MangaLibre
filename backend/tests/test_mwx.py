@@ -1,7 +1,5 @@
 import asyncio
 import json
-import threading
-import time
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -14,7 +12,9 @@ from app.api import mwx as api
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.base import SourceLimits
 from app.services.chapter_providers.mwx import MwxChapterProvider, MwxEngine, chapter_number, MANIFEST
-from app.services.mwx_transport import fetch_public, normalize_public_url, source_headers
+from app.services.mwx_transport import (
+    fetch_public, fetch_public_async, normalize_public_url, source_headers,
+)
 from app.vendor.mwx.engine import ParserError, apply_replace
 from app.services.title_match import title_names
 
@@ -250,6 +250,15 @@ def png():
     return out.getvalue()
 
 
+async def served_image(url, chapter):
+    """A stand-in for the providers' now-async fetch_image."""
+    return png(), url, "image/png"
+
+
+async def _no_dns_check(url):
+    """monkeypatch replacement for check_public_dns_async."""
+
+
 def test_octet_stream_is_validated_and_gets_real_mime(monkeypatch):
     monkeypatch.setattr("app.services.mwx_transport.check_public_dns", lambda url: None)
     with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200,
@@ -276,6 +285,57 @@ def test_private_dns_is_rejected(monkeypatch):
     monkeypatch.setattr("socket.getaddrinfo", lambda *args, **kwargs: [(2, 1, 6, "", ("127.0.0.1", 443))])
     with pytest.raises(ValueError):
         check_public_dns("https://read.yagami.me/a")
+
+
+# The async twins below exist because the image path no longer runs the code
+# above. An async fetcher whose SSRF guards are only tested on the sync side is
+# exactly how the two implementations drift into a hole.
+
+
+@pytest.mark.asyncio
+async def test_async_octet_stream_is_validated_and_gets_real_mime(monkeypatch):
+    monkeypatch.setattr("app.services.mwx_transport.check_public_dns_async", _no_dns_check)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200,
+        headers={"content-type": "application/octet-stream"}, content=png()))) as client:
+        data, url, mime = await fetch_public_async(client, "https://read.yagami.me/a",
+            hosts=frozenset(SPEC["image_hosts"]), headers={}, image=True)
+    assert mime == "image/png"
+    assert data == png()
+
+
+@pytest.mark.asyncio
+async def test_async_redirect_to_other_host_is_never_requested(monkeypatch):
+    monkeypatch.setattr("app.services.mwx_transport.check_public_dns_async", _no_dns_check)
+    calls = []
+    def upstream(request):
+        calls.append(str(request.url))
+        return httpx.Response(302, headers={"location": "https://127.0.0.1/private"})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+        with pytest.raises(ValueError):
+            await fetch_public_async(client, "https://read.yagami.me/a",
+                                     hosts=frozenset(SPEC["image_hosts"]), headers={})
+    assert calls == ["https://read.yagami.me/a"]
+
+
+@pytest.mark.asyncio
+async def test_async_private_dns_is_rejected(monkeypatch):
+    from app.services.mwx_transport import check_public_dns_async
+    monkeypatch.setattr("socket.getaddrinfo", lambda *args, **kwargs: [(2, 1, 6, "", ("127.0.0.1", 443))])
+    with pytest.raises(ValueError):
+        await check_public_dns_async("https://read.yagami.me/a")
+
+
+@pytest.mark.asyncio
+async def test_async_oversized_body_is_refused_while_streaming(monkeypatch):
+    """The cap is enforced as bytes arrive, not after the body is in memory."""
+    monkeypatch.setattr("app.services.mwx_transport.check_public_dns_async", _no_dns_check)
+    monkeypatch.setattr("app.services.mwx_transport.MAX_IMAGE_BYTES", 64)
+    transport = httpx.MockTransport(lambda r: httpx.Response(
+        200, headers={"content-type": "image/png"}, content=png() * 20))
+    async with httpx.AsyncClient(transport=transport) as client:
+        with pytest.raises(ValueError):
+            await fetch_public_async(client, "https://read.yagami.me/a.png",
+                                     hosts=frozenset(SPEC["image_hosts"]), headers={}, image=True)
 
 
 def test_parser_credentials_are_never_sent():
@@ -329,7 +389,7 @@ def test_unicomics_expands_all_pages(monkeypatch):
 async def test_proxy_routes_to_signed_source_and_rejects_bad_token(monkeypatch):
     provider = MwxChapterProvider(SPEC)
     monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
-    monkeypatch.setattr(provider, "fetch_image", lambda url, chapter: (png(), url, "image/png"))
+    monkeypatch.setattr(provider, "fetch_image", served_image)
     app = FastAPI()
     app.include_router(api.router)
     token = provider.image_url("https://read.yagami.me/a.png", "https://read.yagami.me/chapter").rsplit("/",1)[1]
@@ -344,7 +404,7 @@ async def test_proxy_retries_transient_source_failure(monkeypatch):
     monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
     calls = 0
 
-    def fetch_image(url, chapter):
+    async def fetch_image(url, chapter):
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -389,11 +449,11 @@ async def test_html_work_does_not_wait_behind_a_page_image(monkeypatch):
     provider.limits = SourceLimits.create(html=2, image=1)
     monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(8))
     monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
-    in_flight, release = threading.Event(), threading.Event()
+    in_flight, release = asyncio.Event(), asyncio.Event()
 
-    def fetch_image(url, chapter):
+    async def fetch_image(url, chapter):
         in_flight.set()
-        release.wait(5)
+        await asyncio.wait_for(release.wait(), 5)
         return png(), url, "image/png"
 
     monkeypatch.setattr(provider, "fetch_image", fetch_image)
@@ -402,7 +462,7 @@ async def test_html_work_does_not_wait_behind_a_page_image(monkeypatch):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=proxy_app()),
                                  base_url="http://test") as client:
         image = asyncio.create_task(client.get("/images/" + token))
-        await asyncio.to_thread(in_flight.wait, 5)
+        await asyncio.wait_for(in_flight.wait(), 5)
         # The image holds the source's only image slot; the HTML side is free.
         pages = await asyncio.wait_for(provider.get_pages("https://read.yagami.me/chapter"), 2)
         assert pages.pages == ()
@@ -416,16 +476,14 @@ async def test_per_source_image_limit_is_honoured(monkeypatch):
     provider.limits = SourceLimits.create(html=2, image=2)
     monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(16))
     monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
-    lock, live, peak = threading.Lock(), 0, 0
+    live, peak = 0, 0
 
-    def fetch_image(url, chapter):
+    async def fetch_image(url, chapter):
         nonlocal live, peak
-        with lock:
-            live += 1
-            peak = max(peak, live)
-        time.sleep(0.05)
-        with lock:
-            live -= 1
+        live += 1
+        peak = max(peak, live)
+        await asyncio.sleep(0.05)
+        live -= 1
         return png(), url, "image/png"
 
     monkeypatch.setattr(provider, "fetch_image", fetch_image)
@@ -453,21 +511,21 @@ async def test_a_busy_source_does_not_starve_the_others(monkeypatch):
     monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(3))
     monkeypatch.setattr(api.chapter_provider_registry, "get",
                         lambda key: busy if key == busy.key else free)
-    in_flight, release = threading.Event(), threading.Event()
+    in_flight, release = asyncio.Event(), asyncio.Event()
 
-    def blocked(url, chapter):
+    async def blocked(url, chapter):
         in_flight.set()
-        release.wait(5)
+        await asyncio.wait_for(release.wait(), 5)
         return png(), url, "image/png"
 
     monkeypatch.setattr(busy, "fetch_image", blocked)
-    monkeypatch.setattr(free, "fetch_image", lambda url, chapter: (png(), url, "image/png"))
+    monkeypatch.setattr(free, "fetch_image", served_image)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=proxy_app()),
                                  base_url="http://test") as client:
         stuck = [asyncio.create_task(client.get("/images/" + token_for(
             busy, f"https://read.yagami.me/{index}.png", "https://read.yagami.me/chapter")))
             for index in range(3)]
-        await asyncio.to_thread(in_flight.wait, 5)
+        await asyncio.wait_for(in_flight.wait(), 5)
         await asyncio.sleep(0.05)  # let the other two queue on busy's image slot
         other = await asyncio.wait_for(client.get("/images/" + token_for(
             free, "https://static2.mangapoisk.me/a.png",

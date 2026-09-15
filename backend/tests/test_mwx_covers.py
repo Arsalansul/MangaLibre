@@ -62,8 +62,12 @@ async def test_cover_route_skips_a_mapping_with_no_cover(monkeypatch):
     monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(8))
     monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
     asked = []
-    monkeypatch.setattr(provider, "fetch_cover",
-                        lambda url, title_url: (asked.append(url), (png(), url, "image/png"))[1])
+
+    async def fetch_cover(url, title_url):
+        asked.append(url)
+        return png(), url, "image/png"
+
+    monkeypatch.setattr(provider, "fetch_cover", fetch_cover)
     try:
         async with factory() as db:
             title = await _title(db, snapshots=[

@@ -15,7 +15,9 @@ from jose import jwt
 
 from app.core.config import get_settings
 from app.services.chapter_providers.base import ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter, SourceLimits, SourceTitleCandidate
-from app.services.mwx_transport import fetch_public, normalize_public_url, source_headers
+from app.services.mwx_transport import (
+    SourceImageClient, fetch_public, fetch_public_async, normalize_public_url, source_headers,
+)
 from app.vendor.mwx.engine import Engine, ParserError, load_source
 
 PARSER_DIR = Path(__file__).resolve().parents[2] / "vendor" / "mwx" / "parsers"
@@ -156,6 +158,25 @@ class MwxChapterProvider:
             html=settings.MWX_SOURCE_HTML_CONCURRENCY,
             image=settings.MWX_SOURCE_IMAGE_CONCURRENCY,
         )
+        # Derived from the semaphore rather than configured, so the pool can
+        # never quietly become a third ceiling below the one that is supposed
+        # to bind. The headroom absorbs a connection being replaced while its
+        # slot is still held.
+        self.image_client = SourceImageClient(
+            connections=settings.MWX_SOURCE_IMAGE_CONCURRENCY + 4,
+            keepalive=settings.MWX_SOURCE_IMAGE_CONCURRENCY,
+        )
+        self._config: dict | None = None
+
+    def _source_config(self) -> dict:
+        """Parsed once per provider: load_source re-reads and re-parses JSON.
+
+        Cheap while this ran in a thread, a blocking file read on the event
+        loop once the image path went async -- twenty times a chapter.
+        """
+        if self._config is None:
+            self._config = load_source(self.parser, PARSER_DIR).data
+        return self._config
 
     def _run(self, operation, url, **kwargs):
         engine = MwxEngine(self.parser, hosts=self.html_hosts)
@@ -307,26 +328,26 @@ class MwxChapterProvider:
         origin = f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""
         return f"{origin}/api/mwx/images/{token}"
 
-    def fetch_image(self, url, chapter_url):
+    async def fetch_image(self, url, chapter_url):
         normalize_public_url(chapter_url, self.html_hosts)
-        config = load_source(self.parser, PARSER_DIR).data
+        config = self._source_config()
         headers = source_headers(config, config.get("chapter_complete"))
-        with httpx.Client(timeout=30, follow_redirects=False) as client:
-            return fetch_public(client, url, hosts=self.image_hosts, headers=headers, image=True)
+        return await fetch_public_async(self.image_client.get(), url, hosts=self.image_hosts,
+                                        headers=headers, image=True)
 
-    def fetch_cover(self, url, title_url):
+    async def fetch_cover(self, url, title_url):
         normalize_public_url(title_url, self.html_hosts)
-        config = load_source(self.parser, PARSER_DIR).data
+        config = self._source_config()
         # Cover CDNs are not always the same hosts as chapter images. The URL
         # came from the parsed title page; DNS validation still prevents access
         # to private addresses while the source Referer makes hotlink-protected
         # covers work.
         headers = source_headers(config, referer=config["host"])
-        with httpx.Client(timeout=30, follow_redirects=False) as client:
-            return fetch_public(client, url, hosts=None, headers=headers, image=True)
+        return await fetch_public_async(self.image_client.get(), url, hosts=None,
+                                        headers=headers, image=True)
 
     async def close(self):
-        pass
+        await self.image_client.aclose()
 
 
 def build_mwx_providers():

@@ -1,6 +1,7 @@
 """Bounded public-source transport shared by MWX probes and providers."""
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import socket
 from io import BytesIO
@@ -32,11 +33,26 @@ def normalize_public_url(url: str, hosts: frozenset[str] | None) -> str:
     return urlunsplit(("https", host, parts.path or "/", parts.query, ""))
 
 
-def check_public_dns(url: str) -> None:
-    host = urlsplit(url).hostname
-    addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+def _reject_private_addresses(addresses) -> None:
     if not addresses or any(not ipaddress.ip_address(row[4][0]).is_global for row in addresses):
         raise ValueError("Source resolved to a non-public address")
+
+
+def check_public_dns(url: str) -> None:
+    host = urlsplit(url).hostname
+    _reject_private_addresses(socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM))
+
+
+async def check_public_dns_async(url: str) -> None:
+    """The same guard without stalling the loop.
+
+    socket.getaddrinfo blocks, and the async path runs one per redirect hop and
+    about twenty per chapter; a sick resolver would freeze every other request
+    in the process, not just this one.
+    """
+    host = urlsplit(url).hostname
+    loop = asyncio.get_running_loop()
+    _reject_private_addresses(await loop.getaddrinfo(host, 443, type=socket.SOCK_STREAM))
 
 
 def source_headers(config: dict, section: dict | None = None, *, referer: str | None = None) -> dict:
@@ -47,6 +63,36 @@ def source_headers(config: dict, section: dict | None = None, *, referer: str | 
     if referer:
         headers["referer"] = referer
     return headers
+
+
+def _accepted_media_type(response, *, image: bool, limit: int) -> str:
+    """Everything decided from the response head, before a byte is downloaded."""
+    response.raise_for_status()
+    media_type = response.headers.get("content-type", "").split(";", 1)[0].lower()
+    if image and media_type not in IMAGE_TYPES | {"application/octet-stream"}:
+        raise ValueError(f"Source returned {media_type}, not an image")
+    if int(response.headers.get("content-length", "0")) > limit:
+        raise ValueError("Source response exceeds size limit")
+    return media_type
+
+
+def _validated_body(data: bytearray, url: str, media_type: str, *, image: bool):
+    """The served Content-Type comes from the decoder, never from the source.
+
+    Image.MIME is read before verify() because verify() invalidates the object,
+    and the order is the whole point: a source that labels a document as
+    image/png cannot make this server hand it to a browser as one.
+    """
+    if not data:
+        raise ValueError("Source returned an empty response")
+    if image:
+        with Image.open(BytesIO(data)) as parsed:
+            actual_type = Image.MIME.get(parsed.format)
+            parsed.verify()
+        if actual_type not in IMAGE_TYPES:
+            raise ValueError("Unsupported source image format")
+        media_type = actual_type
+    return bytes(data), url, media_type
 
 
 def fetch_public(client: httpx.Client, url: str, *, hosts: frozenset[str] | None,
@@ -61,25 +107,102 @@ def fetch_public(client: httpx.Client, url: str, *, hosts: frozenset[str] | None
             if response.is_redirect:
                 url = urljoin(url, response.headers["location"])
                 continue
-            response.raise_for_status()
-            media_type = response.headers.get("content-type", "").split(";", 1)[0].lower()
-            if image and media_type not in IMAGE_TYPES | {"application/octet-stream"}:
-                raise ValueError(f"Source returned {media_type}, not an image")
-            if int(response.headers.get("content-length", "0")) > limit:
-                raise ValueError("Source response exceeds size limit")
+            media_type = _accepted_media_type(response, image=image, limit=limit)
+            # Streamed rather than read whole: Content-Length is only the fast
+            # path, and a source that omits or understates it is exactly the
+            # one this limit exists for.
             data = bytearray()
             for chunk in response.iter_bytes():
                 data.extend(chunk)
                 if len(data) > limit:
                     raise ValueError("Source response exceeds size limit")
-            if not data:
-                raise ValueError("Source returned an empty response")
-            if image:
-                with Image.open(BytesIO(data)) as parsed:
-                    actual_type = Image.MIME.get(parsed.format)
-                    parsed.verify()
-                if actual_type not in IMAGE_TYPES:
-                    raise ValueError("Unsupported source image format")
-                media_type = actual_type
-            return bytes(data), url, media_type
+        return _validated_body(data, url, media_type, image=image)
     raise ValueError("Too many source redirects")
+
+
+async def fetch_public_async(client: httpx.AsyncClient, url: str, *, hosts: frozenset[str] | None,
+                             headers: dict, image: bool = False, visited: set[str] | None = None):
+    """The image path's twin of fetch_public, over a pooled client.
+
+    Deliberately the same shape line for line. Only the client plumbing
+    differs: every decision about hosts, redirects, size and format lives in
+    the helpers both call, because that is the part where drift becomes a hole.
+    """
+    limit = MAX_IMAGE_BYTES if image else 5 * 1024 * 1024
+    for _ in range(5):
+        url = normalize_public_url(url, hosts)
+        await check_public_dns_async(url)
+        if visited is not None:
+            visited.add(urlsplit(url).hostname)
+        # async with, not send(stream=True): the redirect `continue` below has
+        # to release the connection, and on a pooled client a missed release is
+        # permanent -- capacity would decay one redirect at a time.
+        async with client.stream("GET", url, headers=headers) as response:
+            if response.is_redirect:
+                url = urljoin(url, response.headers["location"])
+                continue
+            media_type = _accepted_media_type(response, image=image, limit=limit)
+            data = bytearray()
+            async for chunk in response.aiter_bytes():
+                data.extend(chunk)
+                if len(data) > limit:
+                    raise ValueError("Source response exceeds size limit")
+        if image:
+            # Pillow decodes the whole image. That is real CPU, about twenty
+            # times per chapter, and on the loop it would stall every other
+            # request in the process.
+            return await asyncio.to_thread(_validated_body, data, url, media_type, image=True)
+        return _validated_body(data, url, media_type, image=False)
+    raise ValueError("Too many source redirects")
+
+
+class SourceImageClient:
+    """One pooled AsyncClient per source, rebuilt when the event loop changes.
+
+    A client per request cost a TCP and TLS handshake for every page of every
+    chapter. Pooling them is only safe lazily, though: providers are
+    module-level singletons, so a client created under one test's event loop
+    would otherwise be reused -- and hang -- under the next one.
+    """
+
+    def __init__(self, *, connections: int, keepalive: int):
+        self._connections = connections
+        self._keepalive = keepalive
+        self._client: httpx.AsyncClient | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def get(self) -> httpx.AsyncClient:
+        loop = asyncio.get_running_loop()
+        if self._client is None or self._loop is not loop:
+            self._client = httpx.AsyncClient(
+                # No pool timeout: the semaphores above this already bound how
+                # many requests can exist, and a PoolTimeout would be
+                # classified as a retryable CDN failure and answered with more
+                # load -- a queue signal turned into a retry storm.
+                timeout=httpx.Timeout(30, connect=30, pool=None),
+                follow_redirects=False,
+                limits=httpx.Limits(
+                    max_connections=self._connections,
+                    max_keepalive_connections=self._keepalive,
+                    # Drop idle sockets before a CDN does. Its close arrives as
+                    # a failure on the next request, which a client built per
+                    # request never had to see.
+                    keepalive_expiry=15.0,
+                ),
+                # No transport retries: app/api/mwx.py already retries once,
+                # and stacking the two multiplies the worst case instead of
+                # adding to it.
+                #
+                # A shared client also shares a cookie jar, so a CDN's bot
+                # filter can pin one session across every reader. Accepted
+                # knowingly: these requests carry no identity worth keeping
+                # apart, and clearing the jar per request would undo the
+                # pooling this class exists for.
+            )
+            self._loop = loop
+        return self._client
+
+    async def aclose(self) -> None:
+        client, self._client, self._loop = self._client, None, None
+        if client is not None and not client.is_closed:
+            await client.aclose()
