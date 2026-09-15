@@ -1,3 +1,5 @@
+from typing import Optional
+
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,6 +10,10 @@ from app.core.security import decode_token
 from app.models.models import User
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/users/login")
+# For routes open to everyone that are simply worth more when they can name who
+# asked. `auto_error=False` turns a missing or malformed Authorization header
+# into None instead of a 401, so one endpoint serves a reader and a visitor.
+optional_oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/users/login", auto_error=False)
 
 
 async def get_current_user(
@@ -38,6 +44,33 @@ async def get_current_user(
         raise credentials_exception
 
     return user
+
+
+async def get_optional_user(
+    token: Optional[str] = Depends(optional_oauth2_scheme),
+    db: AsyncSession = Depends(get_db),
+) -> Optional[User]:
+    """The signed-in user, or None. Never raises on a bad token.
+
+    Every failure collapses to None on purpose: a visitor with an expired token
+    is a visitor, and refusing the request would make an anonymous endpoint fail
+    for exactly the people whose session quietly ran out.
+    """
+    if not token:
+        return None
+
+    payload = decode_token(token)
+    if payload is None or payload.get("type") != "access":
+        return None
+
+    try:
+        parsed_user_id = int(payload.get("sub"))
+    except (TypeError, ValueError):
+        return None
+
+    result = await db.execute(select(User).where(User.id == parsed_user_id))
+    user = result.scalar_one_or_none()
+    return user if user is not None and user.is_active else None
 
 
 async def get_current_admin(user: User = Depends(get_current_user)) -> User:

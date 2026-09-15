@@ -100,6 +100,15 @@ services:
       # nginx enforces its own limit on the upload path; raising this one alone
       # only moves where a too-large archive is refused (nginx/includes/app.conf).
       MAX_UPLOAD_ARCHIVE_BYTES: ${MAX_UPLOAD_ARCHIVE_BYTES:-209715200}
+      # Where the "report a bug" form delivers. Empty by default, and empty is a
+      # working state: the endpoint reports itself unavailable and the frontend
+      # never renders the button, so a stack without a bot is a complete site.
+      # The token is a password -- it lives in .env, never here and never in any
+      # NEXT_PUBLIC_ name, which would hand it to every browser.
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_BUG_CHAT_ID: ${TELEGRAM_BUG_CHAT_ID:-}
+      BUG_REPORT_RATE_LIMIT: ${BUG_REPORT_RATE_LIMIT:-3}
+      BUG_REPORT_RATE_WINDOW_SECONDS: ${BUG_REPORT_RATE_WINDOW_SECONDS:-3600}
     volumes:
       - ./backend:/app
       - /app/__pycache__

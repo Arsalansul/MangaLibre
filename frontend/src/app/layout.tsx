@@ -3,6 +3,7 @@ import "./globals.css";
 import { QueryProvider } from "@/lib/query-provider";
 import { SiteFooter } from "@/components/site-footer";
 import { AuthBoot } from "@/components/auth-boot";
+import { BugReportButton } from "@/components/bug-report-button";
 
 export const metadata: Metadata = {
   title: "MangaLibre — Манга онлайн",
@@ -21,6 +22,7 @@ export default function RootLayout({
           <AuthBoot />
           {children}
           <SiteFooter />
+          <BugReportButton />
         </QueryProvider>
       </body>
     </html>

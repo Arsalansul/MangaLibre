@@ -465,3 +465,24 @@ export const LIBRARY_STATUS_LABELS: Record<string, string> = {
   dropped: "Брошено",
   plan_to_read: "Запланировано",
 };
+
+// --- Bug reports ---
+
+export type BugReportCategory = "page" | "chapter" | "site" | "other";
+
+/** Answered before the button is rendered: a deploy with no Telegram bot has a
+ *  working site, not a button that fails when pressed. */
+export interface BugReportConfig {
+  enabled: boolean;
+  max_length: number;
+  categories: BugReportCategory[];
+}
+
+export interface BugReportPayload {
+  description: string;
+  category: BugReportCategory;
+  contact?: string;
+  page_url?: string;
+  /** Honeypot. Always empty when a person filled the form. */
+  website?: string;
+}

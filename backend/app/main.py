@@ -11,12 +11,14 @@ from sqlalchemy import and_, func, select
 
 from app.core.config import get_settings
 from app.api import mwx
-from app.api import catalog, covers, search, users, library, ratings, social, reviews, admin, recommendations, nyora, teams, uploads
+from app.api import catalog, covers, feedback, search, users, library, ratings, social, reviews, admin, recommendations, nyora, teams, uploads
 from app.database.session import async_session
 from app.services.sync_service import SyncService
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.catalog_cache import catalog_cache
 from app.services.page_cache import page_list_cache
+from app.services.rate_limit import rate_limiter
+from app.services import telegram
 from app.services.redis_lock import redis_lock_manager
 from app.services.mwx_metadata import refresh_mwx_metadata
 from app.services.mwx_catalog import sync_mwx_catalog
@@ -239,6 +241,8 @@ async def lifespan(app: FastAPI):
         await page_list_cache.close()
         await catalog_cache.close()
         await covers.close_client()
+        await rate_limiter.close()
+        await telegram.close_client()
         # wait=False: a source read can be thirty seconds out, and stopping the
         # container should not wait for it.
         blocking_pool.shutdown(wait=False, cancel_futures=True)
@@ -274,6 +278,7 @@ app.include_router(reviews.router, prefix="/api/social", tags=["reviews"])
 app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
 app.include_router(nyora.router, prefix="/api/nyora", tags=["nyora"])
 app.include_router(covers.router, prefix="/api/covers", tags=["covers"])
+app.include_router(feedback.router, prefix="/api/feedback", tags=["feedback"])
 app.include_router(mwx.router, prefix="/api/mwx", tags=["mwx"])
 app.include_router(teams.router, prefix="/api/teams", tags=["teams"])
 app.include_router(uploads.router, prefix="/api/uploads", tags=["uploads"])

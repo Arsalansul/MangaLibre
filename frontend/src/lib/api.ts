@@ -37,6 +37,8 @@ import type {
   TeamTitleDraft,
   TeamRelease,
   TeamReleasePage,
+  BugReportConfig,
+  BugReportPayload,
 } from "@/types/types";
 
 // The browser asks the origin it already has open, which is the only answer
@@ -746,4 +748,20 @@ export async function reorderTeamReleasePages(
 
 export async function deleteTeamReleasePage(slug: string, releaseId: number, pageId: number): Promise<void> {
   await api.delete(`/api/teams/${slug}/uploads/${releaseId}/pages/${pageId}`);
+}
+
+// --- Bug reports ---
+
+/** Whether the form is worth offering at all, and the limit it enforces. */
+export async function fetchBugReportConfig(): Promise<BugReportConfig> {
+  const { data } = await api.get<BugReportConfig>("/api/feedback/config");
+  return data;
+}
+
+/** 202 means the report was accepted, not that Telegram has it: delivery
+ *  happens after the answer, and there is nothing the reader could do about a
+ *  failure there anyway. 429 is the per-address limit, 503 a bot that is either
+ *  unconfigured or unreachable. */
+export async function submitBugReport(payload: BugReportPayload): Promise<void> {
+  await api.post("/api/feedback/bug", payload);
 }

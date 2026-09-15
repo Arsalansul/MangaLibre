@@ -644,6 +644,60 @@ class TeamMemberRequest(BaseModel):
     role: str = Field(default="editor", pattern="^(owner|editor)$")
 
 
+# --- Bug reports ---
+
+# Long enough that nobody writing in good faith reaches it, short enough that a
+# report still fits in one Telegram message beside its metadata. The frontend
+# reads this same number from /api/feedback/config rather than keeping a copy.
+BUG_REPORT_MAX_LENGTH = 3000
+# What the reader picks before writing anything. The point is triage, not
+# taxonomy: four buckets that map to how a report gets acted on, and "other" is
+# the honest answer often enough to be the default.
+BUG_REPORT_CATEGORIES = ("page", "chapter", "site", "other")
+
+
+class BugReportRequest(BaseModel):
+    description: str = Field(min_length=1, max_length=BUG_REPORT_MAX_LENGTH)
+    category: str = Field(default="other", pattern="^(page|chapter|site|other)$")
+    # Optional on purpose. Demanding a way to reply turns a ten-second report
+    # into a decision about giving out an address, and most reports need no
+    # reply at all.
+    contact: Optional[str] = Field(default=None, max_length=200)
+    page_url: Optional[str] = Field(default=None, max_length=2000)
+    # Honeypot. A field no human sees, so anything in it came from a bot filling
+    # every input on the page. Named for what a bot expects to find rather than
+    # for what it does.
+    website: Optional[str] = Field(default=None, max_length=200)
+
+    @field_validator("description")
+    @classmethod
+    def require_real_text(cls, value: str) -> str:
+        text = value.strip()
+        if not text:
+            raise ValueError("Опишите, что пошло не так")
+        return text
+
+    @field_validator("contact")
+    @classmethod
+    def normalize_contact(cls, value: Optional[str]) -> Optional[str]:
+        return (value or "").strip() or None
+
+    @field_validator("page_url")
+    @classmethod
+    def only_web_urls(cls, value: Optional[str]) -> Optional[str]:
+        """Drop anything that is not an ordinary web address.
+
+        The value is sent by the browser and lands in a message read by a
+        person, so a `javascript:` or `data:` URL has no business in it. An
+        unusable value is dropped rather than rejected: the address is a
+        convenience for triage, and losing it must not cost the report.
+        """
+        url = (value or "").strip()
+        if not url.startswith(("http://", "https://")):
+            return None
+        return url
+
+
 # UserResponse names TeamMembershipResponse before it exists, so the reference is
 # resolved once the whole module is defined.
 UserResponse.model_rebuild()

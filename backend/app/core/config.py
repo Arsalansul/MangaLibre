@@ -147,6 +147,26 @@ class Settings(BaseSettings):
     MAX_UPLOAD_PAGE_BYTES: int = 20 * 1024 * 1024
     MAX_UPLOAD_PAGES: int = 500
 
+    # Bug reports, delivered to a Telegram group rather than by e-mail. A bot is
+    # two minutes of setup against an SMTP account plus SPF, DKIM and DMARC, and
+    # a report that quietly lands in a spam folder is a report nobody reads. The
+    # price is one outbound dependency, which some hosts block -- checked before
+    # the server is paid for, see docs/deploy.html 4.4.
+    #
+    # Both empty means the feature is simply off: the endpoint reports itself
+    # unavailable and the frontend does not render the button. Deliberately not
+    # part of `_reject_development_defaults` -- a deploy that does not want bug
+    # reports must still boot.
+    TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_BUG_CHAT_ID: str = ""
+    TELEGRAM_API_BASE_URL: str = "https://api.telegram.org"
+    TELEGRAM_TIMEOUT_SECONDS: float = 10.0
+    # Reports accepted from one address per window. Telegram itself throttles a
+    # bot at roughly 20 messages a minute into one group, so without a limit of
+    # our own the first spammer costs everyone else their reports.
+    BUG_REPORT_RATE_LIMIT: int = 3
+    BUG_REPORT_RATE_WINDOW_SECONDS: int = 3600
+
     # CORS. The site's own origin, not the API's: this lists the pages allowed
     # to call us from somewhere else. Port 3000 stopped being an entry point
     # when the frontend container stopped publishing it.
@@ -159,6 +179,11 @@ class Settings(BaseSettings):
     @property
     def uses_s3_storage(self) -> bool:
         return self.UPLOAD_STORAGE.strip().lower() == "s3"
+
+    @property
+    def bug_reports_enabled(self) -> bool:
+        """Both halves or nothing: a token with no chat id has nowhere to send."""
+        return bool(self.TELEGRAM_BOT_TOKEN.strip() and self.TELEGRAM_BUG_CHAT_ID.strip())
 
     @property
     def site_origin(self) -> str:
