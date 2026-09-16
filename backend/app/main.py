@@ -8,6 +8,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import and_, func, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import get_settings
 from app.api import mwx
@@ -187,10 +188,21 @@ async def sync_mwx_catalog_metadata_job() -> None:
                     report = await enrich_mwx_metadata(db, budget_per_source=200)
                     logger.info("MWX catalogue metadata finished: %s", report)
         except TimeoutError:
+            # Cancelling a long asyncpg operation can leave its pooled
+            # connection unusable. Drop the background pool so the next pass
+            # opens a clean connection instead of failing every five minutes
+            # during pool_pre_ping with MissingGreenlet.
+            await background_engine.dispose()
             logger.warning(
                 "MWX catalogue metadata iteration reached its %s-second deadline; "
                 "committed titles will continue on the next run",
                 MWX_CATALOG_METADATA_JOB_TIMEOUT_SECONDS,
+            )
+        except SQLAlchemyError:
+            await background_engine.dispose()
+            logger.exception(
+                "MWX catalogue metadata database connection failed; "
+                "the background pool was reset for the next run"
             )
 
 
