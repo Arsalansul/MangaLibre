@@ -22,7 +22,7 @@ from app.services import telegram
 from app.services.transactional_email import close_email_sender
 from app.services.redis_lock import redis_lock_manager
 from app.services.mwx_metadata import refresh_mwx_metadata
-from app.services.mwx_catalog import sync_mwx_catalog
+from app.services.mwx_catalog import discover_mwx_catalog, enrich_mwx_metadata
 from app.models.models import LogicalChapter, SourceRelease, SourceTitleMapping
 
 settings = get_settings()
@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 # single awkward title costs nothing.
 FAILURES_BEFORE_DROPPING_SOURCE = 5
 MWX_CATALOG_JOB_TIMEOUT_SECONDS = 25 * 60
+MWX_CATALOG_METADATA_JOB_TIMEOUT_SECONDS = 25 * 60
 
 
 async def sync_catalog_on_startup() -> None:
@@ -165,13 +166,31 @@ async def sync_mwx_catalog_job() -> None:
         try:
             async with asyncio.timeout(MWX_CATALOG_JOB_TIMEOUT_SECONDS):
                 async with background_session() as db:
-                    report = await sync_mwx_catalog(db, pages_per_source=3, metadata_budget_per_source=200)
+                    report = await discover_mwx_catalog(db, pages_per_source=3)
                     logger.info("MWX catalogue discovery finished: %s", report)
         except TimeoutError:
             logger.warning(
                 "MWX catalogue iteration reached its %s-second deadline; "
                 "committed batches will continue on the next run",
                 MWX_CATALOG_JOB_TIMEOUT_SECONDS,
+            )
+
+
+async def sync_mwx_catalog_metadata_job() -> None:
+    """Enrich discovered MWX titles independently from catalogue discovery."""
+    async with redis_lock_manager.lock("mwx-catalog-metadata", ttl=300) as acquired:
+        if not acquired:
+            return
+        try:
+            async with asyncio.timeout(MWX_CATALOG_METADATA_JOB_TIMEOUT_SECONDS):
+                async with background_session() as db:
+                    report = await enrich_mwx_metadata(db, budget_per_source=200)
+                    logger.info("MWX catalogue metadata finished: %s", report)
+        except TimeoutError:
+            logger.warning(
+                "MWX catalogue metadata iteration reached its %s-second deadline; "
+                "committed titles will continue on the next run",
+                MWX_CATALOG_METADATA_JOB_TIMEOUT_SECONDS,
             )
 
 
@@ -222,6 +241,13 @@ async def lifespan(app: FastAPI):
         minutes=30,
         id="mwx_catalog_sync",
         next_run_time=datetime.now(timezone.utc) + timedelta(minutes=5),
+    )
+    scheduler.add_job(
+        sync_mwx_catalog_metadata_job,
+        "interval",
+        minutes=5,
+        id="mwx_catalog_metadata_sync",
+        next_run_time=datetime.now(timezone.utc) + timedelta(minutes=1),
     )
     if not settings.PAUSE_BACKGROUND_SYNC:
         scheduler.add_job(

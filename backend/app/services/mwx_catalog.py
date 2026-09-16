@@ -23,6 +23,7 @@ from app.services.title_match import (
 # to every source at once while still keeping slow sources from serializing
 # the entire import.
 METADATA_FETCH_CONCURRENCY = 12
+METADATA_SOURCE_DELAY_SECONDS = 1
 
 
 def database_text(value: object | None) -> str | None:
@@ -118,14 +119,8 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
             .limit(budget_per_source)
         )).scalars().all()
         candidates_by_source.append(rows)
-    # Round-robin order prevents one slow catalogue from occupying all global
-    # fetch slots while the other sources wait behind it.
-    candidates = [
-        rows[index]
-        for index in range(max((len(rows) for rows in candidates_by_source), default=0))
-        for rows in candidates_by_source
-        if index < len(rows)
-    ]
+    # Keep a separate bounded queue per source. The waves below draw one item
+    # from each queue, so a slow site cannot occupy the whole pass.
     titles = (await db.execute(
         select(Title).options(selectinload(Title.genres), selectinload(Title.authors))
     )).scalars().all()
@@ -223,14 +218,19 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
             report["failed"] += 1
             await db.commit()
 
-    # Fetch only one global concurrency window at a time, then persist it. If
-    # the enclosing scheduled pass reaches its deadline, completed windows stay
-    # committed and the untouched candidates remain pending for the next run.
-    for offset in range(0, len(candidates), METADATA_FETCH_CONCURRENCY):
-        batch = candidates[offset:offset + METADATA_FETCH_CONCURRENCY]
-        fetched = await asyncio.gather(*(fetch(candidate) for candidate in batch))
-        for result in fetched:
-            await apply_result(*result)
+    # Each wave contains at most one title from a source. Different sites may
+    # progress together, while one site receives sequential requests with a
+    # short pause instead of a burst of up to twelve detail-page fetches.
+    max_source_batch = max((len(rows) for rows in candidates_by_source), default=0)
+    for index in range(max_source_batch):
+        wave = [rows[index] for rows in candidates_by_source if index < len(rows)]
+        for offset in range(0, len(wave), METADATA_FETCH_CONCURRENCY):
+            batch = wave[offset:offset + METADATA_FETCH_CONCURRENCY]
+            fetched = await asyncio.gather(*(fetch(candidate) for candidate in batch))
+            for result in fetched:
+                await apply_result(*result)
+        if index + 1 < max_source_batch:
+            await asyncio.sleep(METADATA_SOURCE_DELAY_SECONDS)
     return report
 
 
