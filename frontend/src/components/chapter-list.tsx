@@ -34,7 +34,7 @@ const compareChapters = (left: Chapter, right: Chapter) => {
 };
 
 const sourceCounts = (sources: TitleSource[]) => sources
-  .map((source) => `${source.translation_key}:${source.chapters_count}`)
+  .map((source) => `${source.translation_key}:${source.chapters_count}:${source.refresh_error}`)
   .sort()
   .join("|");
 
@@ -180,8 +180,18 @@ export function ChapterList({ titleId, initialChapters, initialSources }: Chapte
   };
 
   const translationOption = (source: TitleSource) => (
-    <option key={source.translation_key} value={source.translation_key} disabled={source.refresh_pending}>
-      {source.source_name} — {source.refresh_pending ? l("обновляется…", "updating…") : `${source.chapters_count} ${l("гл.", "ch.")}`}
+    <option
+      key={source.translation_key}
+      value={source.translation_key}
+      disabled={source.refresh_pending || (source.refresh_error && source.chapters_count === 0)}
+    >
+      {source.source_name} — {source.refresh_pending
+        ? l("обновляется…", "updating…")
+        : source.refresh_error
+          ? source.chapters_count > 0
+            ? `${source.chapters_count} ${l("гл.", "ch.")} · ${l("ошибка обновления", "update failed")}`
+            : l("ошибка обновления", "update failed")
+          : `${source.chapters_count} ${l("гл.", "ch.")}`}
     </option>
   );
 
@@ -224,6 +234,12 @@ export function ChapterList({ titleId, initialChapters, initialSources }: Chapte
               {activeTranslation?.team_is_verified && <TeamVerifiedBadge className="h-3.5 w-3.5 shrink-0 text-[#d78a80]" />}
               {showCoverage && (
                 <span className="shrink-0 tabular-nums text-[#a8a08f]">· {activeTranslation?.chapters_count}</span>
+              )}
+              {activeTranslation?.refresh_error && (
+                <span
+                  className="shrink-0 font-semibold text-[#d78a80]"
+                  title={l("Не удалось обновить список глав", "Could not update the chapter list")}
+                >{l("Ошибка", "Error")}</span>
               )}
               <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-[#a8a08f]" aria-hidden />
               <select

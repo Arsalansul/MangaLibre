@@ -566,6 +566,11 @@ async def set_source_title_mapping(
         db.add(mapping)
     mapping.source_title_id = payload.source_title_id
     mapping.confirmed = True
+    # An explicit administrator rebind is also the recovery action after an
+    # adapter fix. Automatic catalogue refreshes deliberately do not clear this
+    # state, or the broken parser would start hammering the source again.
+    mapping.chapter_refresh_error = None
+    mapping.chapter_refresh_failed_at = None
     await db.commit()
     return {"title_id": title_id, "provider": provider_key, "source_title_id": payload.source_title_id}
 

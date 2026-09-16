@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import urllib.error
 from datetime import datetime, timezone
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -31,6 +32,8 @@ from app.core.config import get_settings
 from app.services.page_cache import page_list_cache
 from app.services.redis_lock import redis_lock_manager
 from app.services.sync_service import SyncService
+from app.services.telegram import build_message, send_bug_report
+from app.vendor.mwx.engine import ParserError
 
 router = APIRouter()
 settings = get_settings()
@@ -144,42 +147,71 @@ async def _refresh_chapters_in_background(title_id: int) -> None:
 
 
 async def _refresh_mwx_chapters(title_id: int, db: AsyncSession) -> None:
-    source_keys = (await db.execute(
-        select(SourceTitleMapping.source_key).where(
+    mappings = (await db.execute(
+        select(SourceTitleMapping).where(
             SourceTitleMapping.title_id == title_id,
             SourceTitleMapping.source_key.like("mwx-%"),
         )
     )).scalars().all()
-    if not source_keys:
+    if not mappings:
         return
-    if not await redis_lock_manager.claim(
-        f"mwx-chapter-refresh:{title_id}", ttl=MWX_CHAPTER_REFRESH_INTERVAL
-    ):
-        return
-    succeeded = False
-    try:
-        for source_key in source_keys:
-            try:
-                await SyncService(db).sync_title_chapters(title_id, source_key)
-            except Exception:
-                await db.rollback()
-                logger.warning(
-                    "MWX chapter refresh failed for title_id=%s source=%s",
-                    title_id, source_key, exc_info=True,
-                )
-            else:
-                succeeded = True
-    finally:
-        # The claim is taken before the work, so a pass that imported nothing
-        # would otherwise hold the title silent for the whole interval -- the
-        # reader's first visit is exactly the one that has nothing stored yet,
-        # and every later visit returned at the claim without a word. `finally`
-        # rather than `except`, because cancellation leaves the same dead claim
-        # behind and does not pass through an `except Exception`.
-        if not succeeded:
-            await redis_lock_manager.shorten(
-                f"mwx-chapter-refresh:{title_id}", MWX_CHAPTER_RETRY_INTERVAL
+    for mapping in mappings:
+        # Parser errors are persistent by design. A parser fix or an operator
+        # action must clear this state before automatic refreshes resume.
+        if mapping.chapter_refresh_error:
+            continue
+        source_key = mapping.source_key
+        mapping_id = mapping.id
+        source_title_id = mapping.source_title_id
+        claim_key = f"mwx-chapter-refresh:{title_id}:{source_key}"
+        if not await redis_lock_manager.claim(claim_key, ttl=MWX_CHAPTER_REFRESH_INTERVAL):
+            continue
+        succeeded = False
+        terminal_failure = False
+        try:
+            await SyncService(db).sync_title_chapters(title_id, source_key)
+        except ParserError as exc:
+            await db.rollback()
+            # The MWX engine wraps HTTP/network failures in ParserError. Those
+            # are transient; malformed or ambiguous source data is not.
+            terminal_failure = not isinstance(
+                exc.__cause__, (urllib.error.HTTPError, urllib.error.URLError)
             )
+            if terminal_failure:
+                failed_mapping = await db.get(SourceTitleMapping, mapping_id)
+                failed_mapping.chapter_refresh_error = str(exc)[:2000]
+                failed_mapping.chapter_refresh_failed_at = datetime.now(timezone.utc)
+                await db.commit()
+                provider = registered_provider(source_key)
+                source_name = provider.name if provider is not None else source_key
+                await send_bug_report(build_message(
+                    category="Ошибка парсера глав",
+                    context=f"Тайтл #{title_id} · {source_name}",
+                    description=(
+                        f"Автоматическое обновление остановлено для {source_key} / "
+                        f"{source_title_id}.\n{type(exc).__name__}: {exc}"
+                    ),
+                    page_url=f"/title/{title_id}?tab=chapters",
+                    username="system",
+                ))
+            logger.warning(
+                "MWX chapter refresh failed for title_id=%s source=%s terminal=%s",
+                title_id, source_key, terminal_failure, exc_info=True,
+            )
+        except Exception:
+            await db.rollback()
+            logger.warning(
+                "MWX chapter refresh failed for title_id=%s source=%s",
+                title_id, source_key, exc_info=True,
+            )
+        else:
+            succeeded = True
+        finally:
+            # A working source keeps its own thirty-minute interval. A failed
+            # one becomes retryable after a minute even when another source on
+            # the same title succeeded. Cancellation follows the same path.
+            if not succeeded and not terminal_failure:
+                await redis_lock_manager.shorten(claim_key, MWX_CHAPTER_RETRY_INTERVAL)
 
 
 async def _refresh_mwx_chapters_in_background(title_id: int) -> None:
@@ -969,10 +1001,15 @@ async def get_title_sources(
     # Expose single-language mapped providers immediately so the title page can
     # say that the source is updating instead of making the successful import
     # look lost and encouraging a second click.
-    mapped_keys = (await db.scalars(select(SourceTitleMapping.source_key).where(
+    mappings = (await db.scalars(select(SourceTitleMapping).where(
         SourceTitleMapping.title_id == title_id,
     ))).all()
-    for source_key in mapped_keys:
+    mapping_errors = {
+        mapping.source_key: bool(mapping.chapter_refresh_error)
+        for mapping in mappings
+    }
+    for mapping in mappings:
+        source_key = mapping.source_key
         provider = registered_provider(source_key)
         if provider is None or len(provider.capabilities.supported_languages) != 1:
             continue
@@ -991,7 +1028,8 @@ async def get_title_sources(
             source_name=team.name if team is not None else provider.name,
             language=language,
             chapters_count=len(logical_ids),
-            refresh_pending=not logical_ids,
+            refresh_pending=not logical_ids and not mapping_errors.get(source_key, False),
+            refresh_error=mapping_errors.get(source_key, False),
             translation_key=key,
             team_slug=team.slug if team is not None else None,
             team_avatar_url=absolute_media_url(team.avatar_url, storage) if team is not None else None,

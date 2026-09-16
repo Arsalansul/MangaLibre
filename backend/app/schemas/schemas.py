@@ -216,6 +216,7 @@ class TitleSourceResponse(BaseModel):
     language: str
     chapters_count: int
     refresh_pending: bool = False
+    refresh_error: bool = False
     translation_key: str = ""
     team_slug: Optional[str] = None
     team_avatar_url: Optional[str] = None

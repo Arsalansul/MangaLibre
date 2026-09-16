@@ -97,6 +97,11 @@ class SourceTitleMapping(Base):
     # that still equal this snapshot, which preserves later editorial edits.
     metadata_snapshot = Column(JSON, nullable=True)
     metadata_refreshed_at = Column(DateTime(timezone=True), nullable=True)
+    # A structural parser failure is terminal for this exact title/source pair.
+    # Keeping it in PostgreSQL prevents every page visit from hammering a source
+    # whose markup the adapter cannot currently understand.
+    chapter_refresh_error = Column(Text, nullable=True)
+    chapter_refresh_failed_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 

@@ -8,6 +8,7 @@ from fastapi import BackgroundTasks
 from app.services.sync_service import SyncService
 from app.services.chapter_providers import SourceChapter
 from app.services.chapter_providers.base import ChapterBatch, ProviderCapabilities
+from app.vendor.mwx.engine import ParserError
 from app.api.catalog import (
     MWX_CHAPTER_RETRY_INTERVAL,
     _refresh_chapters_in_background,
@@ -35,6 +36,7 @@ class _Result:
 def _mock_db():
     db = MagicMock()
     db.execute = AsyncMock()
+    db.get = AsyncMock()
     db.commit = AsyncMock()
     db.rollback = AsyncMock()
     db.flush = AsyncMock()
@@ -247,6 +249,16 @@ def _claim_keeper(granted=True):
     return keeper
 
 
+def _mapping(source_key: str, mapping_id: int = 1):
+    return SimpleNamespace(
+        id=mapping_id,
+        source_key=source_key,
+        source_title_id=f"https://example.test/{source_key}",
+        chapter_refresh_error=None,
+        chapter_refresh_failed_at=None,
+    )
+
+
 @pytest.mark.asyncio
 async def test_a_refresh_that_imported_nothing_lets_the_next_visit_try_again():
     """The claim is taken before the work, so failure must give most of it back.
@@ -256,23 +268,24 @@ async def test_a_refresh_that_imported_nothing_lets_the_next_visit_try_again():
     nothing in the log for the visits that returned at the claim.
     """
     db = _mock_db()
-    db.execute.return_value = _Result(rows=["mwx-a", "mwx-b"])
+    db.execute.return_value = _Result(rows=[_mapping("mwx-a"), _mapping("mwx-b", 2)])
     keeper = _claim_keeper()
 
     with patch("app.api.catalog.redis_lock_manager", keeper),             patch("app.api.catalog.SyncService") as service_cls:
         service_cls.return_value.sync_title_chapters = AsyncMock(side_effect=OSError("reset"))
         await _refresh_mwx_chapters(7, db)
 
-    keeper.shorten.assert_awaited_once_with(
-        "mwx-chapter-refresh:7", MWX_CHAPTER_RETRY_INTERVAL
-    )
+    assert [call.args for call in keeper.shorten.await_args_list] == [
+        ("mwx-chapter-refresh:7:mwx-a", MWX_CHAPTER_RETRY_INTERVAL),
+        ("mwx-chapter-refresh:7:mwx-b", MWX_CHAPTER_RETRY_INTERVAL),
+    ]
 
 
 @pytest.mark.asyncio
-async def test_one_source_succeeding_keeps_the_title_quiet_for_the_full_interval():
-    """Chapters landed, so a second pass would be work nobody asked for."""
+async def test_one_source_succeeding_does_not_delay_the_failed_source_retry():
+    """Each source owns its interval, so one success cannot silence a failure."""
     db = _mock_db()
-    db.execute.return_value = _Result(rows=["mwx-a", "mwx-b"])
+    db.execute.return_value = _Result(rows=[_mapping("mwx-a"), _mapping("mwx-b", 2)])
     keeper = _claim_keeper()
 
     with patch("app.api.catalog.redis_lock_manager", keeper),             patch("app.api.catalog.SyncService") as service_cls:
@@ -281,14 +294,16 @@ async def test_one_source_succeeding_keeps_the_title_quiet_for_the_full_interval
         )
         await _refresh_mwx_chapters(7, db)
 
-    keeper.shorten.assert_not_awaited()
+    keeper.shorten.assert_awaited_once_with(
+        "mwx-chapter-refresh:7:mwx-a", MWX_CHAPTER_RETRY_INTERVAL
+    )
 
 
 @pytest.mark.asyncio
 async def test_a_source_with_no_new_chapters_counts_as_a_successful_pass():
     """Nothing to import is an answer; only a source that failed is not."""
     db = _mock_db()
-    db.execute.return_value = _Result(rows=["mwx-a"])
+    db.execute.return_value = _Result(rows=[_mapping("mwx-a")])
     keeper = _claim_keeper()
 
     with patch("app.api.catalog.redis_lock_manager", keeper),             patch("app.api.catalog.SyncService") as service_cls:
@@ -302,7 +317,7 @@ async def test_a_source_with_no_new_chapters_counts_as_a_successful_pass():
 async def test_a_visit_that_did_not_win_the_claim_cannot_shorten_it():
     """Otherwise the second reader of a busy title cuts short the first's slot."""
     db = _mock_db()
-    db.execute.return_value = _Result(rows=["mwx-a"])
+    db.execute.return_value = _Result(rows=[_mapping("mwx-a")])
     keeper = _claim_keeper(granted=False)
 
     with patch("app.api.catalog.redis_lock_manager", keeper),             patch("app.api.catalog.SyncService") as service_cls:
@@ -320,7 +335,7 @@ async def test_a_cancelled_refresh_still_gives_the_claim_back():
     Shutdown mid-refresh left exactly the same dead claim behind as a failure.
     """
     db = _mock_db()
-    db.execute.return_value = _Result(rows=["mwx-a"])
+    db.execute.return_value = _Result(rows=[_mapping("mwx-a")])
     keeper = _claim_keeper()
 
     with patch("app.api.catalog.redis_lock_manager", keeper),             patch("app.api.catalog.SyncService") as service_cls:
@@ -331,5 +346,35 @@ async def test_a_cancelled_refresh_still_gives_the_claim_back():
             await _refresh_mwx_chapters(7, db)
 
     keeper.shorten.assert_awaited_once_with(
-        "mwx-chapter-refresh:7", MWX_CHAPTER_RETRY_INTERVAL
+        "mwx-chapter-refresh:7:mwx-a", MWX_CHAPTER_RETRY_INTERVAL
     )
+
+
+@pytest.mark.asyncio
+async def test_parser_failure_stops_that_source_and_reports_it_once():
+    db = _mock_db()
+    mapping = _mapping("mwx-a")
+    db.execute.return_value = _Result(rows=[mapping])
+    db.get.return_value = mapping
+    keeper = _claim_keeper()
+
+    with patch("app.api.catalog.redis_lock_manager", keeper), \
+            patch("app.api.catalog.send_bug_report", AsyncMock(return_value=True)) as report, \
+            patch("app.api.catalog.SyncService") as service_cls:
+        service_cls.return_value.sync_title_chapters = AsyncMock(
+            side_effect=ParserError("source needs an adapter")
+        )
+        await _refresh_mwx_chapters(7, db)
+
+    assert mapping.chapter_refresh_error == "source needs an adapter"
+    assert mapping.chapter_refresh_failed_at is not None
+    db.commit.assert_awaited_once()
+    report.assert_awaited_once()
+    keeper.shorten.assert_not_awaited()
+
+    # The persisted state prevents another request and another Telegram report.
+    service_cls.return_value.sync_title_chapters.reset_mock()
+    report.reset_mock()
+    await _refresh_mwx_chapters(7, db)
+    service_cls.return_value.sync_title_chapters.assert_not_awaited()
+    report.assert_not_awaited()

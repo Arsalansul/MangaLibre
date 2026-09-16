@@ -70,6 +70,7 @@ export interface TitleSource {
   language: string;
   chapters_count: number;
   refresh_pending: boolean;
+  refresh_error: boolean;
   translation_key: string;
   team_slug: string | null;
   team_avatar_url: string | null;

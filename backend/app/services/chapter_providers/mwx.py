@@ -24,7 +24,9 @@ from app.vendor.mwx.engine import Engine, ParserError, load_source
 PARSER_DIR = Path(__file__).resolve().parents[2] / "vendor" / "mwx" / "parsers"
 MANIFEST = PARSER_DIR.parent / "sources.json"
 MWX_OPERATION_TIMEOUT_SECONDS = 60
-VOLUME_LOCAL_CHAPTER_SOURCES = frozenset({"mangahere", "mangakatana", "mangatown", "yaoipoisk"})
+VOLUME_LOCAL_CHAPTER_SOURCES = frozenset({
+    "mangabuff", "mangahere", "mangakatana", "mangatown", "yaoipoisk",
+})
 
 
 def plain(value: str) -> str:

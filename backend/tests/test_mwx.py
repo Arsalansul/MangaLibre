@@ -220,6 +220,7 @@ def test_yaoipoisk_reversed_chapter_identifier_is_recovered():
 
 
 @pytest.mark.parametrize("parser,host", [
+    ("mangabuff", "mangabuff.ru"),
     ("mangahere", "www.mangahere.cc"),
     ("mangakatana", "mangakatana.com"),
     ("mangatown", "www.mangatown.com"),
