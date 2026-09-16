@@ -27,6 +27,7 @@ MWX_OPERATION_TIMEOUT_SECONDS = 60
 VOLUME_LOCAL_CHAPTER_SOURCES = frozenset({
     "mangabuff", "mangahere", "mangakatana", "mangatown", "yaoipoisk",
 })
+DUPLICATE_CHAPTER_SOURCES = frozenset({"mangapoisk", "weebcentral"})
 
 
 def plain(value: str) -> str:
@@ -311,10 +312,11 @@ class MwxChapterProvider:
                     number, volume = reversed_id.group(1), None
             if number in numbers and url not in items:
                 # MangaPoisk occasionally repeats a normal chapter under an
-                # incorrect volume and gives numbered specials the same 0/1/2
-                # identifiers. Its list is canonical-first, so retain the first
-                # row instead of making one bad duplicate hide the whole title.
-                if self.parser == "mangapoisk":
+                # incorrect volume. Weeb Central prepends newer editions of a
+                # few chapters before its complete feed. Both lists are
+                # canonical-first, so retain the first release instead of
+                # making a valid title fail as ambiguous.
+                if self.parser in DUPLICATE_CHAPTER_SOURCES:
                     continue
                 # These sites contain two numbering schemes. Most titles use a
                 # normal global chapter number, but some restart at chapter 1

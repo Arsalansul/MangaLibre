@@ -188,6 +188,22 @@ def test_mangapoisk_keeps_first_duplicate_chapter_number():
     assert chapters[0].source_id.endswith("/47-409")
 
 
+def test_weebcentral_keeps_newer_duplicate_and_complete_numbering():
+    provider = MwxChapterProvider({
+        "parser": "weebcentral", "name": "Weeb Central", "language": "en",
+        "html_hosts": ["weebcentral.com"], "image_hosts": ["temp.compsci88.com"],
+        "cover_hosts": ["temp.compsci88.com"], "enabled": True,
+    })
+    chapters = provider.chapters_from_metadata({"chapters": [
+        {"link": "https://weebcentral.com/chapters/new-344", "title": "Chapter 344"},
+        {"link": "https://weebcentral.com/chapters/619", "title": "Chapter 619"},
+        {"link": "https://weebcentral.com/chapters/old-344", "title": "Chapter 344"},
+        {"link": "https://weebcentral.com/chapters/1", "title": "Chapter 1"},
+    ]})
+    assert [chapter.chapter_number for chapter in chapters] == ["344", "619", "1"]
+    assert chapters[0].source_id.endswith("/new-344")
+
+
 def test_unknown_number_and_duplicate_numbers_fail_closed():
     with pytest.raises(ParserError):
         chapter_number({"title": "Extra", "link": "https://example.org/opaque"})
