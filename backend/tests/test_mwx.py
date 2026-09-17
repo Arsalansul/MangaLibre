@@ -269,6 +269,27 @@ def test_source_declared_empty_chapter_list_is_not_a_parser_failure(monkeypatch,
         engine.close()
 
 
+def test_yaoipoisk_empty_chapter_endpoint_is_not_a_parser_failure(monkeypatch):
+    from app.vendor.mwx.engine import Engine
+
+    engine = MwxEngine("yaoipoisk", hosts=frozenset({"example.test"}))
+    engine.chapter_list_html = """
+        <p class="infinite-scroll-error">Больше страниц нет</p>
+        <div class="chapters-infinite-pagination"></div>
+    """
+
+    def manga(_engine, _url, *, include_chapters=True):
+        if include_chapters:
+            raise ParserError("yaoipoisk: главы не найдены; возможно, источник требует адаптер")
+        return {"title": "Empty title"}
+
+    monkeypatch.setattr(Engine, "manga", manga)
+    try:
+        assert engine.manga("https://example.test/manga/empty/")["chapters"] == []
+    finally:
+        engine.close()
+
+
 def test_yaoipoisk_reversed_chapter_identifier_is_recovered():
     provider = MwxChapterProvider({
         "parser": "yaoipoisk", "name": "YaoiPoisk", "language": "ru",

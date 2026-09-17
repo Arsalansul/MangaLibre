@@ -127,6 +127,8 @@ class MwxEngine(Engine):
             r"/manga/[^/]+/?", urlsplit(final).path
         ):
             self.title_html = text
+        if self.parser == "yaoipoisk" and urlsplit(final).path.endswith("/chaptersList"):
+            self.chapter_list_html = text
         return text, final
 
     def manga(self, url, *, include_chapters=True):
@@ -142,11 +144,18 @@ class MwxEngine(Engine):
                 "mangatown": "No Manga Chapter",
             }
             marker = empty_markers.get(self.parser)
+            yaoipoisk_empty = (
+                self.parser == "yaoipoisk"
+                and "chapters-infinite-pagination" in getattr(self, "chapter_list_html", "")
+                and "chapter-item" not in getattr(self, "chapter_list_html", "")
+            )
             if (
                 include_chapters
-                and marker
                 and "главы не найдены" in str(exc)
-                and marker.casefold() in getattr(self, "title_html", "").casefold()
+                and (
+                    marker and marker.casefold() in getattr(self, "title_html", "").casefold()
+                    or yaoipoisk_empty
+                )
             ):
                 result = super().manga(url, include_chapters=False)
                 result["chapters"] = []
