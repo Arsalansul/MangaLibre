@@ -38,6 +38,21 @@ def chapter_number(item: dict, *, single: bool = False, parser: str | None = Non
     label = plain(item.get("title", ""))
     number_pattern = r"([0-9]+(?:[.,][0-9]+)?)"
     path = urlsplit(item.get("link", "")).path
+    # Yagami's visible labels are work-specific ("Сцена", "Акт", bonuses),
+    # while the reader URL always carries volume, chapter and an optional
+    # fractional component. It also preserves unnumbered-looking extras as
+    # chapter 0, so the URL is safer than guessing from the label.
+    if parser == "yagami":
+        path_identity = re.search(
+            r"/read/[^/]+/([0-9]+)/([0-9]+)(?:/([0-9]+))?/?$",
+            path,
+        )
+        if path_identity:
+            volume = format(Decimal(path_identity.group(1)).normalize(), "f")
+            number = format(Decimal(path_identity.group(2)).normalize(), "f")
+            if path_identity.group(3):
+                number = f"{number}.{path_identity.group(3)}"
+            return number, volume
     # MangaPoisk occasionally renders a run of chapter rows with an empty
     # title, while its stable `/chapter/{volume}-{chapter}` identity remains
     # intact. Use that identity only when there is no label to contradict it.

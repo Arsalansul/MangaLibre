@@ -247,6 +247,18 @@ def test_unknown_number_and_duplicate_numbers_fail_closed():
         ]})
 
 
+@pytest.mark.parametrize(("path", "title", "expected"), [
+    ("14/96/", "Сцена 96: Путешествие. Конец.", ("96", "14")),
+    ("14/94/2/", "Сцена 94.2: Руки (Часть 2)", ("94.2", "14")),
+    ("14/0/", "Дополнительная сцена. Летние цвета Эдема", ("0", "14")),
+])
+def test_yagami_reader_url_defines_chapter_identity(path, title, expected):
+    assert chapter_number({
+        "title": title,
+        "link": f"https://read.yagami.me/read/neon_genesis_evangelion/{path}",
+    }, parser="yagami") == expected
+
+
 @pytest.mark.parametrize("parser,marker", [
     ("mangahere", "No Chapters."),
     ("mangatown", "No Manga Chapter"),
