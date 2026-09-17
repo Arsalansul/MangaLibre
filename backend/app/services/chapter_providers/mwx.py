@@ -301,6 +301,7 @@ class MwxChapterProvider:
         chapters = metadata["chapters"]
         items = {}
         numbers = set()
+        number_urls = {}
         yaoipoisk_regular_numbers = set()
         if self.parser == "yaoipoisk":
             for candidate in chapters:
@@ -333,7 +334,35 @@ class MwxChapterProvider:
                         # duplicate row from the source catalogue.
                         continue
                     number, volume = reversed_id.group(1), None
+            release = SourceChapter(
+                source_id=url,
+                chapter_number=number,
+                volume_number=volume,
+                language=self.language,
+                title=plain(item.get("title", "")),
+                pages_count=1,
+            )
             if number in numbers and url not in items:
+                if self.parser == "mangarawclub":
+                    previous_url = number_urls[number]
+                    previous = items[previous_url]
+                    corrected = re.search(
+                        r"(?:^|[-_.\s])fix(?:ed)?(?:[-_.\s]|$)",
+                        f"{release.title} {urlsplit(url).path}",
+                        re.I,
+                    )
+                    previous_corrected = re.search(
+                        r"(?:^|[-_.\s])fix(?:ed)?(?:[-_.\s]|$)",
+                        f"{previous.title} {urlsplit(previous_url).path}",
+                        re.I,
+                    )
+                    if corrected and not previous_corrected:
+                        del items[previous_url]
+                        items[url] = release
+                        number_urls[number] = url
+                        continue
+                    if previous_corrected and not corrected:
+                        continue
                 # MangaPoisk occasionally repeats a normal chapter under an
                 # incorrect volume. Weeb Central prepends newer editions of a
                 # few chapters before its complete feed. Both lists are
@@ -371,9 +400,9 @@ class MwxChapterProvider:
                         ))
                     return tuple(ordered)
                 raise ParserError(f"Ambiguous chapter number {number}; source needs an adapter")
-            items[url] = SourceChapter(source_id=url, chapter_number=number, volume_number=volume,
-                language=self.language, title=plain(item.get("title", "")), pages_count=1)
+            items[url] = release
             numbers.add(number)
+            number_urls[number] = url
         return tuple(items.values())
 
     async def get_chapters(self, source_title_id, *, languages, limit=100, offset=0):

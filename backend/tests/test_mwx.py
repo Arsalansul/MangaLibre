@@ -204,6 +204,30 @@ def test_weebcentral_keeps_newer_duplicate_and_complete_numbering():
     assert chapters[0].source_id.endswith("/new-344")
 
 
+@pytest.mark.parametrize("rows,expected", [
+    ([
+        ("chapter-38-eng-li", "Chapters 38 eng li"),
+        ("chapter-38-fixed-eng-li", "Chapters 38 fixed eng li"),
+    ], "chapter-38-fixed-eng-li"),
+    ([
+        ("chapter-333-fix-eng-li", "Chapters 333.fix eng li"),
+        ("chapter-333-eng-li", "Chapters 333 eng li"),
+    ], "chapter-333-fix-eng-li"),
+])
+def test_mangarawclub_prefers_corrected_duplicate_in_any_order(rows, expected):
+    provider = MwxChapterProvider({
+        "parser": "mangarawclub", "name": "Manga Geko", "language": "en",
+        "html_hosts": ["www.mgeko.cc"], "image_hosts": ["images.test"],
+        "cover_hosts": ["images.test"], "enabled": True,
+    })
+    chapters = provider.chapters_from_metadata({"chapters": [
+        {"link": f"https://www.mgeko.cc/reader/en/{slug}/", "title": title}
+        for slug, title in rows
+    ]})
+    assert len(chapters) == 1
+    assert chapters[0].source_id.endswith(f"/{expected}/")
+
+
 def test_unknown_number_and_duplicate_numbers_fail_closed():
     with pytest.raises(ParserError):
         chapter_number({"title": "Extra", "link": "https://example.org/opaque"})
