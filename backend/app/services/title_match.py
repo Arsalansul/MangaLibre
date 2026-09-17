@@ -53,6 +53,26 @@ AUTHOR_CONFLICT = -0.25
 DESCRIPTION_WEIGHT = 0.30
 GENRE_AGREE = 0.05
 STATUS_AGREE = 0.05
+EDITION_CONFLICT = -0.25
+
+# A qualifier the catalogue writes into a title to say which release the row
+# holds. "Toriko" and "Toriko (Official Colored)" are one story in two
+# editions, and every other signal says so: same name, same author, same
+# summary, identical score. The queue is then asked to choose between two rows
+# it has been given no way to tell apart, which is the single largest shape of
+# tie in it.
+#
+# A source naming the work plainly means the plain row. That is the whole of
+# the rule, and it is worth as much as an author conflict because it says the
+# same kind of thing -- this row is not the thing being described. Absence is
+# evidence here, so an empty set of qualifiers is a value and not a gap.
+_EDITION = re.compile(
+    r"\b(fan\s*colou?red|official\s*colou?red|digital\s*colou?red|colou?red"
+    r"|colou?r\s*ban|full\s*colou?r|pre-?serialization|doujinshi|remake"
+    r"|remastered|reprint|omnibus|kanzenban|bunkoban|shinsouban"
+    r"|web\s*comic|webcomic|webtoon\s*version|light\s*novel|novel|anthology)\b",
+    re.IGNORECASE,
+)
 
 # Overlap below which two texts are not saying the same thing. Set above the
 # ninth decile of pairs known to be different (0.151), so noise cannot score.
@@ -196,6 +216,46 @@ def _name_signal(snapshot: dict, names: set[str]) -> tuple[str, float]:
     return "weak", NAME_WEAK
 
 
+# The qualifiers that mean the same pages in another colour, and nothing else.
+# An anthology that reprints a work, the novel a manga was drawn from and a
+# remake are separate works that happen to share a name and an author, which is
+# precisely the pair a name-and-author rule proposed destroying before.
+_REPRINT_EDITIONS = frozenset({
+    "colored", "fancolored", "officialcolored", "digitalcolored",
+    "colorban", "fullcolor", "remastered",
+})
+
+
+def _edition_twins(left: Title, right: Title) -> bool:
+    """Whether these are one work the catalogue holds twice, in two colourings.
+
+    The pair the queue can never settle on evidence. A colouring carries the
+    original's name, its author and its summary word for word, so every signal
+    the matcher has says the two rows are equally good answers -- and a source
+    naming the work plainly is then asked about twice forever.
+
+    Three things have to hold at once, and together they leave nothing to
+    guess: the titles are the same name once the qualifier is taken off, the
+    qualifier names a colouring rather than a different work, and only one side
+    carries one. The author agreeing is checked by the caller.
+    """
+    plain, reprint = sorted(
+        (edition_marks(left.title), edition_marks(right.title)), key=len)
+    if plain or not reprint <= _REPRINT_EDITIONS or not reprint:
+        return False
+    bare = [normalized_name(_EDITION.sub(" ", title.title or "")) for title in (left, right)]
+    return bool(bare[0]) and bare[0] == bare[1]
+
+
+def edition_marks(name: object) -> frozenset[str]:
+    """Which release a title says it is, as a set that is usually empty."""
+    if not isinstance(name, str):
+        return frozenset()
+    return frozenset(
+        re.sub(r"[\s-]+", "", found.group(0).casefold()).replace("colour", "color")
+        for found in _EDITION.finditer(name))
+
+
 def _compared(left, right, agreed: bool) -> str:
     """How to report a signal one side may simply not know."""
     if not left or not right:
@@ -242,6 +302,15 @@ def score_match(snapshot: dict, title: Title) -> MatchScore:
     if signals["status"] == "match":
         score += STATUS_AGREE
 
+    # Reported only when one of the two raised the question, so that an
+    # administrator reading a card is not told about editions on every row
+    # neither side mentioned.
+    source_edition, local_edition = edition_marks(snapshot.get("title")), edition_marks(title.title)
+    if source_edition or local_edition:
+        signals["edition"] = "match" if source_edition == local_edition else "differ"
+        if signals["edition"] == "differ":
+            score += EDITION_CONFLICT
+
     return MatchScore(title_id=title.id, score=min(1.0, max(0.0, score)), signals=signals)
 
 
@@ -285,9 +354,19 @@ def same_work(left: Title, right: Title) -> MatchScore | None:
     duplicate, and guessing would propose destroying a work to save a lookup.
     """
     match = score_match(title_snapshot(left), right)
-    if match.signals["name"] == "none" or match.signals["description"] != "match":
-        return None
     if match.signals["authors"] == "differ":
+        return None
+    # A colouring is the exception the summary rule cannot reach from the other
+    # direction: it agrees so completely that agreement stops being evidence.
+    # What names it instead is the catalogue's own title, which says outright
+    # that this row is the coloured copy of a work it also holds plainly. It
+    # answers the name for itself -- the two are the same name once the
+    # qualifier is taken off, which is more than the name signal asks for and
+    # is why it is checked before it: "(Fan Colored)" on the end of one side is
+    # enough to make the pair read as two unrelated names.
+    if _edition_twins(left, right) and match.signals["authors"] == "match":
+        return match
+    if match.signals["name"] == "none" or match.signals["description"] != "match":
         return None
     return match
 

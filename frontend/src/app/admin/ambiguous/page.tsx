@@ -20,6 +20,7 @@ const STATUS_LABELS: Record<string, string> = {
 // argument, and the reader has to be able to check it.
 const SIGNAL_LABELS: Record<string, string> = {
   name: "название", authors: "автор", description: "описание", genres: "жанры", status: "статус",
+  edition: "издание",
 };
 const SIGNAL_VERDICTS: Record<string, string> = {
   exact: "точно", partial: "частично", weak: "слабо", none: "нет",

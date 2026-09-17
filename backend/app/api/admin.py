@@ -19,7 +19,7 @@ from app.services.chapter_providers import TitleSearchProvider, chapter_provider
 from app.core.config import get_settings
 from app.services.cover_urls import public_cover_url
 from app.services.mwx_catalog import import_mwx_title
-from app.services.title_match import same_work, score_match
+from app.services.title_match import edition_marks, same_work, score_match
 from app.services.title_merge import merge_titles
 
 router = APIRouter()
@@ -132,12 +132,16 @@ def _duplicate_pairs(titles: list[Title], chapters: dict[int, int],
     works. Measured against the live queue that single rule is what separates
     Superior from Superior Cross, and Count Cain from Godchild.
 
-    Which row survives is not a matter of taste. The one carrying chapters
+    Which row survives is not a matter of taste. A title the catalogue itself
+    marks as a colouring of another is never the survivor whatever it carries,
+    because the merged row keeps its name and the catalogue would be left
+    calling the work a copy of itself. Otherwise the row carrying chapters
     readers are part way through, and the mappings that keep them arriving, is
     the one the site has been serving; the other is the copy.
     """
     def substance(title: Title) -> tuple:
-        return (-chapters.get(title.id, 0), -len(mapped.get(title.id, {})), title.id)
+        return (bool(edition_marks(title.title)), -chapters.get(title.id, 0),
+                -len(mapped.get(title.id, {})), title.id)
 
     pairs = []
     for index, left in enumerate(titles):

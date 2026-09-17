@@ -295,6 +295,28 @@ async def test_two_rows_telling_the_same_story_are_named_as_one_work():
 
 
 @pytest.mark.asyncio
+async def test_a_colouring_is_offered_as_a_copy_and_is_never_the_row_that_stays():
+    # The tie the queue can never settle on evidence: a colouring carries the
+    # original's name and author, so the card is asked about it forever. Which
+    # row survives is not a matter of chapters here -- a merged row keeps its
+    # name, and keeping the colouring would leave the catalogue calling the
+    # work a copy of itself.
+    db = await _session()
+    admin = await _admin(db)
+    plain = await _title(db, "Hero", author="Oda", description=SUMMARY)
+    colour = await _title(db, "Hero (Fan Colored)", author="Oda", year=2020,
+                          description="The same pages, in colour, described in other words.")
+    db.add_all([LogicalChapter(title_id=colour.id, chapter_number=str(number))
+                for number in range(1, 4)])
+    db.add(_card("mwx-a", "Hero", [plain.id, colour.id]))
+    await db.commit()
+
+    duplicates = (await _queue(db, admin))["items"][0]["duplicates"]
+    assert len(duplicates) == 1
+    assert duplicates[0]["keep"] == plain.id and duplicates[0]["drop"] == colour.id
+
+
+@pytest.mark.asyncio
 async def test_two_works_that_only_share_a_name_are_not_called_duplicates():
     db = await _session()
     admin = await _admin(db)

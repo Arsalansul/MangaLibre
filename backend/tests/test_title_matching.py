@@ -1,7 +1,7 @@
 """What the catalogue matcher treats as evidence that two cards are one work."""
 from types import SimpleNamespace
 
-from app.services.authors import author_key, author_names
+from app.services.authors import author_key, author_keys, author_names
 from app.services.title_match import (
     AUTHOR_AGREE,
     AUTO_ACCEPT_SCORE,
@@ -14,6 +14,7 @@ from app.services.title_match import (
     match_local_titles,
     normalized_name,
     rank_matches,
+    same_work,
 )
 from app.services.mwx_metadata import metadata_snapshot
 
@@ -57,6 +58,28 @@ def test_a_source_saying_nothing_produces_no_author():
 def test_a_name_compares_the_same_in_either_order():
     assert author_key("YOU Ling") == author_key("Ling You") == author_key("you, ling")
     assert author_key("YOU Ling") != author_key("YOU Ming")
+
+
+def test_one_person_spelled_in_two_romanisations_is_one_person():
+    # Every site picks Hepburn or Kunrei without saying which, so the same
+    # mangaka arrives under two spellings and fails to recognise himself.
+    for hepburn, kunrei in [("Tsukushi Akihito", "TUKUSHI Akihito"),
+                            ("Matsuena Shun", "MATSUENA Syun"),
+                            ("Souryou Fuyumi", "SOURYO Fuyumi"),
+                            ("Oshimi Shuuzou", "Oshimi Shuzo"),
+                            ("Aikawa Yuu", "AIKAWA Yu"),
+                            ("Ooshima Towa", "OSHIMA Towa")]:
+        assert author_keys([hepburn]) & author_keys([kunrei]), hepburn
+    # Folding spellings must not fold people together.
+    assert not author_keys(["Oda Eiichirou"]) & author_keys(["Oda Eiichi"])
+
+
+def test_a_name_divided_differently_is_the_same_name():
+    # Sources disagree about where the parts of a name divide, and a sorted set
+    # of words cannot see past it.
+    assert author_keys(["NARUHO DO"]) & author_keys(["Naruhodo"])
+    assert author_keys(["Im-aeju"]) & author_keys(["Im Ae-Ju"])
+    assert not author_keys(["Im Ae-Ju"]) & author_keys(["Im Ae-Jun"])
 
 
 def test_bracket_content_is_not_indexed_as_a_name():
@@ -146,6 +169,60 @@ def test_the_same_summary_carries_a_decision_on_its_own():
     assert ranked[0].signals["description"] == "match"
     assert ranked[1].signals["description"] == "unknown"
     assert confident_leader(ranked) == 1
+
+
+def test_a_colouring_is_not_what_a_source_naming_the_work_plainly_means():
+    # The pair with nothing to choose between it: a colouring carries the
+    # original's name, author and summary, so every other signal is a tie.
+    ranked = rank_matches(
+        card("Toriko", ["Shimabukuro Mitsutoshi"], description=SUMMARY),
+        [local(1, "Toriko", ["Shimabukuro Mitsutoshi"], description=SUMMARY),
+         local(2, "Toriko (Official Colored)", ["Shimabukuro Mitsutoshi"], description=SUMMARY)])
+    assert [match.title_id for match in ranked] == [1, 2]
+    assert ranked[1].signals["edition"] == "differ"
+    assert confident_leader(ranked) == 1
+
+
+def test_a_source_naming_the_colouring_means_the_colouring():
+    ranked = rank_matches(
+        card("Toriko (Official Colored)", ["Shimabukuro Mitsutoshi"], description=SUMMARY),
+        [local(1, "Toriko", ["Shimabukuro Mitsutoshi"], description=SUMMARY),
+         local(2, "Toriko (Official Colored)", ["Shimabukuro Mitsutoshi"], description=SUMMARY)])
+    assert confident_leader(ranked) == 2
+
+
+def test_an_edition_neither_side_mentions_is_not_reported():
+    # An administrator reading a card is told about editions only when one of
+    # the two raised the question.
+    ranked = rank_matches(card("Kusuriya"), [local(1, "Kusuriya"), local(2, "Kusuriya")])
+    assert "edition" not in ranked[0].signals
+
+
+def test_two_colourings_of_one_work_are_named_as_one_work():
+    # What the summary rule cannot reach: the two agree so completely that
+    # agreement stops being evidence. The catalogue's own title settles it.
+    plain = local(1, "Made in Abyss", ["Tsukushi Akihito"], description="Riko descends.")
+    colour = local(2, "Made In Abyss (Fan Colored)", ["Tsukushi Akihito"],
+                   description="A girl goes down into the Abyss to find her mother.")
+    assert same_work(plain, colour) is not None
+
+
+def test_a_reprint_that_is_a_different_work_is_not_offered_as_a_copy():
+    # An anthology reprinting a work, and the novel a manga was drawn from,
+    # share a name and an author and are still two works.
+    work = local(1, "Kusuriya no Hitorigoto", ["Hyuuga Natsu"], description="One thing.")
+    for other in (local(2, "Kusuriya no Hitorigoto (Anthology)", ["Hyuuga Natsu"],
+                        description="Another thing entirely."),
+                  local(3, "Kusuriya no Hitorigoto (Light Novel)", ["Hyuuga Natsu"],
+                        description="Another thing entirely.")):
+        assert same_work(work, other) is None
+        assert same_work(other, work) is None
+
+
+def test_a_colouring_of_someone_elses_work_is_not_a_copy_of_this_one():
+    plain = local(1, "Made in Abyss", ["Tsukushi Akihito"], description="Riko descends.")
+    other = local(2, "Made In Abyss (Fan Colored)", ["Somebody Else"], description="Riko descends.")
+    assert same_work(plain, other) is None
 
 
 def test_a_summary_the_sites_wrote_differently_is_not_held_against_the_title():
