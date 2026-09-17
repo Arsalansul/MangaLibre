@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import httpx
 from fastapi import BackgroundTasks
 
 from app.services.sync_service import SyncService
@@ -378,3 +379,26 @@ async def test_parser_failure_stops_that_source_and_reports_it_once():
     await _refresh_mwx_chapters(7, db)
     service_cls.return_value.sync_title_chapters.assert_not_awaited()
     report.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_permanent_http_failure_stops_source_and_reports_it():
+    db = _mock_db()
+    mapping = _mapping("mwx-a")
+    db.execute.return_value = _Result(rows=[mapping])
+    db.get.return_value = mapping
+    keeper = _claim_keeper()
+    request = httpx.Request("GET", mapping.source_title_id)
+    response = httpx.Response(404, request=request)
+
+    with patch("app.api.catalog.redis_lock_manager", keeper), \
+            patch("app.api.catalog.send_bug_report", AsyncMock(return_value=True)) as report, \
+            patch("app.api.catalog.SyncService") as service_cls:
+        service_cls.return_value.sync_title_chapters = AsyncMock(
+            side_effect=httpx.HTTPStatusError("missing", request=request, response=response)
+        )
+        await _refresh_mwx_chapters(7, db)
+
+    assert mapping.chapter_refresh_error == "missing"
+    report.assert_awaited_once()
+    keeper.shorten.assert_not_awaited()

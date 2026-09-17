@@ -163,6 +163,25 @@ async def _refresh_mwx_chapters(title_id: int, db: AsyncSession) -> None:
     ]
     if not mappings:
         return
+
+    async def stop_source(mapping_id: int, source_key: str, source_title_id: str, exc: Exception) -> None:
+        failed_mapping = await db.get(SourceTitleMapping, mapping_id)
+        failed_mapping.chapter_refresh_error = str(exc)[:2000]
+        failed_mapping.chapter_refresh_failed_at = datetime.now(timezone.utc)
+        await db.commit()
+        provider = registered_provider(source_key)
+        source_name = provider.name if provider is not None else source_key
+        await send_bug_report(build_message(
+            category="Ошибка парсера глав",
+            context=f"Тайтл #{title_id} · {source_name}",
+            description=(
+                f"Автоматическое обновление остановлено для {source_key} / "
+                f"{source_title_id}.\n{type(exc).__name__}: {exc}"
+            ),
+            page_url=f"/title/{title_id}?tab=chapters",
+            username="system",
+        ))
+
     for mapping_id, source_key, source_title_id, refresh_error in mappings:
         # Parser errors are persistent by design. A parser fix or an operator
         # action must clear this state before automatic refreshes resume.
@@ -183,25 +202,23 @@ async def _refresh_mwx_chapters(title_id: int, db: AsyncSession) -> None:
                 exc.__cause__, (urllib.error.HTTPError, urllib.error.URLError)
             )
             if terminal_failure:
-                failed_mapping = await db.get(SourceTitleMapping, mapping_id)
-                failed_mapping.chapter_refresh_error = str(exc)[:2000]
-                failed_mapping.chapter_refresh_failed_at = datetime.now(timezone.utc)
-                await db.commit()
-                provider = registered_provider(source_key)
-                source_name = provider.name if provider is not None else source_key
-                await send_bug_report(build_message(
-                    category="Ошибка парсера глав",
-                    context=f"Тайтл #{title_id} · {source_name}",
-                    description=(
-                        f"Автоматическое обновление остановлено для {source_key} / "
-                        f"{source_title_id}.\n{type(exc).__name__}: {exc}"
-                    ),
-                    page_url=f"/title/{title_id}?tab=chapters",
-                    username="system",
-                ))
+                await stop_source(mapping_id, source_key, source_title_id, exc)
             logger.warning(
                 "MWX chapter refresh failed for title_id=%s source=%s terminal=%s",
                 title_id, source_key, terminal_failure, exc_info=True,
+            )
+        except httpx.HTTPStatusError as exc:
+            await db.rollback()
+            status = exc.response.status_code
+            # A missing/forbidden chapter endpoint is deterministic and usually
+            # means the source contract changed. Retrying it every minute only
+            # hammers the site. Timeouts and rate limiting remain transient.
+            terminal_failure = 400 <= status < 500 and status not in {408, 425, 429}
+            if terminal_failure:
+                await stop_source(mapping_id, source_key, source_title_id, exc)
+            logger.warning(
+                "MWX chapter refresh HTTP failure for title_id=%s source=%s status=%s terminal=%s",
+                title_id, source_key, status, terminal_failure, exc_info=True,
             )
         except Exception:
             await db.rollback()
