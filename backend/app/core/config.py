@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     # the public origin ("https://example.org/api/nyora") when deploying.
     NYORA_IMAGE_PUBLIC_URL: str = "http://localhost:8000/api/nyora"
     NYORA_BRIDGE_TIMEOUT_SECONDS: float = 30.0
+    # Dedicated MangaBuff service account. Adult chapter routes return a
+    # disguised 404 to anonymous clients, so these credentials remain on the
+    # backend and are never exposed through an API response.
+    MANGABUFF_LOGIN: str = ""
+    MANGABUFF_PASSWORD: str = ""
     # Nyora sources exposed as chapter providers, as '<source id>@<language>'
     # (e.g. "parser:READMANGA_RU@ru"). Empty by default: the bridge lists ~390
     # parsers, and each one has to be checked against a real title before it is

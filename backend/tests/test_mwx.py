@@ -2,6 +2,7 @@ import asyncio
 import json
 from io import BytesIO
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
@@ -300,6 +301,32 @@ def test_yaoipoisk_empty_chapter_endpoint_is_not_a_parser_failure(monkeypatch):
         assert engine.manga("https://example.test/manga/empty/")["chapters"] == []
     finally:
         engine.close()
+
+
+def test_mangabuff_authenticates_lazily_for_chapter_routes(monkeypatch):
+    engine = MwxEngine("mangabuff", hosts=frozenset({"mangabuff.ru"}))
+    engine.client = MagicMock()
+    engine.client.get.return_value = httpx.Response(
+        200,
+        text='<meta name="csrf-token" content="csrf-value">',
+        request=httpx.Request("GET", "https://mangabuff.ru/login"),
+    )
+    engine.client.post.return_value = httpx.Response(
+        200,
+        json={"status": True},
+        request=httpx.Request("POST", "https://mangabuff.ru/login"),
+    )
+    monkeypatch.setattr(
+        "app.services.chapter_providers.mwx.get_settings",
+        lambda: SimpleNamespace(MANGABUFF_LOGIN="reader@example.test", MANGABUFF_PASSWORD="secret"),
+    )
+
+    engine._authenticate_mangabuff()
+    engine._authenticate_mangabuff()
+
+    engine.client.get.assert_called_once_with("https://mangabuff.ru/login")
+    engine.client.post.assert_called_once()
+    assert engine.client.post.call_args.kwargs["data"]["email"] == "reader@example.test"
 
 
 def test_yaoipoisk_reversed_chapter_identifier_is_recovered():

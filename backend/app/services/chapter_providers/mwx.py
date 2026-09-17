@@ -114,13 +114,53 @@ class MwxEngine(Engine):
         self.parser = parser
         self.hosts = hosts
         self.visited: set[str] = set()
+        self._mangabuff_authenticated = False
         # A few image hosts occasionally drop a TLS handshake. Retry connection
         # setup only; application errors and parser failures still surface.
         self.client = httpx.Client(timeout=httpx.Timeout(timeout, connect=30), follow_redirects=False,
                                    transport=httpx.HTTPTransport(retries=2))
 
+    def _authenticate_mangabuff(self) -> None:
+        if self._mangabuff_authenticated:
+            return
+        settings = get_settings()
+        if not (settings.MANGABUFF_LOGIN and settings.MANGABUFF_PASSWORD):
+            return
+        login_page = self.client.get("https://mangabuff.ru/login")
+        login_page.raise_for_status()
+        token = re.search(
+            r'<meta name="csrf-token" content="([^"]+)"',
+            login_page.text,
+        )
+        if token is None:
+            raise ParserError("mangabuff: форма авторизации не содержит CSRF-токен")
+        response = self.client.post(
+            "https://mangabuff.ru/login",
+            data={
+                "email": settings.MANGABUFF_LOGIN,
+                "password": settings.MANGABUFF_PASSWORD,
+            },
+            headers={
+                "X-CSRF-TOKEN": token.group(1),
+                "X-Requested-With": "XMLHttpRequest",
+                "Referer": str(login_page.url),
+            },
+        )
+        response.raise_for_status()
+        try:
+            accepted = response.json().get("status") is True
+        except ValueError:
+            accepted = False
+        if not accepted:
+            raise ParserError("mangabuff: серверная авторизация не удалась")
+        self._mangabuff_authenticated = True
+
     def fetch(self, url, section=None):
         try:
+            if self.parser == "mangabuff" and re.fullmatch(
+                r"/manga/[^/]+/[0-9]+/[0-9]+/?", urlsplit(url).path
+            ):
+                self._authenticate_mangabuff()
             headers = source_headers(self.source.data, section)
             # MangaHere removes the entire chapter list behind a client-side
             # age confirmation. This fixed, non-secret preference is safe to
