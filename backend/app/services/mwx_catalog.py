@@ -118,7 +118,14 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
             .order_by(MwxCatalogCandidate.created_at)
             .limit(budget_per_source)
         )).scalars().all()
-        candidates_by_source.append(rows)
+        # apply_result commits after every candidate. SQLAlchemy expires every
+        # ORM row in the shared session on that commit, so later fetch waves
+        # must not dereference the original objects (that implicit async load
+        # raises MissingGreenlet). The fetch stage only needs these scalars.
+        candidates_by_source.append([
+            (row.id, row.source_key, row.source_title_id)
+            for row in rows
+        ])
     # Keep a separate bounded queue per source. The waves below draw one item
     # from each queue, so a slow site cannot occupy the whole pass.
     titles = (await db.execute(
@@ -133,12 +140,13 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
     report = {"created": 0, "mapped_existing": 0, "ambiguous": 0, "failed": 0, "auto_accepted": 0}
 
     async def fetch(candidate):
+        candidate_id, source_key, source_title_id = candidate
         try:
-            provider = chapter_provider_registry.get(candidate.source_key)
-            metadata = await provider.get_metadata(candidate.source_title_id, include_chapters=False)
-            return candidate.id, metadata_snapshot(provider, metadata), metadata["link"], None
+            provider = chapter_provider_registry.get(source_key)
+            metadata = await provider.get_metadata(source_title_id, include_chapters=False)
+            return candidate_id, metadata_snapshot(provider, metadata), metadata["link"], None
         except Exception as exc:  # recorded against this candidate below
-            return candidate.id, None, None, exc
+            return candidate_id, None, None, exc
 
     async def apply_result(candidate_id, snapshot, source_title_id, fetch_error):
         try:
