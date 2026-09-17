@@ -69,6 +69,9 @@ async def create_tables():
         await conn.execute(text(
             "ALTER TABLE source_title_mappings ADD COLUMN IF NOT EXISTS chapter_refresh_failed_at TIMESTAMPTZ"
         ))
+        await conn.execute(text(
+            "ALTER TABLE source_title_mappings ADD COLUMN IF NOT EXISTS chapters_refreshed_at TIMESTAMPTZ"
+        ))
         await conn.execute(text("""
             UPDATE source_title_mappings SET source_key = 'mwx-mangabuff'
             WHERE source_key = 'mangabuff'

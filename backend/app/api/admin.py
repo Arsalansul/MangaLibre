@@ -571,6 +571,7 @@ async def set_source_title_mapping(
     # state, or the broken parser would start hammering the source again.
     mapping.chapter_refresh_error = None
     mapping.chapter_refresh_failed_at = None
+    mapping.chapters_refreshed_at = None
     await db.commit()
     return {"title_id": title_id, "provider": provider_key, "source_title_id": payload.source_title_id}
 

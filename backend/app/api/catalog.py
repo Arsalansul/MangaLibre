@@ -147,22 +147,27 @@ async def _refresh_chapters_in_background(title_id: int) -> None:
 
 
 async def _refresh_mwx_chapters(title_id: int, db: AsyncSession) -> None:
-    mappings = (await db.execute(
+    loaded_mappings = (await db.execute(
         select(SourceTitleMapping).where(
             SourceTitleMapping.title_id == title_id,
             SourceTitleMapping.source_key.like("mwx-%"),
         )
     )).scalars().all()
+    # A successful source sync commits the shared session, expiring every ORM
+    # object loaded above. Snapshot the scalar values before the first commit;
+    # otherwise reading the next mapping attempts an implicit async lazy load
+    # and raises MissingGreenlet.
+    mappings = [
+        (mapping.id, mapping.source_key, mapping.source_title_id, mapping.chapter_refresh_error)
+        for mapping in loaded_mappings
+    ]
     if not mappings:
         return
-    for mapping in mappings:
+    for mapping_id, source_key, source_title_id, refresh_error in mappings:
         # Parser errors are persistent by design. A parser fix or an operator
         # action must clear this state before automatic refreshes resume.
-        if mapping.chapter_refresh_error:
+        if refresh_error:
             continue
-        source_key = mapping.source_key
-        mapping_id = mapping.id
-        source_title_id = mapping.source_title_id
         claim_key = f"mwx-chapter-refresh:{title_id}:{source_key}"
         if not await redis_lock_manager.claim(claim_key, ttl=MWX_CHAPTER_REFRESH_INTERVAL):
             continue
@@ -206,6 +211,9 @@ async def _refresh_mwx_chapters(title_id: int, db: AsyncSession) -> None:
             )
         else:
             succeeded = True
+            refreshed_mapping = await db.get(SourceTitleMapping, mapping_id)
+            refreshed_mapping.chapters_refreshed_at = datetime.now(timezone.utc)
+            await db.commit()
         finally:
             # A working source keeps its own thirty-minute interval. A failed
             # one becomes retryable after a minute even when another source on
@@ -1008,6 +1016,10 @@ async def get_title_sources(
         mapping.source_key: bool(mapping.chapter_refresh_error)
         for mapping in mappings
     }
+    mapping_refreshed = {
+        mapping.source_key: mapping.chapters_refreshed_at is not None
+        for mapping in mappings
+    }
     for mapping in mappings:
         source_key = mapping.source_key
         provider = registered_provider(source_key)
@@ -1028,7 +1040,11 @@ async def get_title_sources(
             source_name=team.name if team is not None else provider.name,
             language=language,
             chapters_count=len(logical_ids),
-            refresh_pending=not logical_ids and not mapping_errors.get(source_key, False),
+            refresh_pending=(
+                not logical_ids
+                and not mapping_errors.get(source_key, False)
+                and not mapping_refreshed.get(source_key, False)
+            ),
             refresh_error=mapping_errors.get(source_key, False),
             translation_key=key,
             team_slug=team.slug if team is not None else None,

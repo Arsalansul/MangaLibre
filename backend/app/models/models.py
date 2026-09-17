@@ -102,6 +102,7 @@ class SourceTitleMapping(Base):
     # whose markup the adapter cannot currently understand.
     chapter_refresh_error = Column(Text, nullable=True)
     chapter_refresh_failed_at = Column(DateTime(timezone=True), nullable=True)
+    chapters_refreshed_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 

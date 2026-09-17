@@ -215,6 +215,28 @@ def test_unknown_number_and_duplicate_numbers_fail_closed():
         ]})
 
 
+@pytest.mark.parametrize("parser,marker", [
+    ("mangahere", "No Chapters."),
+    ("mangatown", "No Manga Chapter"),
+])
+def test_source_declared_empty_chapter_list_is_not_a_parser_failure(monkeypatch, parser, marker):
+    from app.vendor.mwx.engine import Engine
+
+    engine = MwxEngine(parser, hosts=frozenset({"example.test"}))
+    engine.title_html = f"<div>{marker}</div>"
+
+    def manga(_engine, _url, *, include_chapters=True):
+        if include_chapters:
+            raise ParserError(f"{parser}: главы не найдены; возможно, источник требует адаптер")
+        return {"title": "Empty title"}
+
+    monkeypatch.setattr(Engine, "manga", manga)
+    try:
+        assert engine.manga("https://example.test/manga/empty/")["chapters"] == []
+    finally:
+        engine.close()
+
+
 def test_yaoipoisk_reversed_chapter_identifier_is_recovered():
     provider = MwxChapterProvider({
         "parser": "yaoipoisk", "name": "YaoiPoisk", "language": "ru",

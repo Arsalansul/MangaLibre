@@ -111,12 +111,35 @@ class MwxEngine(Engine):
         text = data.decode(self.source.data.get("encoding") or "utf-8", errors="replace")
         # Kept from the title page only: the chapter-list pages fetched
         # afterwards would otherwise overwrite it. See manga() below.
-        if self.parser == "mangabuff" and re.fullmatch(r"/manga/[^/]+/?", urlsplit(final).path):
+        if self.parser in {"mangabuff", "mangahere", "mangatown"} and re.fullmatch(
+            r"/manga/[^/]+/?", urlsplit(final).path
+        ):
             self.title_html = text
         return text, final
 
     def manga(self, url, *, include_chapters=True):
-        result = super().manga(url, include_chapters=include_chapters)
+        try:
+            result = super().manga(url, include_chapters=include_chapters)
+        except ParserError as exc:
+            # These sites keep valid title cards after removing every chapter
+            # and say so explicitly in the HTML. An empty publication is a
+            # successful answer, not a broken recipe worth disabling and
+            # reporting to Telegram.
+            empty_markers = {
+                "mangahere": "No Chapters.",
+                "mangatown": "No Manga Chapter",
+            }
+            marker = empty_markers.get(self.parser)
+            if (
+                include_chapters
+                and marker
+                and "главы не найдены" in str(exc)
+                and marker.casefold() in getattr(self, "title_html", "").casefold()
+            ):
+                result = super().manga(url, include_chapters=False)
+                result["chapters"] = []
+            else:
+                raise
         if self.parser == "mangabuff":
             # MangaBuff lists alternative names in a block no recipe field
             # addresses, and import duplicate detection
