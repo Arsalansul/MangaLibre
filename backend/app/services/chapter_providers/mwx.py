@@ -38,6 +38,18 @@ def chapter_number(item: dict, *, single: bool = False, parser: str | None = Non
     label = plain(item.get("title", ""))
     number_pattern = r"([0-9]+(?:[.,][0-9]+)?)"
     path = urlsplit(item.get("link", "")).path
+    # MangaPoisk occasionally renders a run of chapter rows with an empty
+    # title, while its stable `/chapter/{volume}-{chapter}` identity remains
+    # intact. Use that identity only when there is no label to contradict it.
+    if not label and parser == "mangapoisk":
+        path_identity = re.search(
+            r"/chapter/(-?[0-9]+(?:[.,][0-9]+)?)-(-?[0-9]+(?:[.,][0-9]+)?)/?$",
+            path,
+        )
+        if path_identity:
+            volume = format(Decimal(path_identity.group(1).replace(",", ".")).normalize(), "f")
+            number = format(Decimal(path_identity.group(2).replace(",", ".")).normalize(), "f")
+            return number, volume
     # MangaRawClub represents decimal chapters as `chapter-7-5-eng-li` while
     # its visible label is merely `Chapters 7 5 eng li`.  Reading the label
     # makes 7.5 collide with chapter 7 and prevents the whole title from

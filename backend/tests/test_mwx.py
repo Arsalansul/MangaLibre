@@ -168,6 +168,14 @@ def test_mangapoisk_keeps_negative_chapters_and_skips_unnumbered_extras():
     ]
 
 
+def test_mangapoisk_recovers_blank_chapter_title_from_stable_url():
+    number, volume = chapter_number({
+        "link": "https://mangapoisk.me/manga/metropolitan-system/chapter/1-68",
+        "title": "",
+    }, parser="mangapoisk")
+    assert (number, volume) == ("68", "1")
+
+
 def test_mangapoisk_keeps_first_duplicate_chapter_number():
     provider = MwxChapterProvider({
         "parser": "mangapoisk", "name": "MangaPoisk", "language": "ru",
