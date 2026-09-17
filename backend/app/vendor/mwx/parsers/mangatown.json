@@ -96,10 +96,9 @@
       "token2": "</"
     },
     "summary": {
-      "skip": "Summary:",
       "after": "id=\"show\"",
       "token1": "\">",
-      "token2": "<a"
+      "token2": "</span>"
     },
     "status": {
       "complete": "Completed",
