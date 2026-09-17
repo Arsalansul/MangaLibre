@@ -114,6 +114,8 @@ class MwxCatalogCursor(Base):
 
     source_key = Column(String, primary_key=True)
     next_page = Column(Integer, nullable=False, default=1, server_default="1")
+    empty_attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    exhausted = Column(Boolean, nullable=False, default=False, server_default="false")
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
 

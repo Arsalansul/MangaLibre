@@ -37,6 +37,10 @@ class ParserError(RuntimeError):
     pass
 
 
+class EmptyCatalogPage(ParserError):
+    """A valid catalogue request returned no title cards."""
+
+
 def unescape_entities(value: str) -> str:
     """Decode complete HTML entities without corrupting query parameters.
 
@@ -352,7 +356,10 @@ class Engine:
             unique[item["link"]] = item
         result = list(unique.values())
         if not result:
-            raise ParserError(f"{self.source.name}: каталог вернул 0 тайтлов; правило устарело или сайт заблокировал запрос")
+            raise EmptyCatalogPage(
+                f"{self.source.name}: каталог вернул 0 тайтлов; "
+                "достигнут конец каталога или изменилась разметка"
+            )
         return result
 
     def search(self, query: str) -> list[dict[str, str]]:

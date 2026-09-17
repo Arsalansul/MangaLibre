@@ -16,6 +16,7 @@ from app.services.mwx_metadata import cover_proxy_url, metadata_snapshot
 from app.services.title_match import (
     author_index_for, confident_leader, group_key_for, match_local_titles, rank_matches, title_names,
 )
+from app.vendor.mwx.engine import EmptyCatalogPage
 
 
 # Each individual MWX provider already admits at most two simultaneous
@@ -59,7 +60,7 @@ def is_mwx(provider) -> bool:
 
 
 async def discover_mwx_catalog(db, *, pages_per_source=3) -> dict:
-    report = {"discovered": 0, "sources_failed": []}
+    report = {"discovered": 0, "sources_failed": [], "sources_exhausted": [], "sources_skipped": []}
     for source_key in chapter_provider_registry.keys():
         provider = chapter_provider_registry.get(source_key)
         if not is_mwx(provider):
@@ -69,11 +70,28 @@ async def discover_mwx_catalog(db, *, pages_per_source=3) -> dict:
             cursor = MwxCatalogCursor(source_key=source_key, next_page=1)
             db.add(cursor)
             await db.flush()
+        if cursor.exhausted:
+            report["sources_skipped"].append(source_key)
+            continue
         try:
             entries = await asyncio.wait_for(
                 provider.get_catalog(max_pages=pages_per_source, start_page=cursor.next_page),
                 timeout=90,
             )
+        except EmptyCatalogPage as exc:
+            # Page one returning no cards usually means an obsolete parser or
+            # a blocked request. At a progressed cursor it is probably EOF,
+            # but require two separate runs so a transient empty response does
+            # not permanently truncate a source.
+            if cursor.next_page > 1:
+                cursor.empty_attempts += 1
+                if cursor.empty_attempts >= 2:
+                    cursor.exhausted = True
+                    report["sources_exhausted"].append(source_key)
+                await db.commit()
+            if not cursor.exhausted:
+                report["sources_failed"].append({"source": source_key, "error": str(exc)})
+            continue
         except Exception as exc:
             report["sources_failed"].append({"source": source_key, "error": str(exc)})
             continue
@@ -95,6 +113,7 @@ async def discover_mwx_catalog(db, *, pages_per_source=3) -> dict:
                     catalog_title=title, cover_image=cover_image))
                 report["discovered"] += 1
         cursor.next_page += pages_per_source
+        cursor.empty_attempts = 0
         await db.commit()
     return report
 

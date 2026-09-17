@@ -485,6 +485,14 @@ async def create_tables():
             "ALTER TABLE mwx_catalog_candidates ADD COLUMN IF NOT EXISTS match_ids JSON"
         ))
         await conn.execute(text(
+            "ALTER TABLE mwx_catalog_cursors ADD COLUMN IF NOT EXISTS "
+            "empty_attempts INTEGER NOT NULL DEFAULT 0"
+        ))
+        await conn.execute(text(
+            "ALTER TABLE mwx_catalog_cursors ADD COLUMN IF NOT EXISTS "
+            "exhausted BOOLEAN NOT NULL DEFAULT FALSE"
+        ))
+        await conn.execute(text(
             "ALTER TABLE mwx_catalog_candidates ADD COLUMN IF NOT EXISTS metadata_snapshot JSON"
         ))
         await conn.execute(text(
