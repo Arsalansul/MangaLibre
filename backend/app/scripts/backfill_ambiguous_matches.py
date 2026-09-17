@@ -15,12 +15,15 @@ change to the rules is exactly when that is worth checking first, `--dry-run`
 reports what would move without writing anything and `--show N` prints that
 many of the rows it would hand back.
 
-Rows queued before any metadata was kept cannot be scored at all: there is
-nothing to compare but the name that caused the collision, and an administrator
-opening them sees an almost empty card. `--refetch-blind` hands them back to the
-import pass, which asks the source again and either decides them outright or
-queues them with the evidence attached. It costs one request per row, so it is
-asked for rather than assumed.
+A row with no summary cannot be scored on the field that decides. Sometimes
+there is no metadata at all and the card is nearly empty; more often the source
+answered with everything but the summary, and the rest of the fields agree with
+every rival equally. `--refetch-blind` hands both back to the import pass,
+which asks the source again and either decides them outright or queues them
+with the evidence attached. Worth asking after a parser is repaired: a site
+that returned no summary for every card in the queue was a rule that had
+stopped matching, not a site without summaries. It costs one request per row,
+so it is asked for rather than assumed.
 """
 from __future__ import annotations
 
@@ -89,12 +92,16 @@ async def run(refetch_blind: bool, dry_run: bool, show: int) -> None:
                 row.state, row.error, row.match_ids, row.match_scores = "pending", None, None, None
                 resolved += 1
                 continue
-            if not row.metadata_snapshot:
+            # Without a summary the card agrees with every rival equally, so
+            # no amount of re-scoring will separate them. Only the source can
+            # help, and only if asked.
+            if not (row.metadata_snapshot or {}).get("description"):
                 blind += 1
                 if refetch_blind:
                     row.state, row.error, row.match_ids, row.match_scores = "pending", None, None, None
-                else:
-                    row.match_ids = ids
+                    continue
+            if not row.metadata_snapshot:
+                row.match_ids = ids
                 continue
             ranked = rank_matches(row.metadata_snapshot, [scorable[title_id] for title_id in ids])
             if confident_leader(ranked) is not None:
@@ -125,7 +132,7 @@ async def run(refetch_blind: bool, dry_run: bool, show: int) -> None:
         moved = "Would requeue" if dry_run else "Requeued"
         print(f"Ranked {ranked_count} candidates. {moved} {resolved} no longer ambiguous "
               f"and {decided} the score now decides.")
-        print(f"{blind} rows carry no metadata to score"
+        print(f"{blind} rows carry no summary to score against"
               + (" and were handed back to the import pass." if refetch_blind
                  else "; pass --refetch-blind to have the sources asked again."))
 
@@ -133,7 +140,7 @@ async def run(refetch_blind: bool, dry_run: bool, show: int) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--refetch-blind", action="store_true",
-                        help="requeue rows that hold no metadata so the import pass fetches it")
+                        help="requeue rows that hold no summary so the import pass fetches it")
     parser.add_argument("--dry-run", action="store_true",
                         help="report what would move without writing anything")
     parser.add_argument("--show", type=int, default=0, metavar="N",
