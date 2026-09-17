@@ -870,10 +870,16 @@ def test_duplicate_detection_checks_localized_and_alternative_names():
 
 
 def test_cover_hosts_are_not_the_chapter_image_hosts():
-    """Nine of the eighteen sources fetch covers from a different CDN today."""
+    """At least one enabled source fetches covers from a different CDN."""
     differ = [spec["parser"] for spec in json.loads(MANIFEST.read_text("utf-8"))
               if spec["enabled"] and set(spec["cover_hosts"]) != set(spec["image_hosts"])]
-    assert len(differ) >= 9
+    assert differ
+
+
+def test_broken_sources_are_not_registered():
+    removed = {"manga-shi", "mangalib", "manganelo", "rawkuma", "wamanga", "yaoilib"}
+    assert removed.isdisjoint(spec["parser"] for spec in json.loads(MANIFEST.read_text("utf-8")))
+    assert {f"mwx-{parser}" for parser in removed}.isdisjoint(chapter_provider_registry.keys())
 
 
 def test_a_source_may_take_its_covers_from_another_sources_cdn():

@@ -19,23 +19,6 @@
     "adult": true
   },
   {
-    "parser": "manga-shi",
-    "name": "Manga-shi",
-    "language": "ru",
-    "html_hosts": [
-      "manga-shi.org"
-    ],
-    "image_hosts": [
-      "manga-shi.org"
-    ],
-    "cover_hosts": [
-      "manga-shi.org"
-    ],
-    "enabled": true,
-    "test_url": "https://manga-shi.org/manga/in-the-dungeon-with-my-childhood-friend/",
-    "adult": false
-  },
-  {
     "parser": "mangabuff",
     "name": "MangaBuff",
     "language": "ru",
@@ -94,40 +77,6 @@
     "adult": false
   },
   {
-    "parser": "mangalib",
-    "name": "MangaLib",
-    "language": "ru",
-    "html_hosts": [
-      "api.cdnlibs.org"
-    ],
-    "image_hosts": [
-      "img3.cdnlibs.org"
-    ],
-    "cover_hosts": [
-      "cover.cdnlibs.org"
-    ],
-    "enabled": true,
-    "test_url": "https://api.cdnlibs.org/api/manga/144736--madara/?&fields[]=genres&fields[]=tags&fields[]=authors&fields[]=summary&",
-    "adult": false
-  },
-  {
-    "parser": "manganelo",
-    "name": "MangaNato",
-    "language": "en",
-    "html_hosts": [
-      "www.manganato.gg"
-    ],
-    "image_hosts": [
-      "img-r1.2xstorage.com"
-    ],
-    "cover_hosts": [
-      "img-r1.2xstorage.com"
-    ],
-    "enabled": true,
-    "test_url": "https://www.manganato.gg/manga/martial-peak",
-    "adult": false
-  },
-  {
     "parser": "mangapoisk",
     "name": "MangaPoisk",
     "language": "ru",
@@ -179,23 +128,6 @@
     "adult": false
   },
   {
-    "parser": "rawkuma",
-    "name": "Rawkuma",
-    "language": "ja",
-    "html_hosts": [
-      "rawkuma.net"
-    ],
-    "image_hosts": [
-      "rcdn.kyut.dev"
-    ],
-    "cover_hosts": [
-      "rawkuma.net"
-    ],
-    "enabled": true,
-    "test_url": "https://rawkuma.net/manga/destiny-lovers/",
-    "adult": false
-  },
-  {
     "parser": "seimanga",
     "name": "SeiManga",
     "language": "ru",
@@ -227,23 +159,6 @@
     ],
     "enabled": true,
     "test_url": "https://unicomics.ru/comics/series/100-bullets",
-    "adult": false
-  },
-  {
-    "parser": "wamanga",
-    "name": "WaManga",
-    "language": "ru",
-    "html_hosts": [
-      "wamanga.ru"
-    ],
-    "image_hosts": [
-      "wamanga.ru"
-    ],
-    "cover_hosts": [
-      "wamanga.ru"
-    ],
-    "enabled": true,
-    "test_url": "https://wamanga.ru/manhwa/malchik-chokbop",
     "adult": false
   },
   {
@@ -280,23 +195,6 @@
     "enabled": true,
     "test_url": "https://read.yagami.me/series/arachnid/",
     "adult": false
-  },
-  {
-    "parser": "yaoilib",
-    "name": "YaoiLib",
-    "language": "ru",
-    "html_hosts": [
-      "hapi.hentaicdn.org"
-    ],
-    "image_hosts": [
-      "img3.hentaicdn.org"
-    ],
-    "cover_hosts": [
-      "cover.hentaicdn.org"
-    ],
-    "enabled": true,
-    "test_url": "https://hapi.hentaicdn.org/api/manga/223841--sad-little-fox/?fields[]=genres&fields[]=tags&fields[]=authors&fields[]=summary&",
-    "adult": true
   },
   {
     "parser": "yaoipoisk",
