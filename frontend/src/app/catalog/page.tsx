@@ -116,7 +116,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Sear
           </div>
           {!failed && <p className="mt-5 text-sm tabular-nums text-[#8f887d] lg:mt-0" aria-live="polite">{total.toLocaleString()} <UiText ru="тайтлов" en="titles" /></p>}
         </div>
-        <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_292px] lg:items-start lg:gap-10">
+        <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_clamp(320px,25vw,380px)] lg:items-start lg:gap-8 xl:gap-10">
           <div className="min-w-0">
             <div className="mb-6 lg:hidden"><CatalogFilters values={values} genres={genres} mobileOnly /></div>
             {failed ? (

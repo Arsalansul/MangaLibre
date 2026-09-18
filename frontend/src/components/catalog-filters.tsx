@@ -194,7 +194,7 @@ export function CatalogFilters({ values, genres, mobileOnly, desktopOnly }: Cata
     </form>
   );
   if (mobileOnly) return <div className="border border-[#d2c3a8]/20 bg-[#131513]"><button type="button" className="flex min-h-12 w-full items-center justify-between px-4 text-left text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#a83a37]" aria-expanded={open} aria-controls="catalog-mobile-filters" onClick={() => setOpen((value) => !value)}><span className="flex items-center gap-2"><SlidersHorizontal className="h-4 w-4" aria-hidden="true" />{l("Фильтры каталога", "Catalog filters")}{active > 0 && <span className="tabular-nums text-[#a49b8e]">({active})</span>}</span>{open ? <X className="h-4 w-4" aria-hidden="true" /> : <ChevronDown className="h-4 w-4" aria-hidden="true" />}</button>{open && <div id="catalog-mobile-filters" className="border-t border-[#d2c3a8]/15 p-4">{controls}</div>}</div>;
-  if (desktopOnly) return <aside className="sticky top-24 hidden max-h-[calc(100vh-7rem)] overflow-y-auto border-l border-[#d2c3a8]/20 pl-7 pr-1 lg:block" aria-label={l("Фильтры каталога", "Catalog filters")}><h2 className="mb-6 font-serif text-2xl font-normal text-[#e7ddca]">{l("Фильтр", "Filter")}</h2>{controls}</aside>;
+  if (desktopOnly) return <aside className="sticky top-24 hidden max-h-[calc(100vh-7rem)] min-w-0 overflow-y-auto border-l border-[#d2c3a8]/20 pl-7 pr-2 lg:block xl:pl-8" aria-label={l("Фильтры каталога", "Catalog filters")}><h2 className="mb-6 font-serif text-2xl font-normal text-[#e7ddca]">{l("Фильтр", "Filter")}</h2>{controls}</aside>;
   return null;
 }
 
