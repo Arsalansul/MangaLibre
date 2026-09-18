@@ -147,15 +147,17 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
         ])
     # Keep a separate bounded queue per source. The waves below draw one item
     # from each queue, so a slow site cannot occupy the whole pass.
-    titles = (await db.execute(
-        select(Title).options(selectinload(Title.genres), selectinload(Title.authors))
-    )).scalars().all()
-    name_index: dict[str, set[int]] = {}
-    for title in titles:
-        for name in title_names(title):
-            name_index.setdefault(name, set()).add(title.id)
-    authors_by_title = author_index_for(titles)
-    titles_by_id = {title.id: title for title in titles}
+    async def load_title_indexes():
+        titles = (await db.execute(
+            select(Title).options(selectinload(Title.genres), selectinload(Title.authors))
+        )).scalars().all()
+        names: dict[str, set[int]] = {}
+        for title in titles:
+            for name in title_names(title):
+                names.setdefault(name, set()).add(title.id)
+        return names, author_index_for(titles), {title.id: title for title in titles}
+
+    name_index, authors_by_title, titles_by_id = await load_title_indexes()
     report = {"created": 0, "mapped_existing": 0, "ambiguous": 0, "failed": 0, "auto_accepted": 0}
 
     async def fetch(candidate):
@@ -168,6 +170,7 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
             return candidate_id, None, None, exc
 
     async def apply_result(candidate_id, snapshot, source_title_id, fetch_error):
+        nonlocal name_index, authors_by_title, titles_by_id
         try:
             candidate = await db.get(MwxCatalogCandidate, candidate_id)
             if candidate is None or candidate.state not in {"pending", "retry"}:
@@ -238,6 +241,13 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
             await db.commit()
         except Exception as exc:
             await db.rollback()
+            # Rollback expires every ORM instance held by this session even
+            # when expire_on_commit=False. Keeping the old title cache makes
+            # the next candidate perform an implicit async load from ordinary
+            # attribute access, which raises MissingGreenlet and turns an
+            # unrelated title into a permanent failure. Rebuild the cache;
+            # this also drops names added by work the rollback discarded.
+            name_index, authors_by_title, titles_by_id = await load_title_indexes()
             retry = await db.get(MwxCatalogCandidate, candidate_id)
             retry.attempts += 1
             retry.state = "retry" if retry.attempts < 3 else "failed"
