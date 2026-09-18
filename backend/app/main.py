@@ -36,6 +36,8 @@ logger = logging.getLogger(__name__)
 FAILURES_BEFORE_DROPPING_SOURCE = 5
 MWX_CATALOG_JOB_TIMEOUT_SECONDS = 25 * 60
 MWX_CATALOG_METADATA_JOB_TIMEOUT_SECONDS = 25 * 60
+MWX_CATALOG_PAGES_PER_SOURCE = 10
+MWX_CATALOG_INTERVAL_MINUTES = 15
 
 
 async def sync_catalog_on_startup() -> None:
@@ -167,7 +169,9 @@ async def sync_mwx_catalog_job() -> None:
         try:
             async with asyncio.timeout(MWX_CATALOG_JOB_TIMEOUT_SECONDS):
                 async with background_session() as db:
-                    report = await discover_mwx_catalog(db, pages_per_source=3)
+                    report = await discover_mwx_catalog(
+                        db, pages_per_source=MWX_CATALOG_PAGES_PER_SOURCE
+                    )
                     logger.info("MWX catalogue discovery finished: %s", report)
         except TimeoutError:
             logger.warning(
@@ -250,7 +254,7 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(
         sync_mwx_catalog_job,
         "interval",
-        minutes=30,
+        minutes=MWX_CATALOG_INTERVAL_MINUTES,
         id="mwx_catalog_sync",
         next_run_time=datetime.now(timezone.utc) + timedelta(minutes=5),
     )
