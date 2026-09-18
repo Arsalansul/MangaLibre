@@ -28,6 +28,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from nyora import Nyora
+from nyora.errors import NyoraTransportError
 from starlette.background import BackgroundTask
 
 logger = logging.getLogger("nyora-bridge")
@@ -82,6 +83,7 @@ async def lifespan(app: FastAPI):
     client = await asyncio.to_thread(Nyora)
     await asyncio.to_thread(client.__enter__)
     app.state.client = client
+    app.state.client_restart_lock = asyncio.Lock()
     app.state.token_secret = _load_token_secret()
     app.state.http = httpx.AsyncClient(timeout=30.0, follow_redirects=True)
     try:
@@ -92,6 +94,35 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="MangaLibre Nyora bridge", version="0.1.0", lifespan=lifespan)
+
+
+async def _restart_dead_client(failed_client: Nyora) -> Nyora:
+    """Replace a helper that died while the long-lived bridge stayed up."""
+    async with app.state.client_restart_lock:
+        # Another request may already have recovered the process while this
+        # request was waiting for the lock.
+        if app.state.client is not failed_client:
+            return app.state.client
+        replacement = await asyncio.to_thread(Nyora)
+        try:
+            await asyncio.to_thread(replacement.health)
+        except Exception:
+            await asyncio.to_thread(replacement.close)
+            raise
+        app.state.client = replacement
+        await asyncio.to_thread(failed_client.close)
+        logger.warning("Restarted the unavailable Nyora helper process")
+        return replacement
+
+
+async def _call_nyora(operation):
+    """Run an SDK call and retry it once after a dead helper is replaced."""
+    client = app.state.client
+    try:
+        return await asyncio.to_thread(operation, client)
+    except NyoraTransportError:
+        client = await _restart_dead_client(client)
+        return await asyncio.to_thread(operation, client)
 
 # Nyora serves page images from its bundled helper on 127.0.0.1 inside this
 # container, on a port that changes with every restart. A browser cannot be
@@ -148,7 +179,7 @@ def _is_helper_image_url(url: str) -> bool:
 @app.get("/health")
 async def health():
     try:
-        result = await asyncio.to_thread(app.state.client.health)
+        result = await _call_nyora(lambda client: client.health())
         return {"status": "ok", "nyora": serialize(result)}
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Nyora unavailable: {exc}") from exc
@@ -157,7 +188,7 @@ async def health():
 @app.get("/sources")
 async def sources(query: str | None = Query(None, max_length=100)):
     try:
-        items = await asyncio.to_thread(app.state.client.sources.catalog)
+        items = await _call_nyora(lambda client: client.sources.catalog())
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Could not list Nyora sources: {exc}") from exc
     if query:
@@ -170,7 +201,7 @@ async def sources(query: str | None = Query(None, max_length=100)):
 async def install_source(source_id: str):
     """Install one parser for evaluation; never expose it to MangaLibre yet."""
     try:
-        result = await asyncio.to_thread(app.state.client.sources.install, source_id)
+        result = await _call_nyora(lambda client: client.sources.install(source_id))
         return {"source_id": source_id, "result": serialize(result)}
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Nyora source install failed: {exc}") from exc
@@ -183,8 +214,8 @@ async def search(
     page: int = Query(1, ge=1, le=100),
 ):
     try:
-        result = await asyncio.to_thread(
-            app.state.client.manga.search, source_id, query, page=page
+        result = await _call_nyora(
+            lambda client: client.manga.search(source_id, query, page=page)
         )
         return serialize(result)
     except Exception as exc:
@@ -203,8 +234,8 @@ async def popular(
     judged unusable on an empty search alone.
     """
     try:
-        result = await asyncio.to_thread(
-            app.state.client.manga.popular, source_id, page=page
+        result = await _call_nyora(
+            lambda client: client.manga.popular(source_id, page=page)
         )
         return serialize(result)
     except Exception as exc:
@@ -217,7 +248,7 @@ async def details(
     url: str = Query(..., min_length=1, max_length=2000),
 ):
     try:
-        result = await asyncio.to_thread(app.state.client.manga.details, source_id, url)
+        result = await _call_nyora(lambda client: client.manga.details(source_id, url))
         return serialize(result)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Nyora details failed: {exc}") from exc
@@ -230,8 +261,8 @@ async def pages(
     branch: str | None = Query(None, max_length=200),
 ):
     try:
-        result = await asyncio.to_thread(
-            app.state.client.manga.pages, source_id, chapter_url, branch=branch
+        result = await _call_nyora(
+            lambda client: client.manga.pages(source_id, chapter_url, branch=branch)
         )
         page_urls = []
         for page in serialize(result):
