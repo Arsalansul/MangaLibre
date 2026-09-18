@@ -183,6 +183,60 @@ def test_a_colouring_is_not_what_a_source_naming_the_work_plainly_means():
     assert confident_leader(ranked) == 1
 
 
+def test_a_bracket_the_source_did_not_ask_for_loses_to_the_plain_row():
+    # No vocabulary to learn: every site invents its own word for a release,
+    # and what separates the two rows is that the catalogue holds both.
+    for qualifier in ("(Book Version)", "(Oneshot)", "(Promo)", "(SEASON 3)", "[Magazine]"):
+        ranked = rank_matches(
+            card("unOrdinary", ["Uru-chan"], description=SUMMARY),
+            [local(1, "unOrdinary", ["Uru-chan"], description=SUMMARY),
+             local(2, f"unOrdinary {qualifier}", ["Uru-chan"], description=SUMMARY)])
+        assert [match.title_id for match in ranked] == [1, 2], qualifier
+        assert ranked[1].signals["edition"] == "differ"
+
+
+def test_a_source_that_asks_for_the_bracket_gets_it():
+    ranked = rank_matches(
+        card("Ruri Dragon (Oneshot)", ["Masaoki Shindo"], description=SUMMARY),
+        [local(1, "Ruri Dragon", ["Masaoki Shindo"], description=SUMMARY),
+         local(2, "Ruri Dragon (Oneshot)", ["Masaoki Shindo"], description=SUMMARY)])
+    assert [match.title_id for match in ranked] == [2, 1]
+
+
+def test_a_release_with_no_counterpart_is_never_pushed_below_a_rival():
+    # The row wearing a bracket may simply be the only one the catalogue has,
+    # and the bracket says nothing at all until a plain row exists to say it
+    # against.
+    ranked = rank_matches(
+        card("Pulse", ["Ratana Satis"], description=SUMMARY),
+        [local(1, "Pulse (Ratana Satis)", ["Ratana Satis"], description=SUMMARY),
+         local(2, "Pulse Beat", ["Somebody Else"], description="A different story.")])
+    assert [match.title_id for match in ranked] == [1, 2]
+    assert all("edition" not in match.signals for match in ranked)
+
+
+def test_a_bracket_the_catalogue_does_not_answer_is_not_read_as_a_release():
+    # "(Volume)" on a card is as likely to be an author or a shelf label as a
+    # release, and nothing in the catalogue says it back, so it decides nothing.
+    ranked = rank_matches(
+        card("The Villainess Turns the Hourglass (Volume)", ["Antstudio"],
+             description=SUMMARY),
+        [local(1, "The Villainess Turns the Hourglass", ["Antstudio"], description=SUMMARY),
+         local(2, "The Villainess Turns the Hourglass (Book Version)", ["Antstudio"],
+               description=SUMMARY)])
+    assert all("edition" not in match.signals for match in ranked)
+
+
+def test_two_different_releases_are_not_told_apart_by_guesswork():
+    # Neither is the plain row, so the source naming the work plainly has said
+    # nothing about which of the two it meant.
+    ranked = rank_matches(
+        card("Hero", ["Oda"], description=SUMMARY),
+        [local(1, "Hero (Magazine)", ["Oda"], description=SUMMARY),
+         local(2, "Hero (Book Version)", ["Oda"], description=SUMMARY)])
+    assert all("edition" not in match.signals for match in ranked)
+
+
 def test_a_source_naming_the_colouring_means_the_colouring():
     ranked = rank_matches(
         card("Toriko (Official Colored)", ["Shimabukuro Mitsutoshi"], description=SUMMARY),

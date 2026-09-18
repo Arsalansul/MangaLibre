@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import defaultdict
 from dataclasses import dataclass
 
 from app.models.models import Title
@@ -73,6 +74,26 @@ _EDITION = re.compile(
     r"|web\s*comic|webcomic|webtoon\s*version|light\s*novel|novel|anthology)\b",
     re.IGNORECASE,
 )
+
+# The bracket a catalogue puts on the end of a title to say which release the
+# row is: "(Promo)", "(Book Version)", "(Oneshot)", "(Season 3)", "(Magazine)".
+# There is no vocabulary to learn -- every site invents its own words and a new
+# one arrives with every import -- so what is recognised is the shape and the
+# position, and the meaning is read from the company the row keeps. A bracket
+# says nothing at all until the catalogue also holds the same title without it.
+_QUALIFIER = re.compile(r"\s*[(\[][^()\[\]]{1,40}[)\]]\s*$")
+
+
+def plain_name(value: object) -> str:
+    """A title with every release bracket taken off the end of it."""
+    if not isinstance(value, str):
+        return ""
+    while True:
+        shorter = _QUALIFIER.sub("", value)
+        if shorter == value:
+            return normalized_name(value)
+        value = shorter
+
 
 # Overlap below which two texts are not saying the same thing. Set above the
 # ninth decile of pairs known to be different (0.151), so noise cannot score.
@@ -371,9 +392,58 @@ def same_work(left: Title, right: Title) -> MatchScore | None:
     return match
 
 
+def _release_asked_for(value: object) -> str:
+    """The words in the bracket on the end of a title, or "" for none."""
+    if not isinstance(value, str):
+        return ""
+    found = _QUALIFIER.search(value)
+    return normalized_name(found.group(0)) if found else ""
+
+
+def _prefer_the_release_that_was_asked_for(
+        snapshot: dict, scored: list[MatchScore], titles: list[Title]) -> None:
+    """Separate rows that are one title and a bracket saying which release.
+
+    Measured against the live queue this is a hundred questions the page cannot
+    answer, because every other field agrees: "unOrdinary" against "unOrdinary
+    (Book Version)", "Ruri Dragon" against "Ruri Dragon (Oneshot)". The words in
+    the bracket are not worth learning -- promo, magazine, canvas, season 3, a
+    year -- and a bracket on its own means nothing, since a row may simply be
+    the only one the catalogue has.
+
+    What means something is the pair. When the catalogue holds the same title
+    under two different brackets, the source has said which one it is by which
+    bracket it wrote, and the rest are then not the thing being described. A
+    source that wrote no bracket has asked for the plain row, which is the
+    common case and the strong one; a source that wrote one is only listened to
+    when the catalogue answers it in the same words, because a bracket on a
+    card is as often an author or a volume as it is a release. Nothing fires
+    unless two of the releases are actually present, so a row that is the only
+    answer can never be pushed below a wrong one.
+    """
+    asked = _release_asked_for(snapshot.get("title"))
+    by_name = defaultdict(list)
+    for match, title in zip(scored, titles):
+        by_name[plain_name(title.title)].append(
+            (match, _release_asked_for(title.title)))
+    for name, group in by_name.items():
+        releases = {release for _, release in group}
+        if not name or len(releases) < 2 or asked not in releases:
+            continue
+        for match, release in group:
+            # A vocabulary the matcher already recognised has already been
+            # counted, and saying the same thing twice would count it twice.
+            if release == asked or "edition" in match.signals:
+                continue
+            match.signals["edition"] = "differ"
+            match.score = min(1.0, max(0.0, match.score + EDITION_CONFLICT))
+
+
 def rank_matches(snapshot: dict, titles) -> list[MatchScore]:
     """Every candidate, best first. Ties break on id so a page does not shuffle."""
+    titles = list(titles)
     scored = [score_match(snapshot, title) for title in titles]
+    _prefer_the_release_that_was_asked_for(snapshot, scored, titles)
     return sorted(scored, key=lambda match: (-match.score, match.title_id))
 
 
