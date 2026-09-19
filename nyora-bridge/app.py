@@ -29,6 +29,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from nyora import Nyora
 from nyora.errors import NyoraTransportError
+from nyora.helper import HelperProcess
 from starlette.background import BackgroundTask
 
 logger = logging.getLogger("nyora-bridge")
@@ -80,8 +81,7 @@ async def lifespan(app: FastAPI):
     # AsyncNyora requires an independently managed helper URL. The synchronous
     # client starts its bundled helper itself, so isolate its blocking calls in
     # threads while the bridge remains fully asynchronous to its callers.
-    client = await asyncio.to_thread(Nyora)
-    await asyncio.to_thread(client.__enter__)
+    client = await asyncio.to_thread(_new_owned_client)
     app.state.client = client
     app.state.client_restart_lock = asyncio.Lock()
     app.state.token_secret = _load_token_secret()
@@ -96,6 +96,17 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="MangaLibre Nyora bridge", version="0.1.0", lifespan=lifespan)
 
 
+def _new_owned_client() -> Nyora:
+    """Start a fresh helper even when auto-discovery finds a stale port file."""
+    helper = HelperProcess()
+    helper.start()
+    try:
+        return Nyora(helper=helper)
+    except Exception:
+        helper.stop()
+        raise
+
+
 async def _restart_dead_client(failed_client: Nyora) -> Nyora:
     """Replace a helper that died while the long-lived bridge stayed up."""
     async with app.state.client_restart_lock:
@@ -103,7 +114,7 @@ async def _restart_dead_client(failed_client: Nyora) -> Nyora:
         # request was waiting for the lock.
         if app.state.client is not failed_client:
             return app.state.client
-        replacement = await asyncio.to_thread(Nyora)
+        replacement = await asyncio.to_thread(_new_owned_client)
         try:
             await asyncio.to_thread(replacement.health)
         except Exception:
