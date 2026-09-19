@@ -12,7 +12,7 @@ from app.services.authors import author_keys, link_authors
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.mwx import MwxChapterProvider, plain
 from app.services.genres import resolve_genre_id
-from app.services.mwx_metadata import cover_proxy_url, metadata_snapshot
+from app.services.mwx_metadata import cover_proxy_url, enforce_source_age_rating, metadata_snapshot
 from app.services.title_match import (
     author_index_for, confident_leader, group_key_for, match_local_titles, rank_matches, title_names,
 )
@@ -182,6 +182,8 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                 SourceTitleMapping.source_title_id == source_title_id,
             ))
             if mapping is not None:
+                mapped_title = await db.get(Title, mapping.title_id)
+                enforce_source_age_rating(mapped_title, snapshot)
                 candidate.state, candidate.title_id, candidate.error = "imported", mapping.title_id, None
                 report["mapped_existing"] += 1
                 await db.commit()
@@ -216,6 +218,7 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                 report["created"] += 1
             else:
                 report["mapped_existing"] += 1
+            enforce_source_age_rating(title, snapshot)
             await link_authors(db, title.id, snapshot["authors"])
             authors_by_title.setdefault(title.id, set()).update(author_keys(snapshot["authors"]))
             # A source can expose the same work through more than one catalogue
@@ -325,6 +328,9 @@ async def import_mwx_title(
     ))
     if existing is not None:
         title = await db.get(Title, existing.title_id)
+        enforce_source_age_rating(title, {
+            "is_adult": bool(getattr(provider, "spec", {}).get("adult", False)),
+        })
         _remember_searched_title(title, searched_title, provider.language)
         await db.commit()
         return title
@@ -352,6 +358,7 @@ async def import_mwx_title(
     title = None if force_create else (await db.get(Title, next(iter(matches))) if matches else None)
     if title is None:
         title = await create_title_from_snapshot(db, snapshot)
+    enforce_source_age_rating(title, snapshot)
     _remember_searched_title(title, searched_title, provider.language)
     mapping = await db.scalar(select(SourceTitleMapping).where(
         SourceTitleMapping.title_id == title.id,

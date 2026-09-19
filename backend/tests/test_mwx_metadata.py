@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from app.services.mwx_metadata import apply_snapshot
+from app.services.mwx_metadata import apply_snapshot, enforce_source_age_rating, metadata_snapshot
 from app.services.mwx_catalog import _remember_searched_title
 
 
@@ -55,6 +55,20 @@ def test_first_refresh_only_fills_empty_fields():
     assert item.title == "Old source title"
     assert item.description == "New description"
     assert item.cover_image == "new.jpg"
+
+
+def test_adult_source_marks_an_existing_title_adult():
+    provider = SimpleNamespace(
+        language="en",
+        capabilities=SimpleNamespace(supported_languages=frozenset({"en"})),
+        spec={"adult": True},
+    )
+    current = metadata_snapshot(provider, {"title": "Existing title"})
+    existing = title(is_adult=False)
+
+    enforce_source_age_rating(existing, current)
+
+    assert existing.is_adult is True
 
 def test_explicit_search_title_is_kept_as_a_localized_alias():
     title = SimpleNamespace(alt_titles=["English name"], localized_titles={"en": "English name"})

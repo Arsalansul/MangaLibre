@@ -19,6 +19,7 @@ from app.services.chapter_providers import TitleSearchProvider, chapter_provider
 from app.core.config import get_settings
 from app.services.cover_urls import public_cover_url
 from app.services.mwx_catalog import import_mwx_title
+from app.services.mwx_metadata import enforce_source_age_rating
 from app.services.title_match import edition_marks, same_work, score_match
 from app.services.title_merge import merge_titles
 
@@ -321,6 +322,7 @@ async def _apply_resolution(db: AsyncSession, candidate: MwxCatalogCandidate,
     if mapping is None:
         mapping = SourceTitleMapping(title_id=title.id, source_key=candidate.source_key)
         db.add(mapping)
+    enforce_source_age_rating(title, candidate.metadata_snapshot or {})
     mapping.source_title_id = candidate.source_title_id
     mapping.confirmed = True
     candidate.state, candidate.title_id, candidate.error = "imported", title.id, None

@@ -67,6 +67,12 @@ def metadata_snapshot(provider, metadata: dict) -> dict:
     }
 
 
+def enforce_source_age_rating(title: Title, snapshot: dict) -> None:
+    """Keep an adult source from being exposed through a safe local title."""
+    if snapshot.get("is_adult"):
+        title.is_adult = True
+
+
 def apply_snapshot(title: Title, previous: dict | None, current: dict) -> None:
     """Apply source values without replacing fields edited after the last pass."""
     for field in ("title", "description", "cover_image", "status"):
@@ -90,7 +96,7 @@ def apply_snapshot(title: Title, previous: dict | None, current: dict) -> None:
     title.alt_titles = list(dict.fromkeys([*(title.alt_titles or []), *current["alt_titles"]]))
     # Mature content must never become less restricted because of a stale edit.
     if current["is_adult"]:
-        title.is_adult = True
+        enforce_source_age_rating(title, current)
     elif previous is not None and title.is_adult == previous.get("is_adult"):
         title.is_adult = False
 

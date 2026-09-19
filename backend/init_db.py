@@ -80,6 +80,17 @@ async def create_tables():
             UPDATE source_releases SET source_key = 'mwx-mangabuff'
             WHERE source_key = 'mangabuff'
         """))
+        # Hentai2Read is an adult-only catalogue. Older imports could attach
+        # it to an existing safe title without promoting the title's age
+        # rating, which let that work appear on the unrestricted home page.
+        await conn.execute(text("""
+            UPDATE titles AS title
+            SET is_adult = true
+            FROM source_title_mappings AS mapping
+            WHERE mapping.title_id = title.id
+              AND mapping.source_key = 'mwx-hentai2read'
+              AND title.is_adult = false
+        """))
         # An imported title's cover is served by this API, not by the source
         # that was scraped: the source refuses a request that does not come
         # from its own pages. Rows still pointing at the source get the proxy
