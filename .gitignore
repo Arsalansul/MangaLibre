@@ -82,3 +82,5 @@ backend/mwx-probe-results/
 
 # TLS material written by certbot on the production host: private keys.
 certbot/
+
+vps.txt

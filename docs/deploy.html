@@ -1,860 +1,203 @@
-<title>Публикация MangaLibre</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
-
-<style>
-:root {
-  --ground: #ece3d2;
-  --surface: #f7f2e6;
-  --sunken: #e3d8c3;
-  --text: #191714;
-  --text-2: #4a453d;
-  --muted: #6d675d;
-  --faint: #918a7e;
-  --rule: rgba(25, 23, 20, .16);
-  --rule-soft: rgba(25, 23, 20, .08);
-  --accent: #b3302a;
-  --accent-soft: rgba(179, 48, 42, .10);
-  --stop: #b3302a;
-  --stop-soft: rgba(179, 48, 42, .12);
-  --warn: #8a5a10;
-  --warn-soft: rgba(138, 90, 16, .12);
-  --ok: #2f6b41;
-  --ok-soft: rgba(47, 107, 65, .12);
-  --code-bg: #e6dcc7;
-  --shadow: 0 1px 0 rgba(25,23,20,.06);
-
-  --f-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
-  --f-body: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
-  --f-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --ground: #0b0d0c;
-    --surface: #111412;
-    --sunken: #0e100f;
-    --text: #e8e4dc;
-    --text-2: #c2bdb4;
-    --muted: #8f8a82;
-    --faint: #6f6b65;
-    --rule: rgba(232, 228, 220, .14);
-    --rule-soft: rgba(232, 228, 220, .07);
-    --accent: #e64a40;
-    --accent-soft: rgba(230, 74, 64, .13);
-    --stop: #e64a40;
-    --stop-soft: rgba(230, 74, 64, .14);
-    --warn: #e0a03c;
-    --warn-soft: rgba(224, 160, 60, .13);
-    --ok: #66b07c;
-    --ok-soft: rgba(102, 176, 124, .13);
-    --code-bg: #0a0c0b;
-    --shadow: none;
-  }
-}
-
-:root[data-theme="dark"] {
-  --ground: #0b0d0c;
-  --surface: #111412;
-  --sunken: #0e100f;
-  --text: #e8e4dc;
-  --text-2: #c2bdb4;
-  --muted: #8f8a82;
-  --faint: #6f6b65;
-  --rule: rgba(232, 228, 220, .14);
-  --rule-soft: rgba(232, 228, 220, .07);
-  --accent: #e64a40;
-  --accent-soft: rgba(230, 74, 64, .13);
-  --stop: #e64a40;
-  --stop-soft: rgba(230, 74, 64, .14);
-  --warn: #e0a03c;
-  --warn-soft: rgba(224, 160, 60, .13);
-  --ok: #66b07c;
-  --ok-soft: rgba(102, 176, 124, .13);
-  --code-bg: #0a0c0b;
-  --shadow: none;
-}
-
-* { box-sizing: border-box; }
-
-body {
-  background: var(--ground);
-  color: var(--text);
-  font-family: var(--f-body);
-  font-size: 15.5px;
-  line-height: 1.62;
-  -webkit-font-smoothing: antialiased;
-}
-
-.wrap {
-  max-width: 940px;
-  margin: 0 auto;
-  padding: 44px 22px 96px;
-  display: flex;
-  flex-direction: column;
-  gap: 46px;
-}
-
-/* ---------- masthead ---------- */
-
-.mast { display: flex; flex-direction: column; gap: 14px; }
-
-.eyebrow {
-  font-family: var(--f-mono);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: .16em;
-  text-transform: uppercase;
-  color: var(--accent);
-}
-
-h1 {
-  font-family: var(--f-display);
-  font-weight: 700;
-  font-size: clamp(34px, 6.5vw, 54px);
-  line-height: 1.02;
-  letter-spacing: -.015em;
-  margin: 0;
-  text-wrap: balance;
-}
-
-.standfirst {
-  font-size: 17px;
-  line-height: 1.6;
-  color: var(--text-2);
-  max-width: 64ch;
-  margin: 0;
-}
-
-.mast-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-  font-family: var(--f-mono);
-  font-size: 12px;
-  color: var(--faint);
-  border-top: 1px solid var(--rule);
-  padding-top: 12px;
-  margin-top: 4px;
-}
-.mast-meta b { color: var(--text-2); font-weight: 500; }
-
-/* ---------- tally ---------- */
-
-.tally {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 1px;
-  background: var(--rule);
-  border: 1px solid var(--rule);
-}
-@media (max-width: 900px) { .tally { grid-template-columns: repeat(2, 1fr); } }
-@media (max-width: 620px) { .tally { grid-template-columns: 1fr; } }
-
-.tally div {
-  background: var(--surface);
-  padding: 16px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.tally .n {
-  font-family: var(--f-display);
-  font-size: 30px;
-  font-weight: 700;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
-.tally .k {
-  font-family: var(--f-mono);
-  font-size: 10.5px;
-  letter-spacing: .13em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.tally .d { font-size: 13px; color: var(--text-2); line-height: 1.45; }
-.tally .stop .n { color: var(--stop); }
-.tally .warn .n { color: var(--warn); }
-.tally .ok .n { color: var(--ok); }
-.tally .done .n { color: var(--ok); }
-
-/* ---------- sections ---------- */
-
-section { display: flex; flex-direction: column; gap: 20px; }
-
-.sec-head {
-  display: flex;
-  align-items: baseline;
-  gap: 14px;
-  border-bottom: 2px solid var(--text);
-  padding-bottom: 8px;
-}
-.sec-head .num {
-  font-family: var(--f-mono);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-}
-.sec-head h2 {
-  font-family: var(--f-display);
-  font-size: clamp(21px, 3.4vw, 27px);
-  font-weight: 600;
-  letter-spacing: -.01em;
-  margin: 0;
-  line-height: 1.15;
-}
-.sec-head .aside {
-  margin-left: auto;
-  font-family: var(--f-mono);
-  font-size: 11px;
-  color: var(--faint);
-  text-align: right;
-}
-
-.lede { color: var(--text-2); max-width: 68ch; margin: -4px 0 0; }
-
-/* ---------- items ---------- */
-
-.items { display: flex; flex-direction: column; gap: 18px; }
-
-.item {
-  display: grid;
-  grid-template-columns: 62px 1fr;
-  gap: 0 18px;
-  padding-left: 3px;
-  border-left: 3px solid var(--rule);
-}
-.item.stop { border-left-color: var(--stop); }
-.item.warn { border-left-color: var(--warn); }
-.item.later { border-left-color: var(--faint); }
-.item.done { border-left-color: var(--ok); }
-
-@media (max-width: 620px) {
-  .item { grid-template-columns: 1fr; gap: 6px; }
-}
-
-.item .id {
-  font-family: var(--f-mono);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--faint);
-  font-variant-numeric: tabular-nums;
-  padding: 3px 0 0 14px;
-}
-@media (max-width: 620px) { .item .id { padding: 0 0 0 14px; } }
-
-.item .body {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  padding: 0 0 2px 0;
-  min-width: 0;
-}
-@media (max-width: 620px) { .item .body { padding-left: 14px; } }
-
-.item h3 {
-  font-family: var(--f-display);
-  font-size: 18px;
-  font-weight: 600;
-  margin: 0;
-  line-height: 1.25;
-  letter-spacing: -.005em;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 9px;
-}
-
-.chip {
-  font-family: var(--f-mono);
-  font-size: 9.5px;
-  font-weight: 600;
-  letter-spacing: .12em;
-  text-transform: uppercase;
-  padding: 2px 7px;
-  border-radius: 2px;
-  white-space: nowrap;
-}
-.chip.stop { background: var(--stop-soft); color: var(--stop); }
-.chip.warn { background: var(--warn-soft); color: var(--warn); }
-.chip.later { background: var(--rule-soft); color: var(--muted); }
-.chip.done { background: var(--ok-soft); color: var(--ok); }
-
-.item p { margin: 0; color: var(--text-2); max-width: 66ch; }
-.item p + p { margin-top: -2px; }
-
-.src {
-  font-family: var(--f-mono);
-  font-size: 11.5px;
-  color: var(--faint);
-}
-
-code, .mono { font-family: var(--f-mono); font-size: .89em; }
-p code, li code, td code, .src code {
-  background: var(--code-bg);
-  padding: .1em .34em;
-  border-radius: 2px;
-  color: var(--text);
-}
-
-pre {
-  margin: 0;
-  background: var(--code-bg);
-  border: 1px solid var(--rule-soft);
-  padding: 13px 15px;
-  overflow-x: auto;
-  font-family: var(--f-mono);
-  font-size: 12.5px;
-  line-height: 1.62;
-  color: var(--text);
-  tab-size: 2;
-}
-pre .c { color: var(--faint); }
-pre .del { color: var(--stop); }
-pre .add { color: var(--ok); }
-
-/* ---------- tables ---------- */
-
-.tbl-wrap { overflow-x: auto; border: 1px solid var(--rule); }
-table { border-collapse: collapse; width: 100%; font-size: 13.5px; min-width: 560px; }
-th, td { text-align: left; padding: 9px 13px; border-bottom: 1px solid var(--rule-soft); vertical-align: top; }
-thead th {
-  background: var(--sunken);
-  font-family: var(--f-mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: .11em;
-  text-transform: uppercase;
-  color: var(--muted);
-  border-bottom: 1px solid var(--rule);
-}
-tbody tr:last-child td { border-bottom: 0; }
-td.m { font-family: var(--f-mono); font-size: 12px; white-space: nowrap; }
-td .no { color: var(--stop); font-weight: 500; }
-td .yes { color: var(--ok); font-weight: 500; }
-
-/* ---------- callout ---------- */
-
-.note {
-  border: 1px solid var(--rule);
-  border-left: 3px solid var(--accent);
-  background: var(--surface);
-  padding: 14px 17px;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-.note .t {
-  font-family: var(--f-mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: .13em;
-  text-transform: uppercase;
-  color: var(--accent);
-}
-.note p { margin: 0; color: var(--text-2); max-width: 68ch; }
-
-.foot {
-  border-top: 1px solid var(--rule);
-  padding-top: 16px;
-  font-family: var(--f-mono);
-  font-size: 11.5px;
-  color: var(--faint);
-  line-height: 1.7;
-}
-
-ul.plain { margin: 0; padding-left: 18px; color: var(--text-2); display: flex; flex-direction: column; gap: 5px; }
-
-a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
-a:focus-visible, :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-</style>
-
-<div class="wrap">
-
-  <header class="mast">
-    <div class="eyebrow">Runbook · перед первым релизом</div>
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Публикация MangaLibre на Beget VPS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <style>
+    :root{--ground:#ece3d2;--surface:#f7f2e6;--sunken:#e3d8c3;--text:#191714;--text2:#4a453d;--muted:#6d675d;--rule:rgba(25,23,20,.16);--soft:rgba(25,23,20,.08);--accent:#b3302a;--accent-soft:rgba(179,48,42,.1);--warn:#8a5a10;--warn-soft:rgba(138,90,16,.12);--ok:#2f6b41;--ok-soft:rgba(47,107,65,.12);--code:#e6dcc7;--display:"IBM Plex Sans Condensed","Arial Narrow",sans-serif;--body:"IBM Plex Sans",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Consolas,monospace}
+    @media(prefers-color-scheme:dark){:root{--ground:#0b0d0c;--surface:#111412;--sunken:#0e100f;--text:#e8e4dc;--text2:#c2bdb4;--muted:#8f8a82;--rule:rgba(232,228,220,.14);--soft:rgba(232,228,220,.07);--accent:#e64a40;--accent-soft:rgba(230,74,64,.13);--warn:#e0a03c;--warn-soft:rgba(224,160,60,.13);--ok:#66b07c;--ok-soft:rgba(102,176,124,.13);--code:#0a0c0b}}
+    *{box-sizing:border-box}body{margin:0;background:var(--ground);color:var(--text);font:15.5px/1.62 var(--body)}.wrap{max-width:980px;margin:auto;padding:44px 22px 90px}header{margin-bottom:42px}.eyebrow,.meta,.num,.aside,.label{font-family:var(--mono)}.eyebrow{color:var(--accent);font-size:11px;font-weight:600;letter-spacing:.15em;text-transform:uppercase}h1{margin:10px 0 12px;font:700 clamp(36px,7vw,58px)/1 var(--display);letter-spacing:-.02em}.standfirst{max-width:70ch;margin:0;color:var(--text2);font-size:18px}.meta{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:18px;padding-top:12px;border-top:1px solid var(--rule);color:var(--muted);font-size:12px}.decision{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--rule);border:1px solid var(--rule);margin-bottom:44px}.decision article{background:var(--surface);padding:20px}.decision h2{margin:0 0 8px;font:600 24px/1.1 var(--display)}.decision p{margin:0}.decision .yes{border-top:4px solid var(--ok)}.decision .no{border-top:4px solid var(--accent)}@media(max-width:680px){.decision{grid-template-columns:1fr}}section{margin:0 0 48px}.head{display:flex;gap:14px;align-items:baseline;border-bottom:2px solid var(--text);padding-bottom:8px;margin-bottom:20px}.num{color:var(--accent);font-weight:600}.head h2{margin:0;font:600 clamp(22px,4vw,29px)/1.1 var(--display)}.aside{margin-left:auto;color:var(--muted);font-size:11px;text-align:right}h3{margin:25px 0 7px;font:600 19px/1.25 var(--display)}p,ul,ol{color:var(--text2)}ul,ol{padding-left:22px}li+li{margin-top:5px}code,pre{font-family:var(--mono)}p code,li code,td code{background:var(--code);padding:.1em .34em;border-radius:2px;color:var(--text)}pre{margin:10px 0 18px;padding:14px 16px;overflow:auto;background:var(--code);border:1px solid var(--soft);color:var(--text);font-size:12.5px;line-height:1.62}.c{color:var(--muted)}.note{margin:16px 0;padding:14px 17px;border:1px solid var(--rule);border-left:3px solid var(--accent);background:var(--surface)}.note.warn{border-left-color:var(--warn)}.note.ok{border-left-color:var(--ok)}.label{margin-bottom:5px;color:var(--accent);font-size:10.5px;font-weight:600;letter-spacing:.12em;text-transform:uppercase}.note.warn .label{color:var(--warn)}.note.ok .label{color:var(--ok)}.note p{margin:0}.table{overflow:auto;border:1px solid var(--rule)}table{width:100%;min-width:650px;border-collapse:collapse;font-size:13.5px}th,td{padding:10px 13px;border-bottom:1px solid var(--soft);text-align:left;vertical-align:top}th{background:var(--sunken);color:var(--muted);font:600 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase}tr:last-child td{border-bottom:0}a{color:var(--accent);text-underline-offset:2px}.check{list-style:none;padding-left:0}.check li::before{content:"□";font-family:var(--mono);margin-right:9px;color:var(--accent)}footer{border-top:1px solid var(--rule);padding-top:16px;color:var(--muted);font:11.5px/1.7 var(--mono)}
+  </style>
+</head>
+<body><main class="wrap">
+  <header>
+    <div class="eyebrow">Production runbook · Beget</div>
     <h1>Публикация MangaLibre</h1>
-    <p class="standfirst">Порядок такой, потому что каждый следующий шаг зависит от предыдущего: секреты → сборка → nginx и TLS → домен → кеш. CDN — часть шага 4, и арендовать его отдельно не нужно.</p>
-    <div class="mast-meta">
-      <span>ветка <b>master</b></span>
-      <span>стек <b>Next.js 14 · FastAPI · Postgres 16 · Redis 7 · nginx</b></span>
-      <span>плюс <b>nyora-bridge</b></span>
-      <span>оркестрация <b>docker compose</b></span>
-    </div>
+    <p class="standfirst">Инструкция для размещения проекта на одном Beget VPS, переноса уже заполненной PostgreSQL и запуска без Cloudflare. Повторно выкачивать каталог не нужно.</p>
+    <div class="meta"><span>обновлено <b>19 сентября 2026</b></span><span>стек <b>Next.js · FastAPI · PostgreSQL · Redis · nginx</b></span><span>запуск <b>Docker Compose</b></span><span>локация <b>Россия, Санкт-Петербург</b></span></div>
   </header>
 
-  <div class="tally">
-    <div class="stop">
-      <span class="n">8</span>
-      <span class="k">Блокеры</span>
-      <span class="d">Без них сайт либо не работает, либо открыт наружу.</span>
-    </div>
-    <div class="warn">
-      <span class="n">7</span>
-      <span class="k">Важно в первую неделю</span>
-      <span class="d">Запустится, но развалится под нагрузкой или при первом сбое.</span>
-    </div>
-    <div class="done">
-      <span class="n">4</span>
-      <span class="k">Уже сделано</span>
-      <span class="d">Обложки через свой хост, кеш списка страниц, схема БД. Пункты 5.1, 5.3, 5.4, 6.1.</span>
-    </div>
-    <div class="ok">
-      <span class="n">6</span>
-      <span class="k">Можно потом</span>
-      <span class="d">Уже в порядке: <code>DEBUG=False</code>, порт моста на loopback, тестовые зависимости вне prod-образа.</span>
-    </div>
+  <div class="decision">
+    <article class="no"><h2>Виртуальный хостинг — нет</h2><p>Он дешевле для PHP/CMS, но проекту нужны root-доступ, Docker Compose, PostgreSQL 16, Redis, собственный nginx и четыре постоянно работающих сервиса. Перенос туда потребует переделать архитектуру.</p></article>
+    <article class="yes"><h2>Beget VPS — подходит</h2><p><strong>2 vCPU · 4 ГБ RAM · 40 ГБ NVMe</strong>, Ubuntu 24.04, публичный IPv4. Достаточно для первого релиза, сборки образов и текущей базы; при росте конфигурация увеличивается.</p></article>
   </div>
 
   <section>
-    <div class="sec-head">
-      <span class="num">01</span>
-      <h2>Секреты и то, что смотрит наружу</h2>
-      <span class="aside">docker-compose.yml</span>
-    </div>
-    <p class="lede">Всё в этом разделе сейчас содержит значения, рассчитанные на то, что снаружи никого нет.</p>
-
-    <div class="items">
-
-      <div class="item stop">
-        <span class="id">1.1</span>
-        <div class="body">
-          <h3>SECRET_KEY <span class="chip stop">блокер</span></h3>
-          <p>Дефолт — строка <code>your-secret-key-change-in-production</code>, и compose подставляет её же, если переменной нет в окружении. С известным ключом любой подписывает себе JWT администратора.</p>
-          <pre><span class="c"># на сервере, до первого up</span>
-openssl rand -hex 32   <span class="c"># → в .env как SECRET_KEY</span></pre>
-          <p class="src">backend/app/core/config.py · docker-compose.yml → backend.environment</p>
-        </div>
-      </div>
-
-      <div class="item stop">
-        <span class="id">1.2</span>
-        <div class="body">
-          <h3>Пароль Postgres <span class="chip stop">блокер</span></h3>
-          <p><code>webmanga_secret</code> лежит открытым текстом в трёх местах: <code>POSTGRES_PASSWORD</code>, <code>DATABASE_URL</code> у backend и дефолт в конфиге. Заменить все три и держать в <code>.env</code>, а не в compose-файле, который в git.</p>
-        </div>
-      </div>
-
-      <div class="item stop">
-        <span class="id">1.3</span>
-        <div class="body">
-          <h3>Порты 5432 и 6379 опубликованы на хост <span class="chip stop">блокер</span></h3>
-          <p>На VPS с белым IP это база данных и Redis, доступные из интернета. Внутри compose-сети сервисы и так видят друг друга по имени — публикация нужна была только для разработки.</p>
-          <pre>  db:
-    <span class="del">ports:</span>
-    <span class="del">  - "5432:5432"</span>      <span class="c"># убрать целиком</span>
-  redis:
-    <span class="del">ports:</span>
-    <span class="del">  - "6379:6379"</span>      <span class="c"># убрать целиком</span></pre>
-          <p>Backend тоже не обязан торчать наружу: снаружи есть только nginx. Либо <code>127.0.0.1:8000:8000</code>, либо ничего.</p>
-        </div>
-      </div>
-
-      <div class="item stop">
-        <span class="id">1.4</span>
-        <div class="body">
-          <h3>Эндпоинты <code>/no-auth</code> <span class="chip stop">блокер</span></h3>
-          <p>Три ручки — <code>/api/admin/sync/popular/no-auth</code>, <code>/recent/no-auth</code>, <code>/full-catalog/no-auth</code> — пишут в базу и дёргают MangaDex без всякой аутентификации. Полный синк каталога, запущенный кем угодно, положит и базу, и лимиты MangaDex. README уже помечает их как «только для доверенной среды».</p>
-          <p>Убрать из роутера перед публикацией. Заблокировать их в nginx — не то же самое: backend всё ещё слушает, а на порт можно попасть в обход.</p>
-          <p class="src">backend/app/api/admin.py:160, :171, :195</p>
-        </div>
-      </div>
-
-      <div class="item stop">
-        <span class="id">1.5</span>
-        <div class="body">
-          <h3>CORS_ORIGINS <span class="chip stop">блокер</span></h3>
-          <p>Сейчас три варианта localhost. Браузер будет ходить с боевого домена, и все авторизованные запросы упрутся в CORS.</p>
-          <pre>CORS_ORIGINS='["https://example.org"]'</pre>
-        </div>
-      </div>
-
-    </div>
+    <div class="head"><span class="num">01</span><h2>Что заказать в Beget</h2><span class="aside">до работы с сервером</span></div>
+    <div class="table"><table><thead><tr><th>Параметр</th><th>Выбор</th><th>Почему</th></tr></thead><tbody>
+      <tr><td>Продукт</td><td><a href="https://beget.com/ru/vps">VPS/VDS</a></td><td>Нужны root и Docker; обычный хостинг не воспроизводит Compose-стек.</td></tr>
+      <tr><td>Локация</td><td>Россия, Санкт-Петербург</td><td>Прямой и предсказуемый доступ для посетителей из РФ.</td></tr>
+      <tr><td>Конфигурация</td><td>2 CPU / 4 ГБ / 40 ГБ</td><td>Минимум с запасом для Next.js build, PostgreSQL, Redis и мостов. 2 ГБ слишком тесно.</td></tr>
+      <tr><td>Образ</td><td>Ubuntu 24.04 + Docker</td><td>Выбрать готовое приложение Docker или чистую Ubuntu и установить Docker вручную.</td></tr>
+      <tr><td>Сеть</td><td>Публичный IPv4</td><td>Нужен для DNS, HTTPS и SSH; у Beget оплачивается отдельно.</td></tr>
+      <tr><td>Домен</td><td>свой домен, лучше .ru</td><td>Корневая A-запись и <code>www</code> смотрят прямо на VPS.</td></tr>
+    </tbody></table></div>
+    <div class="note ok"><div class="label">Ориентир по цене</div><p>На дату обновления: сервер 33 ₽/день, IPv4 5 ₽/день — около 38 ₽/день или 1 140 ₽ за 30 дней. Перед оплатой сверить сумму в конфигураторе.</p></div>
+    <div class="note warn"><div class="label">Почему не 1–2 ГБ RAM</div><p>Одновременно работают шесть контейнеров, а <code>next build</code> создаёт пик памяти. Экономия легко превращается в OOM во время выката или синхронизации.</p></div>
   </section>
 
   <section>
-    <div class="sec-head">
-      <span class="num">02</span>
-      <h2>Сборка фронтенда</h2>
-      <span class="aside">самая тихая поломка</span>
-    </div>
+    <div class="head"><span class="num">02</span><h2>Создать сервер и закрыть лишние порты</h2><span class="aside">Beget → Облако</span></div>
+    <ol><li>Создать VPS с Ubuntu 24.04 и добавить свой SSH-ключ.</li><li>Подключить публичный IPv4 в «Настройках сети».</li><li>Подключиться: <code>ssh root@SERVER_IP</code>.</li><li>Установить обновления, Git и firewall. Для чистого образа установить Docker Engine с Compose plugin по официальной инструкции Docker.</li></ol>
+    <pre>apt update &amp;&amp; apt upgrade -y
+apt install -y git ufw curl ca-certificates
 
-    <div class="items">
-
-      <div class="item stop">
-        <span class="id">2.1</span>
-        <div class="body">
-          <h3>NEXT_PUBLIC_API_URL зашивается на этапе сборки <span class="chip stop">блокер</span></h3>
-          <p>Переменная задана в compose в секции <code>environment</code>, то есть в рантайме. Но <code>npm run build</code> выполняется внутри <code>Dockerfile</code>, где её нет, и в бандл уходит запасное значение. Я проверил собранный образ:</p>
-          <pre>$ grep -o '.\{40\}localhost:8000' .next/static/chunks/707-*.js
-n(257).env.NEXT_PUBLIC_API_URL||<span class="del">"http://localhost:8000"</span></pre>
-          <p>На боевом домене браузер будет стучаться в <code>localhost:8000</code> посетителя. Сайт откроется — серверный рендер сходит на <code>backend:8000</code> и отдаст HTML, — а всё, что грузится после (авторизация, библиотека, страницы главы), молча отвалится. Правка — передать значение в сборку:</p>
-          <pre>ARG NEXT_PUBLIC_API_URL=http://localhost:8000
-ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
-RUN npm run build</pre>
-          <pre>  frontend:
-    build:
-      context: ./frontend
-      <span class="add">args:</span>
-        <span class="add">NEXT_PUBLIC_API_URL: https://example.org</span></pre>
-          <p>Следствие, о котором легко забыть: смена домена теперь требует пересборки фронтенда, а не рестарта.</p>
-          <p class="src">frontend/Dockerfile · frontend/src/lib/api.ts:29</p>
-        </div>
-      </div>
-
-      <div class="item stop">
-        <span class="id">2.2</span>
-        <div class="body">
-          <h3>NYORA_IMAGE_PUBLIC_URL <span class="chip stop">блокер</span></h3>
-          <p>Это единственное место, откуда берётся адрес картинок страниц. Оставите <code>http://localhost:8000/api/nyora</code> — не откроется ни одна глава из Nyora, а это больше половины каталога.</p>
-          <pre>NYORA_IMAGE_PUBLIC_URL: https://example.org/api/nyora</pre>
-          <p class="src">backend/app/core/config.py:35 → services/chapter_providers/__init__.py:31</p>
-        </div>
-      </div>
-
-      <div class="item later">
-        <span class="id">2.3</span>
-        <div class="body">
-          <h3><code>remotePatterns</code> ни на что не влияет <span class="chip later">к сведению</span></h3>
-          <p>В <code>next.config.js</code> разрешены <code>uploads.mangadex.org</code> и <code>placehold.co</code>, но проверять этот список нечему: <code>next/image</code> в проекте не импортируется ни разу, все картинки — обычные <code>&lt;img&gt;</code>. Так что менять здесь перед деплоем нечего, и то, что обложки теперь идут через ваш домен (см. 5.3), тоже ничего не ломает.</p>
-          <p>Пригодится, если кто-то позже переведёт обложки на <code>next/image</code>: тогда в список нужно будет добавить собственный хост, а не MangaDex.</p>
-        </div>
-      </div>
-
-      <div class="item warn">
-        <span class="id">2.4</span>
-        <div class="body">
-          <h3><code>output: "standalone"</code> не используется <span class="chip warn">важно</span></h3>
-          <p>В конфиге стоит standalone-сборка, а Dockerfile запускает <code>npm run start</code> и тащит в образ весь <code>node_modules</code>. Либо перейти на standalone-артефакт с multi-stage сборкой, либо убрать опцию, чтобы конфиг не обещал того, чего нет.</p>
-        </div>
-      </div>
-
-    </div>
+ufw allow OpenSSH
+ufw allow 80/tcp
+ufw allow 443/tcp
+ufw enable
+ufw status</pre>
+    <p>Порты PostgreSQL, Redis, backend и frontend наружу не открывать. Production overlay убирает их публикацию; интернет видит только nginx на 80/443.</p>
+    <h3>Проверить внешние источники с VPS</h3>
+    <pre>curl -I --max-time 15 https://api.mangadex.org
+curl -I --max-time 15 https://uploads.mangadex.org
+curl -I --max-time 15 https://shikimori.one</pre>
+    <p>Ответ 200/301/403/404 подтверждает достижимость. Таймаут или <code>000</code> — повод написать в поддержку Beget до переноса.</p>
   </section>
 
   <section>
-    <div class="sec-head">
-      <span class="num">03</span>
-      <h2>nginx и TLS</h2>
-      <span class="aside">nginx/nginx.conf</span>
-    </div>
-    <p class="lede">Текущий конфиг — <code>listen 80</code>, <code>server_name localhost</code>, без сжатия и без кеша. Проксирование само по себе корректное: <code>/api/</code> уходит на backend с сохранением префикса, и менять это не нужно.</p>
-
-    <div class="items">
-
-      <div class="item stop">
-        <span class="id">3.1</span>
-        <div class="body">
-          <h3>Сертификат и редирект <span class="chip stop">блокер</span></h3>
-          <p>Токены авторизации ходят в заголовке <code>Authorization</code>. По http это открытый текст.</p>
-          <pre>server {
-  listen 80;
-  server_name example.org www.example.org;
-  location /.well-known/acme-challenge/ { root /var/www/certbot; }
-  location / { return 301 https://$host$request_uri; }
-}
-
-server {
-  listen 443 ssl;
-  http2 on;
-  server_name example.org;
-  ssl_certificate     /etc/letsencrypt/live/example.org/fullchain.pem;
-  ssl_certificate_key /etc/letsencrypt/live/example.org/privkey.pem;
-  <span class="c"># ... location-блоки ниже</span>
-}</pre>
-          <p>Добавить в compose сервис <code>certbot</code> и смонтировать <code>/etc/letsencrypt</code> в nginx. Если пойдёте через Cloudflare (шаг 4), сертификат на origin всё равно нужен — режим Full (strict).</p>
-        </div>
-      </div>
-
-      <div class="item warn">
-        <span class="id">3.2</span>
-        <div class="body">
-          <h3>Заголовки прокси для backend <span class="chip warn">важно</span></h3>
-          <p><code>X-Forwarded-Proto</code> уже передаётся, но за Cloudflare реальный IP посетителя приедет в <code>CF-Connecting-IP</code>, а <code>$remote_addr</code> будет адресом Cloudflare. Понадобится для любого будущего rate limit.</p>
-        </div>
-      </div>
-
-      <div class="item warn">
-        <span class="id">3.3</span>
-        <div class="body">
-          <h3>Буферизация на потоке картинок <span class="chip warn">важно</span></h3>
-          <p><code>/api/nyora/images/</code> — это <code>StreamingResponse</code>. По умолчанию nginx буферизует ответ целиком, добавляя задержку к каждой странице и складывая большие ответы во временные файлы на диске.</p>
-          <pre>location /api/nyora/images/ {
-  proxy_pass http://backend;
-  proxy_buffering off;
-  proxy_read_timeout 60s;
-}</pre>
-        </div>
-      </div>
-
-      <div class="item warn">
-        <span class="id">3.4</span>
-        <div class="body">
-          <h3>Мёртвые location-блоки <span class="chip warn">важно</span></h3>
-          <p><code>/static/</code> и <code>/media/</code> ссылаются на <code>/app/static/</code> и <code>/app/media/</code>, которых в контейнере nginx нет — ничего не смонтировано. Сейчас это тихая 404; либо удалить, либо смонтировать.</p>
-        </div>
-      </div>
-
-      <div class="item later">
-        <span class="id">3.5</span>
-        <div class="body">
-          <h3>gzip и потолок размера тела <span class="chip later">потом</span></h3>
-          <p><code>gzip on</code> для <code>application/json</code>, <code>text/html</code>, <code>application/javascript</code> плюс <code>client_max_body_size 2m</code>. Картинки сжимать не нужно — они уже сжаты.</p>
-        </div>
-      </div>
-
-    </div>
+    <div class="head"><span class="num">03</span><h2>Домен и DNS</h2><span class="aside">без Cloudflare</span></div>
+    <p>Для стабильного доступа из РФ сначала использовать DNS Beget и прямое соединение с VPS. Прокси Cloudflare не включать.</p>
+    <div class="table"><table><thead><tr><th>Имя</th><th>Тип</th><th>Значение</th></tr></thead><tbody><tr><td><code>@</code></td><td>A</td><td><code>SERVER_IP</code></td></tr><tr><td><code>www</code></td><td>A</td><td><code>SERVER_IP</code></td></tr></tbody></table></div>
+    <pre>nslookup example.ru
+nslookup www.example.ru</pre>
+    <p>К выпуску сертификата оба имени должны возвращать IPv4 нового VPS.</p>
   </section>
 
   <section>
-    <div class="sec-head">
-      <span class="num">04</span>
-      <h2>Домен, DNS и CDN</h2>
-      <span class="aside">ответ на исходный вопрос</span>
-    </div>
+    <div class="head"><span class="num">04</span><h2>Подготовить проект и production .env</h2><span class="aside">на VPS</span></div>
+    <pre>mkdir -p /opt/mangalibre
+cd /opt/mangalibre
+git clone &lt;URL_РЕПОЗИТОРИЯ&gt; .
+cp .env.example .env
+openssl rand -hex 32   <span class="c"># SECRET_KEY</span>
+openssl rand -hex 32   <span class="c"># POSTGRES_PASSWORD</span>
+nano .env</pre>
+    <p>Минимальный файл для домена <code>example.ru</code>:</p>
+    <pre>SECRET_KEY=&lt;первый случайный ключ&gt;
+POSTGRES_PASSWORD=&lt;второй случайный ключ&gt;
 
-    <div class="items">
+DOMAIN=example.ru
+NEXT_PUBLIC_API_URL=https://example.ru
+NEXT_PUBLIC_SITE_URL=https://example.ru
+NEXT_PUBLIC_LEGAL_EMAIL=legal@example.ru
+NYORA_IMAGE_PUBLIC_URL=https://example.ru/api/nyora
+CORS_ORIGINS=["https://example.ru"]
 
-      <div class="item stop">
-        <span class="id">4.1</span>
-        <div class="body">
-          <h3>Отдельно арендовать CDN не нужно <span class="chip stop">решение</span></h3>
-          <p>Cloudflare на бесплатном тарифе — это уже CDN. Условие одно: домен должен обслуживаться их NS-серверами, то есть «свой домен» здесь предпосылка, а не украшение.</p>
-          <p>Что он реально даст на старте: кеш статики Next.js, TLS на краю, сжатие, защита от совсем примитивного флуда. Что <em>не</em> даст — кеш страниц глав, см. 5.2.</p>
-        </div>
-      </div>
-
-      <div class="item warn">
-        <span class="id">4.2</span>
-        <div class="body">
-          <h3>Картинки — только со своего хоста <span class="chip warn">важно</span></h3>
-          <p>Даже если позже появится отдельный провайдер, адрес в <code>NYORA_IMAGE_PUBLIC_URL</code> должен указывать на ваш поддомен (<code>img.example.org</code> как CNAME на провайдера), а не на хост провайдера напрямую.</p>
-          <ul class="plain">
-            <li>Этот адрес уезжает в тела API-ответов и в <code>&lt;img src&gt;</code>. Чужой хост в нём — это привязка: смена провайдера ломает всё, что уже отдано клиентам.</li>
-            <li>Токен подписан вашим ключом. Свой домен снимает вопросы с CORS, referrer-политикой и куками.</li>
-          </ul>
-        </div>
-      </div>
-
-      <div class="item warn">
-        <span class="id">4.3</span>
-        <div class="body">
-          <h3>Считайте egress, а не «нужен ли CDN» <span class="chip warn">важно</span></h3>
-          <p>Страницы MangaDex и MangaPDF грузятся у посетителя напрямую с чужих CDN — вашего трафика там нет. Основной счёт — Nyora: глава ≈ 50 страниц × 200–400 КБ ≈ 10–20 МБ. Тысяча глав в день — 300–600 ГБ исходящего в месяц.</p>
-          <p>Обложки теперь тоже ваш трафик, и это сознательный обмен (см. 5.3), но он дешёвый: обложка 256px — десятки килобайт, страница каталога — 24 обложки, то есть меньше мегабайта, и почти всё отдаётся из кеша nginx и браузера. На фоне глав это единицы процентов. Если понадобится вернуть их MangaDex — <code>PROXY_MANGADEX_COVERS=False</code>, без переписывания базы.</p>
-        </div>
-      </div>
-
-      <div class="item warn">
-        <span class="id">4.4</span>
-        <div class="body">
-          <h3>Проверить исходящий доступ к api.telegram.org <span class="chip warn">до покупки</span></h3>
-          <p>Форма «Сообщить о баге» отправляет репорт в Telegram, а не письмом: бот настраивается за две минуты и не требует ни SMTP-аккаунта, ни SPF/DKIM. Цена этого решения — одна внешняя зависимость, и она блокируется у части хостеров.</p>
-          <p>Проверять надо на пробном периоде или чужом тестовом сервере того же провайдера, <em>до</em> оплаты года вперёд:</p>
-          <pre>curl -s -o /dev/null -w "%{http_code}\n" --max-time 10 https://api.telegram.org</pre>
-          <p>Ожидается <code>302</code> или <code>404</code> — оба означают, что хост отвечает. Таймаут или <code>000</code> — доступа нет. Тогда либо другой провайдер, либо исходящий прокси для этого одного запроса, либо возврат к почте.</p>
-          <p>Отсутствие доступа не роняет сайт: без <code>TELEGRAM_BOT_TOKEN</code> фича просто выключена, кнопка не рендерится. Но узнать об этом лучше до переезда, а не после.</p>
-        </div>
-      </div>
-
-    </div>
+UPLOAD_STORAGE=local</pre>
+    <div class="note"><div class="label">Важно</div><p><code>.env</code> не коммитить и не отправлять в чат. <code>NEXT_PUBLIC_API_URL</code> встраивается при сборке frontend: после смены домена нужна пересборка.</p></div>
   </section>
 
   <section>
-    <div class="sec-head">
-      <span class="num">05</span>
-      <h2>Что кешировать</h2>
-      <span class="aside">и что закешировать нельзя</span>
-    </div>
+    <div class="head"><span class="num">05</span><h2>Снять переносимую копию на Windows</h2><span class="aside">старый компьютер</span></div>
+    <p>Перед окончательным переключением остановить backend, чтобы после дампа не появились новые пользователи, комментарии или прогресс.</p>
+    <pre><span class="c"># PowerShell, корень проекта</span>
+New-Item -ItemType Directory -Force migration | Out-Null
 
-    <div class="tbl-wrap">
-      <table>
-        <thead>
-          <tr><th>Путь</th><th>Общий кеш</th><th>Срок</th><th>Почему</th></tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td class="m">/_next/static/*</td>
-            <td><span class="yes">да</span></td>
-            <td class="m">1 год, immutable</td>
-            <td>Имена файлов содержат хеш содержимого. Самый очевидный выигрыш и единственный бесспорный.</td>
-          </tr>
-          <tr>
-            <td class="m">/api/nyora/images/*</td>
-            <td><span class="no">нет</span></td>
-            <td class="m">—</td>
-            <td>Две независимые причины, обе в коде. См. 5.2.</td>
-          </tr>
-          <tr>
-            <td class="m">/api/catalog/*</td>
-            <td><span class="no">нет</span></td>
-            <td class="m">Redis, не CDN</td>
-            <td>Ответы зависят от языка и авторизации. Redis уже в стеке и уже используется в <code>catalog.py</code>.</td>
-          </tr>
-          <tr>
-            <td class="m">HTML / SSR</td>
-            <td><span class="no">нет</span></td>
-            <td class="m">—</td>
-            <td>Страницы рендерятся на сервере под конкретного посетителя.</td>
-          </tr>
-          <tr>
-            <td class="m">/api/covers/mangadex/*</td>
-            <td><span class="yes">да</span></td>
-            <td class="m">30 дней + кеш nginx</td>
-            <td>Имя файла обложки — её собственный UUID, так что тело никогда не устаревает. Кеширует и браузер, и nginx. См. 5.3.</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+docker compose stop backend
+docker compose exec -T db pg_dump -U webmanga -d webmanga `
+  --format=custom --no-owner --no-acl -f /tmp/webmanga.dump
+docker compose cp db:/tmp/webmanga.dump ./migration/webmanga.dump
 
-    <div class="items">
-
-      <div class="item done">
-        <span class="id">5.1</span>
-        <div class="body">
-          <h3>Кеш списка страниц в Redis <span class="chip done">сделано</span></h3>
-          <p><code>provider.get_pages()</code> больше не вызывается живьём на каждое открытие главы: список идёт через <code>PageListCache</code>, который держит его в Redis. Список — это несколько сотен байт URL, картинок в кеше нет.</p>
-          <p>TTL — 10 минут (<code>PAGE_LIST_CACHE_TTL</code>), и это не круглое число. Ограничение задаёт самая короткоживущая ссылка внутри списка: токен MWX подписан на 6 часов, а базовый URL MangaDex At-Home живёт около 15 минут. Кеш обязан протухать раньше своего содержимого, иначе читатель получит мёртвые ссылки.</p>
-          <p>Оба эндпоинта страниц идут через кеш. Пустой ответ источника не кешируется — иначе один неудачный парсинг закрыл бы главу на весь TTL. Redis недоступен — выглядит как промах, как и остальной Redis в проекте.</p>
-          <p>Проверка: <code>docker compose exec redis redis-cli KEYS 'webmanga:pages:*'</code> после открытия главы.</p>
-          <p class="src">backend/app/services/page_cache.py · backend/app/api/catalog.py · backend/tests/test_page_cache.py</p>
-        </div>
-      </div>
-
-      <div class="item later">
-        <span class="id">5.2</span>
-        <div class="body">
-          <h3>Почему картинки не закешируются, даже если поставить CDN <span class="chip later">к сведению</span></h3>
-          <p>Первое: оба хопа отдают <code>Cache-Control: private, max-age=300</code>. Слово <code>private</code> прямо запрещает общим кешам хранить ответ.</p>
-          <p>Второе, и оно важнее: токен подписывает payload <code>int(time.time()) + 6h : путь</code>. URL одной и той же картинки меняется каждую секунду и различается у разных читателей. Даже если сменить <code>private</code> на <code>public</code>, ключ кеша никогда не совпадёт — попаданий будет ноль.</p>
-          <p>Чтобы кеш заработал, нужно округлять срок жизни токена до часа или суток, то есть переделывать схему подписи.</p>
-          <p class="src">nyora-bridge/app.py · backend/app/api/nyora.py:56</p>
-        </div>
-      </div>
-
-      <div class="item done">
-        <span class="id">5.3</span>
-        <div class="body">
-          <h3>Обложки MangaDex идут через свой хост <span class="chip done">сделано</span></h3>
-          <p>Каталог без обложек — не каталог, а список названий. Раньше <code>&lt;img src&gt;</code> вёл прямо на <code>uploads.mangadex.org</code>: если посетитель не достаёт до MangaDex, он видит 89 тысяч битых картинок, и проверить это заранее нельзя — доступность зависит от его провайдера, а не от вашего сервера. Теперь обложка отдаётся с вашего домена через <code>/api/covers/mangadex/{id}/{file}</code>.</p>
-          <p>Это узкий прокси, а не открытый: <code>manga_id</code> обязан парситься как UUID, имя файла — совпадать с тем, что выдаёт MangaDex API (<code>&lt;uuid&gt;.jpg</code>, <code>&lt;uuid&gt;.png.256.jpg</code>), хост зашит в настройку. Всё остальное — 404, включая обход каталогов. Плюс потолок 8 МБ на ответ, ограничение параллельных запросов к MangaDex и проверка, что пришла действительно картинка.</p>
-          <p>nginx кеширует результат: <code>proxy_cache</code> на 2 ГиБ, 30 дней, <code>proxy_cache_lock on</code> — холодная страница каталога даёт один запрос наверх, а не тридцать, и уже полученные обложки продолжают отдаваться сквозь падение MangaDex (<code>proxy_cache_use_stale</code>).</p>
-          <p>Главное: в базе ничего не переписывалось. 85 595 строк остались абсолютными URL MangaDex, подмена происходит на чтении в <code>public_cover_url()</code>. Поэтому <code>PROXY_MANGADEX_COVERS=False</code> мгновенно возвращает прежнее поведение, а смена домена не превращается в UPDATE по всей таблице.</p>
-          <p>Проверка: <code>curl -sI https://example.org/api/covers/mangadex/&lt;id&gt;/&lt;file&gt; | grep -i x-cache-status</code> — второй запрос должен дать <code>HIT</code>.</p>
-          <p class="src">backend/app/api/covers.py · backend/app/services/cover_urls.py · nginx/includes/app.conf</p>
-        </div>
-      </div>
-
-      <div class="item done">
-        <span class="id">5.4</span>
-        <div class="body">
-          <h3>4107 обложек были записаны с <code>http://localhost:8000</code> <span class="chip done">исправлено</span></h3>
-          <p>Найдено при подготовке к выкату, в чек-листе этого не было. У импортированных тайтлов обложка отдаётся вашим API, и <code>cover_proxy_url()</code> складывал адрес вместе с origin — на машине разработчика это <code>http://localhost:8000/api/mwx/covers/{id}</code>, и именно эта строка уезжала в базу. После переноса базы на сервер 4107 тайтлов отправляли бы браузер посетителя на его собственный компьютер.</p>
-          <p>Смоук-тест это не поймал бы: остальные 85 595 обложек — абсолютные URL MangaDex и работают, так что каталог выглядит целым.</p>
-          <p>Исправлено по тому же правилу, что уже действует для аватаров команд: <code>cover_proxy_url()</code> возвращает путь без origin, origin подставляется на чтении, а <code>init_db.py</code> при старте срезает origin у уже записанных строк. Проверено на живой базе — строк с зашитым origin осталось 0.</p>
-          <p class="src">backend/app/services/mwx_metadata.py · backend/init_db.py</p>
-        </div>
-      </div>
-
-    </div>
-
-    <div class="note">
-      <div class="t">Решить это заранее, а не получить побочным эффектом</div>
-      <p>Кеширующий CDN начнёт хранить копии страниц глав у себя на серверах. Это разворот того свойства, вокруг которого написан весь мост: «nothing is written to disk or to the database» — сейчас через вас идёт поток, а не хранилище. Разница не техническая, а юридическая, и в acceptable use большинства CDN на этот счёт есть отдельные пункты; бесплатный Cloudflare формально не предназначен для тяжёлого проксирования не-HTML контента.</p>
-    </div>
+docker compose cp backend:/data/uploads/. ./migration/uploads
+docker compose cp nyora-bridge:/root/.cache/nyora/. ./migration/nyora-cache</pre>
+    <pre>Get-ChildItem -Recurse ./migration | Measure-Object -Property Length -Sum
+scp -r ./migration root@SERVER_IP:/opt/mangalibre/</pre>
+    <div class="note warn"><div class="label">Что переносим</div><p>PostgreSQL содержит каталог и пользовательские данные. <code>uploads</code> содержит страницы команд. <code>nyora-cache</code> сохраняет ключ подписи открытых глав. Redis переносить не нужно: это восстанавливаемый кеш.</p></div>
   </section>
 
   <section>
-    <div class="sec-head">
-      <span class="num">06</span>
-      <h2>После первого деплоя</h2>
-    </div>
+    <div class="head"><span class="num">06</span><h2>Восстановить данные на VPS</h2><span class="aside">до публичного запуска</span></div>
+    <pre>cd /opt/mangalibre
 
-    <div class="items">
+docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+  create db redis backend frontend nyora-bridge
 
-      <div class="item done">
-        <span class="id">6.1</span>
-        <div class="body">
-          <h3>Схему держит init_db.py; alembic выведен из эксплуатации <span class="chip done">решено</span></h3>
-          <p>Состояние было такое: в базе <code>alembic_version = d47b1c9e3f28</code>, а в репозитории 21 ревизия, причём последние две описывают изменения, которые в живой базе уже есть — их наложил <code>init_db.py</code> своими <code>ALTER TABLE ... IF NOT EXISTS</code>. То есть <code>alembic upgrade head</code> на продакшене в лучшем случае упал бы на добавлении существующего столбца, в худшем — применился бы наполовину на базе с полным каталогом.</p>
-          <p>Проверено, а не предположено: <code>compare_metadata()</code> живой базы против моделей даёт одно расхождение — GIN-индекс <code>ix_titles_search_text_trgm</code>, который есть в базе и не выражен в моделях (его создаёт <code>init_db.py</code>). Схема соответствует коду; врало именно состояние alembic.</p>
-          <p>Решение: <code>init_db.py</code> объявлен единственным владельцем схемы, а <code>alembic/env.py</code> теперь намеренно завершается с объяснением вместо запуска — ловушка превращена в сообщение об ошибке. Файлы ревизий остались историей. Строка <code>alembic_version</code> в базе никем не читается и фиксирует, где миграции остановились.</p>
-          <p>Новое изменение схемы добавляется в <code>init_db.py</code> и обязано быть безопасным при повторном запуске: он выполняется при каждом старте backend.</p>
-          <p class="src">backend/init_db.py · backend/alembic/env.py · README.md</p>
-        </div>
-      </div>
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d db
+docker compose -f docker-compose.yml -f docker-compose.prod.yml ps</pre>
+    <p>Когда <code>db</code> станет <code>healthy</code>:</p>
+    <pre>docker compose cp migration/webmanga.dump db:/tmp/webmanga.dump
+docker compose exec -T db pg_restore \
+  -U webmanga -d webmanga \
+  --clean --if-exists --no-owner --no-acl \
+  /tmp/webmanga.dump
 
-      <div class="item warn">
-        <span class="id">6.2</span>
-        <div class="body">
-          <h3>Бэкапы и том nyora_cache <span class="chip warn">важно</span></h3>
-          <p>Ежедневный <code>pg_dump</code> наружу с хоста. Отдельно: том <code>nyora_cache</code> хранит ключ, которым подписываются токены страниц. Потеря тома не ломает данные, но мгновенно обнуляет все открытые у читателей главы — учитывать при переносе на другой сервер.</p>
-        </div>
-      </div>
-
-      <div class="item later">
-        <span class="id">6.3</span>
-        <div class="body">
-          <h3>Один воркер uvicorn <span class="chip later">потом</span></h3>
-          <p><code>uvicorn app.main:app --host 0.0.0.0 --port 8000</code> — один процесс. Код асинхронный, так что это не сразу узкое место, но CPU-нагрузка вроде разбора большого каталога блокирует всё. Когда упрётесь — <code>--workers</code> по числу ядер.</p>
-        </div>
-      </div>
-
-      <div class="item later">
-        <span class="id">6.4</span>
-        <div class="body">
-          <h3>Healthcheck и restart policy <span class="chip later">потом</span></h3>
-          <p>У <code>db</code> и <code>redis</code> healthcheck есть, у <code>backend</code>, <code>frontend</code> и <code>nginx</code> — нет, хотя <code>/api/health</code> в backend существует. И <code>restart: unless-stopped</code> сейчас стоит только у <code>nyora-bridge</code>: после перезагрузки сервера поднимется один мост.</p>
-        </div>
-      </div>
-
-      <div class="item later">
-        <span class="id">6.5</span>
-        <div class="body">
-          <h3>Токены в localStorage <span class="chip later">к сведению</span></h3>
-          <p>Access и refresh лежат в <code>localStorage</code>. Это не блокер публикации, но означает, что любой XSS — это кража сессии, а refresh-токен живёт 7 дней. Стоит держать в голове при добавлении пользовательского контента: комментарии в проекте уже есть.</p>
-        </div>
-      </div>
-
-    </div>
+docker compose cp migration/uploads/. backend:/data/uploads
+docker compose cp migration/nyora-cache/. nyora-bridge:/root/.cache/nyora</pre>
+    <pre>docker compose exec -T db psql -U webmanga -d webmanga -c \
+  "SELECT COUNT(*) AS titles FROM titles;"
+docker compose exec -T db psql -U webmanga -d webmanga -c \
+  "SELECT pg_size_pretty(pg_database_size(current_database()));"</pre>
   </section>
 
   <section>
-    <div class="sec-head">
-      <span class="num">07</span>
-      <h2>Итоговый .env</h2>
-      <span class="aside">минимум для боевого сервера</span>
-    </div>
+    <div class="head"><span class="num">07</span><h2>Выпустить TLS и запустить сайт</h2><span class="aside">Let's Encrypt</span></div>
+    <p>Production nginx не стартует без сертификата. Пока порт 80 свободен:</p>
+    <pre>cd /opt/mangalibre
+mkdir -p certbot/conf certbot/www
 
-    <pre><span class="c"># --- секреты: сгенерировать на сервере, в git не класть ---</span>
-SECRET_KEY=&lt;openssl rand -hex 32&gt;
-POSTGRES_PASSWORD=&lt;случайный&gt;
-DATABASE_URL=postgresql+asyncpg://webmanga:&lt;тот же пароль&gt;@db:5432/webmanga
+docker run --rm -p 80:80 \
+  -v "$PWD/certbot/conf:/etc/letsencrypt" \
+  certbot/certbot certonly --standalone \
+  -d example.ru -d www.example.ru \
+  --email legal@example.ru --agree-tos --no-eff-email</pre>
+    <pre>docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+  up -d --build
 
-<span class="c"># --- домен ---</span>
-CORS_ORIGINS=["https://example.org"]
-NYORA_IMAGE_PUBLIC_URL=https://example.org/api/nyora
-NEXT_PUBLIC_API_URL=https://example.org   <span class="c"># build arg, не runtime</span>
-
-<span class="c"># --- без изменений ---</span>
-REDIS_URL=redis://redis:6379
-DEBUG=False
-NYORA_SOURCES=["parser:WEEBCENTRAL@en","parser:MANGAFREAK@en","parser:MANGABALL_EN@en","parser:ASURASCANS@en"]</pre>
-
-    <div class="note">
-      <div class="t">Проверка после деплоя, в этом порядке</div>
-      <p><b>1.</b> Открыть главную по https — значит, живы nginx, TLS и SSR. <b>2.</b> Войти в аккаунт — значит, браузерный бандл нашёл API, то есть шаг 2.1 сделан правильно. <b>3.</b> Открыть главу из источника Nyora — значит, <code>NYORA_IMAGE_PUBLIC_URL</code> указывает куда надо. Третий пункт ловит ошибку, которую первые два не видят.</p>
-      <p><b>4.</b> Открыть страницу импортированного тайтла — того, у которого <code>mangadex_id</code> начинается с <code>local:</code>. Таких 4107, и их обложки идут не через MangaDex, а через ваш API. Главная этого не проверяет: там почти всё — обложки MangaDex, и каталог выглядит целым, даже если эти 4107 сломаны (см. 5.4). Быстрый способ найти такой тайтл:</p>
-      <pre><span class="c"># вернёт id, который можно открыть как /title/&lt;id&gt;</span>
-docker compose exec db psql -U webmanga -d webmanga -c   "SELECT id FROM titles WHERE mangadex_id LIKE 'local:%' LIMIT 1"</pre>
-    </div>
+docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+  logs --tail=100 backend nginx</pre>
+    <p>Контейнер certbot продлевает сертификат. Nginx нужно перезагружать, чтобы подобрать новый файл:</p>
+    <pre><span class="c"># crontab -e</span>
+20 4 * * * cd /opt/mangalibre &amp;&amp; docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T nginx nginx -s reload</pre>
   </section>
 
-  <div class="foot">
-    Составлено по состоянию репозитория на коммите 1871eab, пункты с отметкой «сделано» дописаны позже, поверх 076416a.<br>
-    Пути и номера строк проверены в коде, а не по памяти; всё помеченное как сделанное проверено на запущенном стеке.
-  </div>
+  <section>
+    <div class="head"><span class="num">08</span><h2>Проверка после запуска</h2><span class="aside">не ограничиваться главной</span></div>
+    <ul class="check"><li><code>https://example.ru</code> открывается без предупреждений TLS.</li><li>HTTP перенаправляет на HTTPS.</li><li>Работают регистрация, вход и обновление страницы после входа.</li><li>Каталог показывает обложки.</li><li>Открываются страницы главы MangaDex.</li><li>Открываются страницы главы Nyora/MWX через ваш домен.</li><li>Сохраняются библиотека и прогресс.</li><li>Загрузка команды попадает в <code>uploads_data</code>.</li><li>Сайт проверен с домашнего и мобильного интернета в РФ.</li></ul>
+    <pre>curl -I https://example.ru
+curl -s https://example.ru/api/health
+docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+docker stats --no-stream
+df -h</pre>
+  </section>
 
-</div>
+  <section>
+    <div class="head"><span class="num">09</span><h2>Бэкапы и обновления</h2><span class="aside">после релиза</span></div>
+    <p>Файловый backup Beget полезен, но сам провайдер предупреждает: он не гарантирует консистентное восстановление базы. Поэтому PostgreSQL обязательно сохранять через <code>pg_dump</code>.</p>
+    <h3>Ежедневный дамп PostgreSQL</h3>
+    <pre>mkdir -p /opt/backups/mangalibre
+nano /usr/local/sbin/backup-mangalibre</pre>
+    <pre>#!/bin/sh
+set -eu
+cd /opt/mangalibre
+stamp=$(date +%Y-%m-%d_%H-%M)
+docker compose exec -T db pg_dump -U webmanga -d webmanga \
+  --format=custom --no-owner --no-acl -f /tmp/webmanga.dump
+docker compose cp db:/tmp/webmanga.dump "/opt/backups/mangalibre/webmanga-$stamp.dump"
+find /opt/backups/mangalibre -type f -name 'webmanga-*.dump' -mtime +14 -delete</pre>
+    <pre>chmod 700 /usr/local/sbin/backup-mangalibre
+crontab -e
+<span class="c"># добавить:</span>
+15 3 * * * /usr/local/sbin/backup-mangalibre</pre>
+    <p>Дополнительно копировать дампы и пользовательские загрузки в Beget S3 либо другое независимое хранилище. Копия на том же VPS не защищает от удаления сервера или потери аккаунта.</p>
+    <h3>Обновление приложения</h3>
+    <pre>cd /opt/mangalibre
+git pull --ff-only
+docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+  up -d --build
+docker compose -f docker-compose.yml -f docker-compose.prod.yml ps</pre>
+    <p>Перед крупным обновлением сделать ручной dump. Не использовать <code>docker compose down -v</code>: ключ <code>-v</code> удалит volumes базы и загруженных глав.</p>
+  </section>
+
+  <section>
+    <div class="head"><span class="num">10</span><h2>Когда увеличивать VPS</h2><span class="aside">наблюдать первую неделю</span></div>
+    <div class="table"><table><thead><tr><th>Симптом</th><th>Действие</th></tr></thead><tbody><tr><td>Память стабильно выше 80%, рестарты/OOM</td><td>Увеличить RAM до 6–8 ГБ.</td></tr><tr><td>CPU долго выше 80%, API отвечает медленно</td><td>Перейти на 4 vCPU / 6 ГБ.</td></tr><tr><td>Диск заполнен на 70–75%</td><td>Расширить диск; загрузки команд вынести в S3.</td></tr><tr><td>Обложки заняли кеш nginx</td><td>Нормально: кеш ограничен 2 ГБ и удаляется без потери данных.</td></tr></tbody></table></div>
+  </section>
+
+  <footer>Проверено по текущим <code>docker-compose.yml</code>, <code>docker-compose.prod.yml</code>, <code>.env.example</code> и nginx-конфигурации репозитория.<br>Источники: <a href="https://beget.com/ru/hosting/virtual">виртуальный хостинг Beget</a> · <a href="https://beget.com/ru/vps">VPS и тарифы</a> · <a href="https://beget.com/ru/kb/manual/ipv4-kupit-v-oblake">публичный IPv4</a> · <a href="https://beget.com/ru/kb/manual/rezervnoe-kopirovanie-vps">backup VPS</a>.</footer>
+</main></body></html>
