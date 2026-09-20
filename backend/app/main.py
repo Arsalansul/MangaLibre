@@ -251,21 +251,20 @@ async def lifespan(app: FastAPI):
             # a daily one never ran on a box restarted more often than daily.
             next_run_time=datetime.now(timezone.utc),
         )
-    scheduler.add_job(
-        sync_mwx_catalog_job,
-        "interval",
-        minutes=MWX_CATALOG_INTERVAL_MINUTES,
-        id="mwx_catalog_sync",
-        next_run_time=datetime.now(timezone.utc) + timedelta(minutes=5),
-    )
-    scheduler.add_job(
-        sync_mwx_catalog_metadata_job,
-        "interval",
-        minutes=5,
-        id="mwx_catalog_metadata_sync",
-        next_run_time=datetime.now(timezone.utc) + timedelta(minutes=1),
-    )
-    if not settings.PAUSE_BACKGROUND_SYNC:
+        scheduler.add_job(
+            sync_mwx_catalog_job,
+            "interval",
+            minutes=MWX_CATALOG_INTERVAL_MINUTES,
+            id="mwx_catalog_sync",
+            next_run_time=datetime.now(timezone.utc) + timedelta(minutes=5),
+        )
+        scheduler.add_job(
+            sync_mwx_catalog_metadata_job,
+            "interval",
+            minutes=5,
+            id="mwx_catalog_metadata_sync",
+            next_run_time=datetime.now(timezone.utc) + timedelta(minutes=1),
+        )
         scheduler.add_job(
             sync_mwx_metadata_job,
             "interval",
@@ -273,6 +272,8 @@ async def lifespan(app: FastAPI):
             id="mwx_metadata_sync",
             next_run_time=datetime.now(timezone.utc) + timedelta(minutes=10),
         )
+    else:
+        logger.info("Background scheduler is paused; no recurring jobs were registered")
     scheduler.start()
 
     try:

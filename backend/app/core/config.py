@@ -90,7 +90,8 @@ class Settings(BaseSettings):
     # while avoiding duplicate upstream traffic when MWX owns the same site.
     EXTRA_PROVIDER_SYNC_EXCLUDED_KEYS: list[str] = ["nyora-weebcentral"]
     EXTRA_PROVIDER_SYNC_INTERVAL_HOURS: int = 24
-    # Temporary maintenance mode: keep only the MWX catalogue importer alive.
+    # Temporary maintenance mode: register no recurring background jobs.
+    # On-demand title/chapter refreshes and manual scripts remain available.
     PAUSE_BACKGROUND_SYNC: bool = False
 
     # MWX concurrency. Two queues per source, because for 14 of the 17 sources
