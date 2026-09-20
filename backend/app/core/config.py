@@ -52,10 +52,18 @@ class Settings(BaseSettings):
     # this site does not control. Off makes covers somebody else's traffic.
     PROXY_MANGADEX_COVERS: bool = True
     MANGADEX_CACHE_TTL: int = 3600  # 1 hour
+    # Chapter pages are relayed through /api/mangadex/images/ rather than
+    # fetched by the browser from an At-Home node, so a reader's address bar
+    # and a reader's Network tab both show this site and nothing else.
+    # Concurrency is the process-wide ceiling on fetches in flight; unlike MWX
+    # this is one upstream operator with a real CDN, so it is not split per
+    # source and the number can be generous.
+    MANGADEX_IMAGE_CONCURRENCY: int = 12
+    MANGADEX_IMAGE_MAX_BYTES: int = 20 * 1024 * 1024
     # How long the page list of one chapter is reused (app/services/page_cache.py).
-    # Bounded from above by the shortest-lived link a source puts in that list --
-    # a MangaDex At-Home base URL, good for about fifteen minutes -- so a cached
-    # list cannot outlive the URLs it holds.
+    # No longer bounded by the shortest-lived link in the list: every provider
+    # now stores paths on this API, and the ephemeral part of a MangaDex page
+    # URL -- the At-Home node -- is looked up per request behind that path.
     PAGE_LIST_CACHE_TTL: int = 600  # 10 minutes
     # How long a filtered catalogue total is reused. Counting a genre filter
     # walks the join table, and an infinite scroll asks for the same total
@@ -76,6 +84,10 @@ class Settings(BaseSettings):
     # the public origin ("https://example.org/api/nyora") when deploying.
     NYORA_IMAGE_PUBLIC_URL: str = "http://localhost:8000/api/nyora"
     NYORA_BRIDGE_TIMEOUT_SECONDS: float = 30.0
+    # Page relays in flight towards the bridge. It had no ceiling at all: a
+    # reader opening a long chapter could put one connection per page on a
+    # service whose whole job is running parsers.
+    NYORA_IMAGE_CONCURRENCY: int = 16
     # Dedicated MangaBuff service account. Adult chapter routes return a
     # disguised 404 to anonymous clients, so these credentials remain on the
     # backend and are never exposed through an API response.
@@ -118,6 +130,12 @@ class Settings(BaseSettings):
     # comfortably above MWX_IMAGE_CONCURRENCY: source HTML fetches and chapter
     # uploads share this pool, and at parity a busy reader starves both.
     BLOCKING_THREAD_POOL_SIZE: int = 48
+    # Origin for the image URLs handed to readers. Empty means relative --
+    # the right answer while images are served from the site the reader is
+    # already on, and the reason a cached page list cannot leak one deploy's
+    # hostname into another's. Set it to move page images behind a separate
+    # host or CDN ("https://img.example.org") without touching a provider.
+    IMAGE_PUBLIC_ORIGIN: str = ""
 
     # Database connections. SQLAlchemy's own defaults are 5 plus 10 overflow
     # with a 30-second wait, which is a cliff rather than a slope: the

@@ -1,11 +1,9 @@
 """Image proxy for enabled MWX providers only, with source-bound signed URLs."""
 import asyncio
 import logging
-from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import Response
 from jose import JWTError, jwt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,7 +14,8 @@ from app.database.session import get_db
 from app.models.models import SourceTitleMapping
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.mwx import MwxChapterProvider
-from app.services.mwx_transport import normalize_public_url
+from app.services.image_proxy import ImagePolicy, image_budget, image_response
+from app.services.mwx_transport import MAX_IMAGE_BYTES, normalize_public_url
 
 router = APIRouter()
 # Process-wide ceiling on third-party image traffic. The fetch itself is async
@@ -26,18 +25,34 @@ router = APIRouter()
 _image_slots = asyncio.Semaphore(get_settings().MWX_IMAGE_CONCURRENCY)
 logger = logging.getLogger(__name__)
 
+# These two routes keep buffering rather than streaming, unlike every other
+# image this site relays. Eighteen scraped third-party hosts is a different
+# trust question from MangaDex's own CDN or this site's own bridge: the body
+# is re-decoded with Pillow and the served Content-Type comes from the
+# decoder, so a source cannot make this origin hand a browser a document it
+# labelled as an image. That costs one image of memory per slot, which is
+# what MWX_IMAGE_CONCURRENCY exists to bound. Only the transfer differs --
+# the budget, the response headers and the error vocabulary are shared.
+#
+# max_bytes is stated here for the record and enforced by fetch_public_async
+# against the same constant; the streaming path is the one that reads it off
+# the policy.
+_IMAGE_POLICY = ImagePolicy(
+    name="mwx-page", max_bytes=MAX_IMAGE_BYTES, cache_control="private, max-age=300"
+)
+_COVER_POLICY = ImagePolicy(
+    name="mwx-cover", max_bytes=MAX_IMAGE_BYTES, cache_control="public, max-age=3600"
+)
 
-@asynccontextmanager
-async def _image_budget(provider):
+
+def _image_budget(provider):
     """Per-source first, process-wide second -- the order is the point.
 
     The other way round, a task queued behind a popular source's own limit sat
     on a process-wide slot while it waited, so one busy source could hold every
     slot and no other source got served at all.
     """
-    async with provider.limits.image_slots:
-        async with _image_slots:
-            yield
+    return image_budget(provider.limits.image_slots, _image_slots)
 
 
 async def _fetch_image(provider, url: str, chapter: str):
@@ -81,8 +96,7 @@ async def mwx_image(token: str):
         logger.warning("MWX image proxy failed for source=%s host=%s", provider.key,
                        httpx.URL(url).host, exc_info=True)
         raise HTTPException(502, "Source image is unavailable") from exc
-    return Response(content, media_type=media_type,
-                    headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"})
+    return image_response(content, media_type, _IMAGE_POLICY)
 
 
 @router.get("/covers/{title_id}")
@@ -126,7 +140,4 @@ async def mwx_cover(title_id: int, db: AsyncSession = Depends(get_db)):
         raise HTTPException(404, "Cover is unavailable") from exc
     except (httpx.HTTPError, ValueError, OSError, KeyError, LookupError) as exc:
         raise HTTPException(502, "Source cover is unavailable") from exc
-    return Response(content, media_type=media_type, headers={
-        "Cache-Control": "public, max-age=3600",
-        "X-Content-Type-Options": "nosniff",
-    })
+    return image_response(content, media_type, _COVER_POLICY)
