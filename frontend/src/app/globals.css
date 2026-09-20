@@ -139,12 +139,15 @@
     color: #fff8ec;
   }
 
-  /* 44px tall, not 32: the row is the full height of the header anyway, so
-     the vertical half of a thumb-sized target costs nothing. The width
-     stays at icon+px-2 because at 375px the brand mark and four of these
-     already fill the bar. */
+  /* A full 44x44 square, the documented thumb minimum. The width is
+     affordable now that the phone bar carries three icons rather than
+     four -- teams, admin and logout all sit in the burger -- and it
+     costs nothing from sm up, where these grow a label and are wider
+     than the minimum anyway. 3*44 + 2*8 of gap = 148px, against 375
+     minus 16px padding, a 123px brand mark and the 20px that separates
+     them: 52px to spare. */
   .header-action {
-    @apply flex min-h-11 items-center gap-2 px-2 py-2 text-sm text-[#c8c5b8] hover:text-[#fff8ec];
+    @apply flex min-h-11 min-w-11 items-center justify-center gap-2 px-2 py-2 text-sm text-[#c8c5b8] hover:text-[#fff8ec];
   }
 
   .language-select {
@@ -190,8 +193,14 @@
   width: min(100% - 2rem, 1540px);
   margin-inline: auto;
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(220px, 1fr) minmax(220px, .8fr);
-  gap: 3rem;
+  /* `minmax(0, ...)`, not a 220px floor. Three 220px tracks and two 3rem
+     gaps need 756px of container; a 768px screen gives this one 736px,
+     so between the 760px breakpoint below and roughly 790px the last
+     column used to hang off the right edge and the whole page scrolled
+     sideways. A track that can yield cannot do that at any width, and
+     the gap narrows with the viewport for the same reason. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .8fr);
+  gap: clamp(1.5rem, 3.5vw, 3rem);
   padding-block: 3rem;
 }
 
@@ -215,6 +224,9 @@
 
 .site-footer a:not(.brand-mark):hover { color: var(--link); }
 .site-footer__contact span { margin-top: 0; }
+/* The contact address is one unbreakable token and comes from an env var,
+   so a longer one than the default must wrap rather than widen the track. */
+.site-footer__contact a { overflow-wrap: anywhere; }
 .site-footer__contact small { margin-top: auto; }
 
 .legal-page {

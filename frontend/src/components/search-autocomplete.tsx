@@ -153,7 +153,7 @@ export function SearchAutocomplete({
           id={listboxId}
           role="listbox"
           aria-label={t("searchSuggestions")}
-          className="absolute left-0 right-0 top-full z-50 mt-1 overflow-hidden rounded-md border border-border bg-background shadow-lg"
+          className="absolute left-0 right-0 top-full z-50 mt-1 overflow-hidden rounded-[2px] border border-border bg-background shadow-lg"
         >
           {loading ? (
             <p className="px-3 py-3 text-sm text-muted-foreground" role="status">{t("searching")}</p>

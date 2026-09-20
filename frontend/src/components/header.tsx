@@ -211,9 +211,14 @@ export function Header() {
                 <User className="w-4 h-4" />
                 <span className="hidden sm:inline">{user?.username ?? t("profile")}</span>
               </Link>
-              <button onClick={handleLogout} className="header-action" aria-label={t("logout")}>
+              {/* From sm up only. Below that it followed teams and admin into
+                 the burger: the bar has room for three 44px targets and it
+                 spends them on search, profile and the panel itself. It also
+                 stops being a 32px button flush against "Profile", the one
+                 pair on the page where a mis-tap costs the reader a session. */}
+              <button onClick={handleLogout} className="header-action hidden sm:flex" aria-label={t("logout")}>
                 <LogOut className="w-4 h-4" />
-                <span className="hidden sm:inline">{t("logout")}</span>
+                <span>{t("logout")}</span>
               </button>
             </>
           ) : (
@@ -259,6 +264,10 @@ export function Header() {
         <div id="mobile-navigation" className="mobile-navigation lg:hidden">
           <nav aria-label={t("mobileNavigation")}>
             <Link href="/catalog" onClick={() => setMobileOpen(false)}>{t("catalog")}</Link>
+            {/* Same three entries as the lg nav above, in the same order --
+                this one was missing, so the phone had no route to the
+                ranking at all. */}
+            <Link href="/catalog?sort=rating" onClick={() => setMobileOpen(false)}>{t("popular")}</Link>
             <Link href="/library" onClick={() => setMobileOpen(false)}><BookOpen className="h-4 w-4" />{t("library")}</Link>
             {/* Below sm the action cluster is already four icons wide, so the
                 team entry lives here instead — flat rows, since a nested menu
@@ -296,6 +305,18 @@ export function Header() {
               ))}
             </select>
           </label>
+          {/* Last, under a rule, because it is the one row here that ends a
+              session rather than opening a page. `handleLogout` pushes to /,
+              which closes nothing when the reader is already there. */}
+          {isAuthenticated && (
+            <button
+              type="button"
+              onClick={() => { setMobileOpen(false); handleLogout(); }}
+              className="mt-3 flex min-h-11 w-full items-center gap-2 border-t border-border px-2 pt-3 text-sm text-foreground sm:hidden"
+            >
+              <LogOut className="h-4 w-4" />{t("logout")}
+            </button>
+          )}
         </div>
       )}
     </header>
