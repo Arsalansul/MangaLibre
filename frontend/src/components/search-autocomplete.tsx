@@ -20,6 +20,10 @@ interface SearchAutocompleteProps {
   className?: string;
   inputClassName?: string;
   placeholder?: string;
+  /** The phone opens this field from a button, so the caret belongs in it
+   *  already -- otherwise reaching search costs a tap on the button and a
+   *  second one on the field it just revealed. */
+  autoFocus?: boolean;
 }
 
 export function SearchAutocomplete({
@@ -31,6 +35,7 @@ export function SearchAutocomplete({
   className = "",
   inputClassName = "",
   placeholder,
+  autoFocus = false,
 }: SearchAutocompleteProps) {
   const { t } = useTranslations();
   const listboxId = useId();
@@ -109,6 +114,9 @@ export function SearchAutocomplete({
         aria-controls={listboxId}
         aria-activedescendant={activeIndex >= 0 ? `${listboxId}-${activeIndex}` : undefined}
         autoComplete="off"
+        // eslint-disable-next-line jsx-a11y/no-autofocus -- only ever set by a
+        // control whose sole purpose is to reveal this field.
+        autoFocus={autoFocus}
         placeholder={placeholder ?? t("searchPlaceholder")}
         className={inputClassName}
         value={value}

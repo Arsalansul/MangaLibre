@@ -139,8 +139,12 @@
     color: #fff8ec;
   }
 
+  /* 44px tall, not 32: the row is the full height of the header anyway, so
+     the vertical half of a thumb-sized target costs nothing. The width
+     stays at icon+px-2 because at 375px the brand mark and four of these
+     already fill the bar. */
   .header-action {
-    @apply flex items-center gap-2 px-2 py-2 text-sm text-[#c8c5b8] hover:text-[#fff8ec];
+    @apply flex min-h-11 items-center gap-2 px-2 py-2 text-sm text-[#c8c5b8] hover:text-[#fff8ec];
   }
 
   .language-select {

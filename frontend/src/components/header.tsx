@@ -4,10 +4,18 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { Menu, User, BookOpen, LogOut, Database, Users } from "lucide-react";
+import { Menu, Search, User, BookOpen, LogOut, Database, Users } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { SearchAutocomplete } from "@/components/search-autocomplete";
 import { UI_LOCALE_LABELS, useTranslations, useUiLocale, type UiLocale } from "@/stores/ui-locale";
+
+// Listed twice below -- as a dropdown from sm up, as flat rows in the burger
+// under it -- so the two copies cannot drift apart.
+const ADMIN_LINKS = [
+  { href: "/admin/sources", label: "Источники глав" },
+  { href: "/admin/ambiguous", label: "Спорные тайтлы MWX" },
+  { href: "/admin/teams", label: "Команды переводчиков" },
+];
 
 export function Header() {
   const router = useRouter();
@@ -17,6 +25,10 @@ export function Header() {
   const { setLocale, load: loadUiLocale } = useUiLocale();
   const [query, setQuery] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
+  // Only below sm, where the inline form above is hidden. It and the burger
+  // are the same kind of row under the same sticky header, so they take
+  // turns rather than stacking into 200px of chrome.
+  const [searchOpen, setSearchOpen] = useState(false);
   // Membership, not a flag on the user, is what makes someone a team user, so
   // the entry point simply follows the list `/api/users/me` returns.
   const teams = user?.teams ?? [];
@@ -31,13 +43,34 @@ export function Header() {
   useEffect(() => {
     const currentQuery = new URLSearchParams(window.location.search).get("q") ?? "";
     setQuery(pathname === "/search" ? currentQuery : "");
+    setSearchOpen(false);
+    setMobileOpen(false);
   }, [pathname]);
+
+  // Every way out of the field closes the phone row behind it -- landing on
+  // the results with the search bar still covering them is the one thing a
+  // reader never wants. Closing a row that was never open is a no-op, so
+  // the desktop form shares these.
+  const goToSearch = (value: string) => {
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    setSearchOpen(false);
+    router.push(`/search?q=${encodeURIComponent(trimmed)}`);
+  };
+
+  const goToTitle = (id: number) => {
+    setSearchOpen(false);
+    router.push(`/title/${id}`);
+  };
+
+  const goToAdvancedSearch = (value: string) => {
+    setSearchOpen(false);
+    router.push(`/search?q=${encodeURIComponent(value)}&external=1`);
+  };
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    if (query.trim()) {
-      router.push(`/search?q=${encodeURIComponent(query.trim())}`);
-    }
+    goToSearch(query);
   };
 
   const handleLogout = () => {
@@ -72,15 +105,30 @@ export function Header() {
           <SearchAutocomplete
             value={query}
             onChange={setQuery}
-            onSubmit={(value) => router.push(`/search?q=${encodeURIComponent(value)}`)}
-            onSelect={(title) => router.push(`/title/${title.id}`)}
-            onAdvancedSearch={(value) => router.push(`/search?q=${encodeURIComponent(value)}&external=1`)}
+            onSubmit={goToSearch}
+            onSelect={(title) => goToTitle(title.id)}
+            onAdvancedSearch={goToAdvancedSearch}
             inputClassName="input w-full pl-9 pr-3 py-2 text-sm"
           />
         </form>
 
         {/* Actions */}
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+          {/* Below sm the form above is hidden, and this is the only way into a
+              catalogue of a hundred thousand titles. It opens a row under the
+              header instead of widening this cluster: at 375px the bar is the
+              brand mark plus three or four of these already, and the field
+              itself needs the full width to be worth typing into. */}
+          <button
+            type="button"
+            className="header-action sm:hidden"
+            onClick={() => { setMobileOpen(false); setSearchOpen((open) => !open); }}
+            aria-expanded={searchOpen}
+            aria-controls="mobile-search"
+            aria-label={searchOpen ? t("closeSearch") : t("openSearch")}
+          >
+            <Search className="w-5 h-5" />
+          </button>
           <label className="language-select hidden xl:flex">
             <span>{t("language")}</span>
             <select
@@ -97,7 +145,7 @@ export function Header() {
             <>
               {user?.is_admin && (
                 <DropdownMenu.Root>
-                  <DropdownMenu.Trigger className="header-action" aria-label="Администрирование">
+                  <DropdownMenu.Trigger className="header-action hidden sm:flex" aria-label="Администрирование">
                     <Database className="w-4 h-4" />
                     <span className="hidden 2xl:inline">Админка</span>
                   </DropdownMenu.Trigger>
@@ -108,11 +156,7 @@ export function Header() {
                       className="z-50 min-w-[13rem] border border-border bg-card py-1"
                       style={{ borderRadius: 2 }}
                     >
-                      {[
-                        { href: "/admin/sources", label: "Источники глав" },
-                        { href: "/admin/ambiguous", label: "Спорные тайтлы MWX" },
-                        { href: "/admin/teams", label: "Команды переводчиков" },
-                      ].map((item) => (
+                      {ADMIN_LINKS.map((item) => (
                         <DropdownMenu.Item key={item.href} asChild>
                           <Link
                             href={item.href}
@@ -180,7 +224,7 @@ export function Header() {
           )}
           <button
             className="header-action lg:hidden"
-            onClick={() => setMobileOpen((open) => !open)}
+            onClick={() => { setSearchOpen(false); setMobileOpen((open) => !open); }}
             aria-expanded={mobileOpen}
             aria-controls="mobile-navigation"
             aria-label={mobileOpen ? t("closeMenu") : t("openMenu")}
@@ -189,6 +233,28 @@ export function Header() {
           </button>
         </div>
       </div>
+      {/* A row inside the sticky header, the same shape as the burger panel
+          under it, so the autocomplete's `absolute top-full` list drops
+          straight from the field and over the page. The 16px type is not a
+          style choice: below that, iOS Safari zooms the whole document the
+          moment the field takes focus, and the header is left half off the
+          screen. Nothing closes the row on blur -- a stray tap must not throw
+          away a half-typed query, and the list already closes on its own. */}
+      {searchOpen && (
+        <div id="mobile-search" className="border-t border-border bg-[#0c120f] px-4 py-2 sm:hidden">
+          <form onSubmit={handleSearch}>
+            <SearchAutocomplete
+              autoFocus
+              value={query}
+              onChange={setQuery}
+              onSubmit={goToSearch}
+              onSelect={(title) => goToTitle(title.id)}
+              onAdvancedSearch={goToAdvancedSearch}
+              inputClassName="input h-11 w-full pl-9 pr-3 text-base"
+            />
+          </form>
+        </div>
+      )}
       {mobileOpen && (
         <div id="mobile-navigation" className="mobile-navigation lg:hidden">
           <nav aria-label={t("mobileNavigation")}>
@@ -205,6 +271,18 @@ export function Header() {
                 {teams.map((team) => (
                   <Link key={team.slug} href={`/team/${team.slug}/uploads`} onClick={() => setMobileOpen(false)}>
                     <Users className="h-4 w-4" />{team.name}
+                  </Link>
+                ))}
+              </div>
+            )}
+            {/* And the admin entry follows it down here for the same reason,
+                now that the phone bar has spent a slot on search. */}
+            {user?.is_admin && (
+              <div className="grid gap-1 sm:hidden">
+                <p className="px-2 pt-2 text-xs uppercase tracking-[0.08em] text-muted-foreground">Админка</p>
+                {ADMIN_LINKS.map((item) => (
+                  <Link key={item.href} href={item.href} onClick={() => setMobileOpen(false)}>
+                    <Database className="h-4 w-4" />{item.label}
                   </Link>
                 ))}
               </div>
