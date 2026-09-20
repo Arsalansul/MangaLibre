@@ -439,6 +439,12 @@ class MwxChapterProvider:
                         continue
                     if previous_corrected and not corrected:
                         continue
+                    # Manga Geko also republishes old chapters without a
+                    # `fixed` marker. Its feed is newest-first, so the first
+                    # row is the current release and the later row is its
+                    # obsolete duplicate. One such re-upload must not stop
+                    # every chapter on the title from refreshing.
+                    continue
                 # MangaPoisk occasionally repeats a normal chapter under an
                 # incorrect volume. Weeb Central prepends newer editions of a
                 # few chapters before its complete feed. Both lists are

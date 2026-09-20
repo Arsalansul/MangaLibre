@@ -237,6 +237,27 @@ def test_mangarawclub_prefers_corrected_duplicate_in_any_order(rows, expected):
     assert chapters[0].source_id.endswith(f"/{expected}/")
 
 
+def test_mangarawclub_keeps_newest_unmarked_duplicate():
+    provider = MwxChapterProvider({
+        "parser": "mangarawclub", "name": "Manga Geko", "language": "en",
+        "html_hosts": ["www.mgeko.cc"], "image_hosts": ["images.test"],
+        "cover_hosts": ["images.test"], "enabled": True,
+    })
+    chapters = provider.chapters_from_metadata({"chapters": [
+        {
+            "link": "https://www.mgeko.cc/reader/en/dr-frost-chapter-202-eng-li/",
+            "title": "Chapters 202 eng li",
+        },
+        {
+            "link": "https://www.mgeko.cc/reader/en/dr-frost-chapter-202-en-eng-li/",
+            "title": "Chapters 202.EN eng li",
+        },
+    ]})
+
+    assert len(chapters) == 1
+    assert chapters[0].source_id.endswith("/dr-frost-chapter-202-eng-li/")
+
+
 def test_unknown_number_and_duplicate_numbers_fail_closed():
     with pytest.raises(ParserError):
         chapter_number({"title": "Extra", "link": "https://example.org/opaque"})
