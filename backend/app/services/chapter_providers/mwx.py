@@ -14,7 +14,7 @@ import httpx
 from jose import jwt
 
 from app.core.config import get_settings
-from app.services.chapter_providers.base import ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter, SourceLimits, SourceTitleCandidate
+from app.services.chapter_providers.base import CatalogMetadata, ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter, SourceLimits, SourceTitleCandidate
 from app.services.mwx_transport import (
     HostAllowList, SourceImageClient, fetch_public, fetch_public_async, normalize_public_url,
     source_headers,
@@ -382,6 +382,22 @@ class MwxChapterProvider:
                 asyncio.to_thread(self._run, "manga", url, include_chapters=include_chapters),
                 timeout=MWX_OPERATION_TIMEOUT_SECONDS,
             )
+
+    async def catalog_metadata(self, source_title_id):
+        # Imported here and not at module scope because `mwx_metadata` imports
+        # this class to recognise its own providers, and the snapshot builder
+        # reaches into `self.language` and `self.spec`.
+        from app.services.mwx_metadata import metadata_snapshot
+
+        metadata = await self.get_metadata(source_title_id, include_chapters=False)
+        # The parser's normalized `link`, not the URL we asked with: the two
+        # differ for a source that redirects, and the mapping has to be keyed
+        # by the one `get_chapters` will be handed back later.
+        return CatalogMetadata(
+            source_title_id=metadata["link"],
+            snapshot=metadata_snapshot(self, metadata),
+            raw=metadata,
+        )
 
     def _rating(self, url):
         engine = MwxEngine(self.parser, hosts=self.html_hosts)

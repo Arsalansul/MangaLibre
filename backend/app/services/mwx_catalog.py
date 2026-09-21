@@ -10,6 +10,7 @@ from sqlalchemy.orm import selectinload
 from app.models.models import MwxCatalogCandidate, MwxCatalogCursor, SourceTitleMapping, Title, TitleGenre
 from app.services.authors import author_keys, link_authors
 from app.services.chapter_providers import chapter_provider_registry
+from app.services.chapter_providers.base import CatalogMetadataProvider
 from app.services.chapter_providers.mwx import MwxChapterProvider, plain
 from app.services.genres import resolve_genre_id
 from app.services.mwx_metadata import cover_proxy_url, enforce_source_age_rating, metadata_snapshot
@@ -25,6 +26,16 @@ from app.vendor.mwx.engine import EmptyCatalogPage
 # the entire import.
 METADATA_FETCH_CONCURRENCY = 12
 METADATA_SOURCE_DELAY_SECONDS = 1
+
+
+class UnsupportedSource(LookupError):
+    """This source can report chapters but cannot describe a whole title.
+
+    Distinct from a fetch that failed, because the verdict is a property of the
+    build rather than of the site: retrying it three times and then filing it
+    under `failed` buries real failures under rows nothing was ever going to
+    import.
+    """
 
 
 def database_text(value: object | None) -> str | None:
@@ -158,14 +169,19 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
         return names, author_index_for(titles), {title.id: title for title in titles}
 
     name_index, authors_by_title, titles_by_id = await load_title_indexes()
-    report = {"created": 0, "mapped_existing": 0, "ambiguous": 0, "failed": 0, "auto_accepted": 0}
+    report = {"created": 0, "mapped_existing": 0, "ambiguous": 0, "failed": 0,
+              "auto_accepted": 0, "skipped": 0}
 
     async def fetch(candidate):
         candidate_id, source_key, source_title_id = candidate
         try:
             provider = chapter_provider_registry.get(source_key)
-            metadata = await provider.get_metadata(source_title_id, include_chapters=False)
-            return candidate_id, metadata_snapshot(provider, metadata), metadata["link"], None
+            if not isinstance(provider, CatalogMetadataProvider):
+                raise UnsupportedSource(
+                    f"{source_key} reports chapters but not whole titles"
+                )
+            found = await provider.catalog_metadata(source_title_id)
+            return candidate_id, found.snapshot, found.source_title_id, None
         except Exception as exc:  # recorded against this candidate below
             return candidate_id, None, None, exc
 
@@ -241,6 +257,14 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                     TitleGenre.title_id == title.id, TitleGenre.genre_id == genre_id))
                 if exists is None:
                     db.add(TitleGenre(title_id=title.id, genre_id=genre_id))
+            await db.commit()
+        except UnsupportedSource as exc:
+            # Not a failure and not worth three attempts: the answer will be
+            # the same next pass and the pass after that. Nothing was written
+            # before this point, so there is nothing to roll back either.
+            skipped = await db.get(MwxCatalogCandidate, candidate_id)
+            skipped.state, skipped.error = "skipped", str(exc)[:1000]
+            report["skipped"] += 1
             await db.commit()
         except Exception as exc:
             await db.rollback()

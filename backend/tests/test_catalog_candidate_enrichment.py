@@ -1,0 +1,136 @@
+"""How the candidate queue treats a source depending on what it can answer.
+
+The queue is about to hold rows from sources other than MWX, so the question
+"may this source describe a whole title?" stops being rhetorical. It is asked
+of the provider object, not of the key, which is what these tests pin.
+"""
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
+
+from app.models.models import Base, MwxCatalogCandidate, SourceTitleMapping, Title
+from app.services import mwx_catalog
+from app.services.chapter_providers.base import CatalogMetadata
+from app.services.mwx_catalog import enrich_mwx_metadata
+
+
+class _Describing:
+    """A source that can answer for a whole title."""
+
+    key = "mwx-example"
+    name = "Example"
+
+    def __init__(self, snapshot):
+        self.snapshot = snapshot
+        self.asked = []
+
+    async def catalog_metadata(self, source_title_id):
+        self.asked.append(source_title_id)
+        return CatalogMetadata(
+            source_title_id=source_title_id, snapshot=self.snapshot, raw={},
+        )
+
+
+class _ChaptersOnly:
+    """A source that reports chapters and nothing else -- Nyora today."""
+
+    key = "nyora-example"
+    name = "Example"
+
+    async def get_chapters(self, source_title_id, *, languages, limit=100, offset=0):
+        raise AssertionError("enrichment must not ask a source for chapters")
+
+
+def _snapshot(title):
+    return {
+        "title": title, "language": "en", "localized_title": title,
+        "alt_titles": [title], "description": None, "cover_image": None,
+        "status": None, "is_adult": False, "genres": [], "authors": [],
+    }
+
+
+async def _factory():
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    return engine, async_sessionmaker(engine, expire_on_commit=False)
+
+
+@pytest.mark.asyncio
+async def test_a_source_that_only_reports_chapters_is_skipped_not_retried(monkeypatch):
+    """Three attempts would all get the same answer, and bury real failures.
+
+    Before the capability was declared, such a source raised AttributeError
+    somewhere inside the fetch, which the generic handler counted as a failure
+    and rescheduled twice more -- so a source that could never be imported
+    produced three identical entries in the failed pile on every pass.
+    """
+    engine, factory = await _factory()
+    monkeypatch.setattr(
+        mwx_catalog.chapter_provider_registry, "get", lambda key: _ChaptersOnly()
+    )
+    try:
+        async with factory() as db:
+            db.add(MwxCatalogCandidate(
+                source_key="nyora-example", source_title_id="opaque-id",
+                catalog_title="Whatever", state="pending",
+            ))
+            await db.commit()
+
+            report = await enrich_mwx_metadata(db)
+
+            candidate = (await db.execute(
+                select(MwxCatalogCandidate)
+            )).scalar_one()
+        assert report["skipped"] == 1
+        assert report["failed"] == 0
+        assert (candidate.state, candidate.attempts) == ("skipped", 0)
+        assert "whole titles" in candidate.error
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_describing_source_is_asked_through_the_capability(monkeypatch):
+    """The identity the mapping is keyed by comes back from the provider.
+
+    It is deliberately the provider's own answer rather than the URL the
+    candidate was queued with: a source that normalizes or redirects would
+    otherwise be mapped under an address its own chapter lookup rejects.
+    """
+    engine, factory = await _factory()
+    provider = _Describing(_snapshot("Loner Life in Another World"))
+    monkeypatch.setattr(
+        mwx_catalog.chapter_provider_registry, "get", lambda key: provider
+    )
+    try:
+        async with factory() as db:
+            title = Title(
+                mangadex_id="local:existing", title="Loner Life in Another World",
+                alt_titles=["Loner Life in Another World"],
+            )
+            db.add(title)
+            await db.flush()
+            db.add(MwxCatalogCandidate(
+                source_key="mwx-example", source_title_id="https://example.test/a",
+                catalog_title="Loner Life in Another World", state="pending",
+            ))
+            await db.commit()
+            title_id = title.id
+
+            report = await enrich_mwx_metadata(db)
+
+            mapping = (await db.execute(
+                select(SourceTitleMapping)
+            )).scalar_one()
+        assert provider.asked == ["https://example.test/a"]
+        assert report["created"] == 0 and report["failed"] == 0
+        assert (mapping.title_id, mapping.source_key) == (title_id, "mwx-example")
+        assert mapping.source_title_id == "https://example.test/a"
+    finally:
+        await engine.dispose()

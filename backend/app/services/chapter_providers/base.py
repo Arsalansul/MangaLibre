@@ -95,6 +95,40 @@ class ChapterProvider(Protocol):
     async def close(self) -> None: ...
 
 
+@dataclass(frozen=True, slots=True)
+class CatalogMetadata:
+    """One title as the catalogue candidate queue needs to see it.
+
+    `snapshot` stays a plain dict rather than a typed object on purpose: it is
+    persisted verbatim in `source_title_mappings.metadata_snapshot` and a later
+    refresh decides what a source changed by comparing the stored keys field by
+    field. A dataclass here would be a second place the key names live, and the
+    day the two drift every stored row silently looks changed.
+
+    `source_title_id` is what the mapping will be keyed by, so it must be the
+    identifier that source's own `get_chapters` accepts -- a URL for MWX, a
+    bare UUID for MangaDex. `raw` carries the untouched payload for a source
+    that has richer machinery of its own to run afterwards.
+    """
+
+    source_title_id: str
+    snapshot: dict
+    raw: object = None
+
+
+@runtime_checkable
+class CatalogMetadataProvider(Protocol):
+    """A source the candidate queue can build a whole title from.
+
+    Declaring it is what separates a source that may create a title from one
+    that may only be matched against titles that already exist. Nyora is the
+    second kind today: the bridge reports covers as loopback URLs into its own
+    helper process, so a title created from one would have no cover at all.
+    """
+
+    async def catalog_metadata(self, source_title_id: str) -> CatalogMetadata: ...
+
+
 @runtime_checkable
 class TitleSearchProvider(Protocol):
     async def search_titles(self, query: str, *, page: int = 1) -> tuple[SourceTitleCandidate, ...]: ...
