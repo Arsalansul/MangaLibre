@@ -149,6 +149,29 @@ class NyoraChapterProvider:
         """
         return await self._candidates("/popular", page=page)
 
+    async def list_latest(self, *, page: int = 1) -> tuple[SourceTitleCandidate, ...]:
+        """What the source just published, as opposed to what it carries.
+
+        A separate method rather than a flag on `list_popular`, because a caller
+        that confused the two would look like it was working: on the sources
+        measured the two listings share nothing, so a release walk handed the
+        popular listing makes a full pass and never sees a new chapter.
+        """
+        try:
+            return await self._candidates("/latest", page=page)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 404:
+                raise
+            # A bridge image older than this backend -- the only way a routed
+            # path answers 404, since an unknown source comes back as a 502.
+            # Deliberately not a fallback to /popular and not an empty tuple:
+            # either would turn a half-finished deploy into a walk that reports
+            # success and finds nothing.
+            raise LookupError(
+                f"The Nyora bridge at {self.base_url} does not serve /latest; "
+                "deploy the bridge before the backend"
+            ) from exc
+
     async def get_chapters(
         self,
         source_title_id: str,

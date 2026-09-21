@@ -96,3 +96,46 @@ async def test_nyora_provider_skips_unavailable_language_without_calling_bridge(
     result = await provider.get_chapters("irrelevant", languages=frozenset({"en"}))
     assert result.total == 0
     await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_latest_reads_the_updates_feed_rather_than_the_popular_listing():
+    def handler(request: httpx.Request) -> httpx.Response:
+        # The two listings share nothing on the sources measured, so a release
+        # walk that silently landed on /popular would find no new chapter ever.
+        if request.url.path == "/popular":
+            pytest.fail("list_latest must not fall back to the popular listing")
+        assert request.url.path == "/latest"
+        assert request.url.params["source_id"] == "parser:WEEBCENTRAL"
+        assert request.url.params["page"] == "2"
+        return httpx.Response(200, json={"entries": [
+            {
+                "url": "https://weebcentral.example/series/eleceed",
+                "title": "Eleceed",
+                "cover_url": "https://cover.example/small.jpg",
+                "large_cover_url": "https://cover.example/large.jpg",
+            },
+            {"title": "No url, skipped"},
+        ]})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    provider = _provider("parser:WEEBCENTRAL@en", client)
+    candidates = await provider.list_latest(page=2)
+    assert len(candidates) == 1
+    assert candidates[0].source_id == "https://weebcentral.example/series/eleceed"
+    assert candidates[0].cover_url == "https://cover.example/large.jpg"
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_latest_on_an_older_bridge_refuses_to_walk_the_popular_listing():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/popular":
+            pytest.fail("a bridge without /latest must not be papered over")
+        return httpx.Response(404)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    provider = _provider("parser:WEEBCENTRAL@en", client)
+    with pytest.raises(LookupError):
+        await provider.list_latest()
+    await client.aclose()
