@@ -22,7 +22,6 @@ from app.services.rate_limit import rate_limiter
 from app.services import telegram
 from app.services.transactional_email import close_email_sender
 from app.services.redis_lock import redis_lock_manager
-from app.services.mwx_metadata import refresh_mwx_metadata
 from app.services.mwx_catalog import discover_mwx_catalog, enrich_mwx_metadata
 from app.models.models import LogicalChapter, SourceRelease, SourceTitleMapping
 
@@ -40,46 +39,18 @@ MWX_CATALOG_PAGES_PER_SOURCE = 10
 MWX_CATALOG_INTERVAL_MINUTES = 15
 
 
-async def sync_catalog_on_startup() -> None:
-    """Продолжить идемпотентную синхронизацию каталога при каждом старте."""
-    async with redis_lock_manager.lock("catalog-sync", ttl=300) as acquired:
-        if not acquired:
-            return
-        async with background_session() as db:
-            sync = SyncService(db)
-            await sync.sync_full_catalog(limit_per_page=100)
-
-
-async def sync_full_catalog_job() -> None:
-    async with redis_lock_manager.lock("catalog-sync", ttl=300) as acquired:
-        if acquired:
-            async with background_session() as db:
-                sync = SyncService(db)
-                await sync.sync_full_catalog(limit_per_page=100)
-
-
-async def sync_popular_job() -> None:
-    async with redis_lock_manager.lock("catalog-sync", ttl=300) as acquired:
-        if acquired:
-            async with background_session() as db:
-                sync = SyncService(db)
-                await sync.sync_popular(limit=50)
-
-
-async def sync_recent_job() -> None:
-    async with redis_lock_manager.lock("catalog-sync", ttl=300) as acquired:
-        if acquired:
-            async with background_session() as db:
-                sync = SyncService(db)
-                await sync.sync_recent(limit=50)
-
-
 async def sync_extra_chapter_providers_job() -> None:
     """Refresh mapped non-MangaDex sources only after their retention window.
 
     Source releases are served directly from the database, so source polling is
     decoupled from title-page visits. A source with no previous releases is
     included to recover incomplete or first-time imports.
+
+    `refresh_mwx_metadata` used to run first here. It has neither a LIMIT nor a
+    cursor, so every pass restarts from the same head and spends around forty
+    seven hours re-deriving snapshots that 99.96% of mappings already carry --
+    longer than this job's own interval, with `max_instances: 1` on top, which
+    meant the loop below was never reached at all.
     """
     # The lock renews itself every third of its TTL for as long as this pass
     # runs, so the TTL is how long a crashed process keeps the lock rather than
@@ -93,8 +64,6 @@ async def sync_extra_chapter_providers_job() -> None:
             hours=settings.EXTRA_PROVIDER_SYNC_INTERVAL_HOURS
         )
         async with background_session() as db:
-            metadata_report = await refresh_mwx_metadata(db)
-            logger.info("MWX metadata refresh finished: %s", metadata_report)
             mappings = (await db.execute(
                 select(
                     SourceTitleMapping.title_id,
@@ -210,16 +179,6 @@ async def sync_mwx_catalog_metadata_job() -> None:
             )
 
 
-async def sync_mwx_metadata_job() -> None:
-    """Keep MWX title cards fresh; chapter lists are refreshed on title view."""
-    async with redis_lock_manager.lock("mwx-metadata-sync", ttl=300) as acquired:
-        if not acquired:
-            return
-        async with background_session() as db:
-            metadata_report = await refresh_mwx_metadata(db)
-            logger.info("MWX metadata refresh finished: %s", metadata_report)
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Every blocking source fetch goes through asyncio.to_thread, whose default
@@ -235,13 +194,6 @@ async def lifespan(app: FastAPI):
     asyncio.get_running_loop().set_default_executor(blocking_pool)
     scheduler = AsyncIOScheduler(job_defaults={"coalesce": True, "max_instances": 1})
     if not settings.PAUSE_BACKGROUND_SYNC:
-        # Seeding runs once in the scheduler so application startup remains
-        # ready to serve health/API requests while the initial catalog is
-        # being populated.
-        scheduler.add_job(sync_catalog_on_startup, "date", id="initial_catalog_sync")
-        scheduler.add_job(sync_full_catalog_job, "interval", hours=12, id="full_catalog_sync")
-        scheduler.add_job(sync_popular_job, "interval", hours=3, id="popular_sync")
-        scheduler.add_job(sync_recent_job, "interval", hours=3, id="recent_sync")
         scheduler.add_job(
             sync_extra_chapter_providers_job,
             "interval",
@@ -264,13 +216,6 @@ async def lifespan(app: FastAPI):
             minutes=5,
             id="mwx_catalog_metadata_sync",
             next_run_time=datetime.now(timezone.utc) + timedelta(minutes=1),
-        )
-        scheduler.add_job(
-            sync_mwx_metadata_job,
-            "interval",
-            hours=1,
-            id="mwx_metadata_sync",
-            next_run_time=datetime.now(timezone.utc) + timedelta(minutes=10),
         )
     else:
         logger.info("Background scheduler is paused; no recurring jobs were registered")
