@@ -204,7 +204,9 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                 report["mapped_existing"] += 1
                 await db.commit()
                 return
-            matches = match_local_titles(snapshot, name_index, authors_by_title)
+            known = await title_by_external_id(db, snapshot)
+            matches = ({known.id} if known is not None
+                       else match_local_titles(snapshot, name_index, authors_by_title))
             if len(matches) > 1:
                 # A shared name opens the question; the rest of the metadata
                 # usually answers it. Only a candidate that is both convincing
@@ -228,7 +230,7 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                 report["auto_accepted"] += 1
             title = await db.get(Title, next(iter(matches))) if matches else None
             if title is None:
-                title = await create_title_from_snapshot(db, snapshot)
+                title = await create_title_from_snapshot(db, snapshot, candidate.source_key)
                 for name in title_names(title):
                     name_index.setdefault(name, set()).add(title.id)
                 report["created"] += 1
@@ -298,22 +300,52 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
     return report
 
 
-async def create_title_from_snapshot(db, snapshot: dict) -> Title:
+async def title_by_external_id(db, snapshot: dict) -> Title | None:
+    """The catalogue row this snapshot already names outright, if there is one.
+
+    Only a source whose own identifier is what `titles.mangadex_id` holds fills
+    `external_title_id`, and when it does it beats matching by name: a title
+    `sync_manga` imported carries that id in the column but has no
+    `source_title_mappings` row to be found by, so a candidate for it would
+    otherwise be decided by its name -- or by nothing, and imported twice.
+    """
+    external_id = snapshot.get("external_title_id")
+    if not external_id:
+        return None
+    return await db.scalar(select(Title).where(Title.mangadex_id == external_id))
+
+
+async def create_title_from_snapshot(db, snapshot: dict, source_key: str) -> Title:
     """A new catalogue row for a work nothing in the catalogue matched.
 
     The cover is rewritten to our own proxy path only after the flush, because
-    the path is built from the id the flush hands out.
+    the path is built from the id the flush hands out -- and only for an MWX
+    source, because that path is `/api/mwx/covers/{id}`, which looks the title
+    up among its `mwx-%` mappings alone and answers 404 for anything else. A
+    404 nginx holds for ten minutes, so pointing a MangaDex or nyora title at
+    it would not be a cosmetic mistake but a title with no cover at all.
     """
+    external_id = snapshot.get("external_title_id")
+    if external_id and await title_by_external_id(db, snapshot) is not None:
+        # Reachable only if something created it between the caller's lookup
+        # and this flush. Named rather than left to the unique index, because
+        # an IntegrityError here poisons the whole transaction, including the
+        # candidate row the caller was about to mark.
+        raise ValueError(f"Тайтл с идентификатором {external_id} уже существует")
+    language = snapshot["language"]
     title = Title(
-        mangadex_id="local:" + str(uuid.uuid4()), title=snapshot["title"],
-        localized_titles={snapshot["language"]: snapshot["localized_title"]},
+        mangadex_id=external_id or "local:" + str(uuid.uuid4()), title=snapshot["title"],
+        localized_titles=snapshot.get("localized_titles") or {language: snapshot["localized_title"]},
         alt_titles=snapshot["alt_titles"], description=snapshot["description"],
         cover_image=snapshot["cover_image"], status=snapshot["status"],
-        is_adult=snapshot["is_adult"], available_chapter_languages=[snapshot["language"]],
+        is_adult=snapshot["is_adult"],
+        available_chapter_languages=snapshot.get("languages") or [language],
+        type=snapshot.get("type"), year=snapshot.get("year"),
+        chapter_count_hint=snapshot.get("chapter_count_hint"),
     )
     db.add(title)
     await db.flush()
-    if snapshot["cover_image"]:
+    if snapshot["cover_image"] and source_key.startswith("mwx-"):
         title.cover_image = cover_proxy_url(title.id)
     return title
 
@@ -370,7 +402,9 @@ async def import_mwx_title(
             name_index.setdefault(name, set()).add(existing_title.id)
     # The same rules the catalogue pass uses, so a title an administrator
     # imports by hand lands on the card the automatic pass would have chosen.
-    matches = match_local_titles(snapshot, name_index, author_index_for(titles))
+    known = await title_by_external_id(db, snapshot)
+    matches = ({known.id} if known is not None
+               else match_local_titles(snapshot, name_index, author_index_for(titles)))
     if len(matches) > 1:
         titles_by_id = {title.id: title for title in titles}
         leader = confident_leader(rank_matches(snapshot, [titles_by_id[id_] for id_ in sorted(matches)]))
@@ -381,7 +415,7 @@ async def import_mwx_title(
             matches = {leader}
     title = None if force_create else (await db.get(Title, next(iter(matches))) if matches else None)
     if title is None:
-        title = await create_title_from_snapshot(db, snapshot)
+        title = await create_title_from_snapshot(db, snapshot, source_key)
     enforce_source_age_rating(title, snapshot)
     _remember_searched_title(title, searched_title, provider.language)
     mapping = await db.scalar(select(SourceTitleMapping).where(
