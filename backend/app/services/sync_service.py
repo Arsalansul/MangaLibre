@@ -294,9 +294,26 @@ class SyncService:
         mangadex_id = extracted.pop("mangadex_id")
         genre_names = extracted.pop("genre_names")
 
-        # Upsert title
-        result = await self.db.execute(select(Title).where(Title.mangadex_id == mangadex_id))
-        title = result.scalar_one_or_none()
+        # Upsert title. The source mapping is asked first and the column only
+        # as a fallback, because the column is not this work's identity: a
+        # title created here keeps its "local:" id for good -- `api/teams.py`
+        # gates a team's right to edit its own title on exactly that prefix --
+        # so a MangaDex work that was matched to one is named by the mapping
+        # alone. Reading the column by itself made every such title a second
+        # row, and the second row then collided on uq_source_title_identity.
+        title = None
+        mapping = (await self.db.execute(
+            select(SourceTitleMapping).where(
+                SourceTitleMapping.source_key == "mangadex",
+                SourceTitleMapping.source_title_id == mangadex_id,
+            )
+        )).scalar_one_or_none()
+        if mapping is not None:
+            title = await self.db.get(Title, mapping.title_id)
+        if title is None:
+            title = (await self.db.execute(
+                select(Title).where(Title.mangadex_id == mangadex_id)
+            )).scalar_one_or_none()
 
         if title:
             self._keep_names_the_catalogue_does_not_carry(title, extracted)

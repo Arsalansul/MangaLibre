@@ -1,9 +1,30 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from app.models.models import SourceTitleMapping
 from app.services.sync_service import SyncService
+
+
+def _db_holding(existing_title):
+    """A session whose only title is `existing_title`, and which has no mappings.
+
+    `sync_manga` asks for the source mapping before it asks for the title, so a
+    mock that answers every SELECT with the title would hand the mapping lookup
+    a Title and fail on `.title_id`. Answering by entity keeps these tests about
+    what they are about.
+    """
+    def execute(statement, *args, **kwargs):
+        entity = statement.column_descriptions[0]["entity"]
+        found = None if entity is SourceTitleMapping else existing_title
+        return SimpleNamespace(scalar_one_or_none=lambda: found)
+
+    db = AsyncMock()
+    db.execute.side_effect = execute
+    # Not a coroutine on a real session, and awaiting nothing here is a warning.
+    db.add = MagicMock()
+    return db
 
 
 def test_extract_title_prefers_russian_and_maps_language_and_content_rating():
@@ -79,9 +100,7 @@ async def test_sync_manga_replaces_languages_from_authoritative_payload():
         available_chapter_languages=["ru", "pt-br"],
         chapter_count_hint=17,
     )
-    result = SimpleNamespace(scalar_one_or_none=lambda: existing_title)
-    db = AsyncMock()
-    db.execute.return_value = result
+    db = _db_holding(existing_title)
     service = SyncService(db)
 
     synced = await service.sync_manga(
@@ -113,10 +132,7 @@ async def test_sync_manga_preserves_languages_when_aggregate_is_missing(attribut
         alt_titles=[],
         available_chapter_languages=["ru"],
     )
-    db = AsyncMock()
-    db.execute.return_value = SimpleNamespace(
-        scalar_one_or_none=lambda: existing_title
-    )
+    db = _db_holding(existing_title)
 
     await SyncService(db).sync_manga({"id": "manga-42", "attributes": attributes})
 
@@ -140,8 +156,7 @@ async def test_sync_manga_keeps_a_name_mangadex_does_not_carry():
         alt_titles=["Синоним от команды", "Romaji"],
         available_chapter_languages=["ru"],
     )
-    db = AsyncMock()
-    db.execute.return_value = SimpleNamespace(scalar_one_or_none=lambda: existing_title)
+    db = _db_holding(existing_title)
 
     await SyncService(db).sync_manga({
         "id": "manga-42",
