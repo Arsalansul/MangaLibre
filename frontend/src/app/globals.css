@@ -223,6 +223,24 @@
 }
 
 .site-footer a:not(.brand-mark):hover { color: var(--link); }
+.site-footer .site-footer__telegram {
+  display: inline-flex;
+  width: fit-content;
+  min-height: 2.5rem;
+  align-items: center;
+  gap: .5rem;
+  margin-top: 1.15rem;
+  padding: .55rem .9rem;
+  border-radius: 999px;
+  background: #0b709a;
+  color: #fff;
+  font-size: .875rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.site-footer .site-footer__telegram:hover { background: #095d7f; color: #fff; }
+.site-footer .site-footer__telegram:active { transform: translateY(1px); }
+.site-footer__telegram svg { width: 1rem; height: 1rem; stroke-width: 2; }
 .site-footer__contact span { margin-top: 0; }
 /* The contact address is one unbreakable token and comes from an env var,
    so a longer one than the default must wrap rather than widen the track. */

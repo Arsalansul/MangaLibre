@@ -170,6 +170,7 @@ services:
         # empty and the browser just asks the origin it already has open.
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
         NEXT_PUBLIC_LEGAL_EMAIL: ${NEXT_PUBLIC_LEGAL_EMAIL:-legal@mangalibre.ru}
+        NEXT_PUBLIC_TELEGRAM_URL: ${NEXT_PUBLIC_TELEGRAM_URL:-}
         API_URL_INTERNAL: http://backend:8000
     # Deliberately unpublished. nginx reaches this on the compose network, and
     # a browser pointed straight at :3000 got pages whose every API call then

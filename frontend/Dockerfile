@@ -22,6 +22,10 @@ ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 ARG NEXT_PUBLIC_LEGAL_EMAIL=legal@mangalibre.ru
 ENV NEXT_PUBLIC_LEGAL_EMAIL=$NEXT_PUBLIC_LEGAL_EMAIL
 
+# Public community link displayed in the footer. An empty value hides it.
+ARG NEXT_PUBLIC_TELEGRAM_URL=
+ENV NEXT_PUBLIC_TELEGRAM_URL=$NEXT_PUBLIC_TELEGRAM_URL
+
 # The /api rewrite in next.config.js is resolved into the route manifest by
 # `next build`, so this one is a build argument too even though the value is
 # only ever used at run time. Set for the container it runs in as well, which
