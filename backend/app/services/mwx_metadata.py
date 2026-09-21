@@ -159,7 +159,7 @@ async def refresh_mwx_metadata(db) -> dict:
                 if genre_id is not None and genre_id not in existing_genre_ids:
                     db.add(TitleGenre(title_id=mapping.title_id, genre_id=genre_id))
                     existing_genre_ids.add(genre_id)
-            await link_authors(db, mapping.title_id, snapshot["authors"])
+            await link_authors(db, mapping.title_id, snapshot["authors"], snapshot.get("credits"))
             mapping.metadata_snapshot = snapshot
             mapping.metadata_refreshed_at = datetime.now(timezone.utc)
             await db.commit()

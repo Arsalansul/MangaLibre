@@ -237,7 +237,7 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
             else:
                 report["mapped_existing"] += 1
             enforce_source_age_rating(title, snapshot)
-            await link_authors(db, title.id, snapshot["authors"])
+            await link_authors(db, title.id, snapshot["authors"], snapshot.get("credits"))
             authors_by_title.setdefault(title.id, set()).update(author_keys(snapshot["authors"]))
             # A source can expose the same work through more than one catalogue
             # URL. The title already owns this provider, so retain its canonical
@@ -428,7 +428,7 @@ async def import_mwx_title(
     mapping.source_title_id = metadata["link"]
     mapping.confirmed = True
     mapping.metadata_snapshot = snapshot
-    await link_authors(db, title.id, snapshot["authors"])
+    await link_authors(db, title.id, snapshot["authors"], snapshot.get("credits"))
     for name in snapshot["genres"]:
         genre_id = await resolve_genre_id(db, name)
         if genre_id is None:

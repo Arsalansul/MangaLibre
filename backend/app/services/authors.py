@@ -145,14 +145,26 @@ async def get_or_create_author(db: AsyncSession, name: str, role: str = "author"
     return author.id
 
 
-async def link_authors(db: AsyncSession, title_id: int, names: list[str]) -> None:
+async def link_authors(db: AsyncSession, title_id: int, names: list[str],
+                       credits: list[dict] | None = None) -> None:
     """Attach the source's authors to a title without removing anyone.
 
     Additive on purpose, the way genres already are: a second source knowing
     only the artist must not drop the writer the first source supplied.
+
+    `names` decides who is attached and `credits` -- `{"name", "role"}` pairs,
+    as MangaDex's relationships give them -- decides what they did. The two
+    are separate arguments rather than one list of dicts because `names` is
+    also the catalogue matcher's author signal (`author_keys` reads strings),
+    and because a role is not part of who someone is: the artist of one title
+    is the writer of the next. A source that says nothing about roles says
+    nothing here either, and everyone it names stays an "author" -- which is
+    what every MWX source does, so no stored row changes meaning.
     """
+    roles = {credit["name"]: credit["role"] for credit in credits or []
+             if isinstance(credit, dict) and credit.get("name") and credit.get("role")}
     for name in names:
-        author_id = await get_or_create_author(db, name)
+        author_id = await get_or_create_author(db, name, roles.get(name, "author"))
         exists = await db.scalar(select(TitleAuthor).where(
             TitleAuthor.title_id == title_id, TitleAuthor.author_id == author_id,
         ))
