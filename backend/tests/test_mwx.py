@@ -284,6 +284,7 @@ def test_yagami_reader_url_defines_chapter_identity(path, title, expected):
 @pytest.mark.parametrize("parser,marker", [
     ("mangahere", "No Chapters."),
     ("mangatown", "No Manga Chapter"),
+    ("mangatown", "The series One Piece has been licensed, it is not available in MangaTown."),
 ])
 def test_source_declared_empty_chapter_list_is_not_a_parser_failure(monkeypatch, parser, marker):
     from app.vendor.mwx.engine import Engine

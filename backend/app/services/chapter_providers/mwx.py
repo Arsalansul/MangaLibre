@@ -195,10 +195,17 @@ class MwxEngine(Engine):
             # successful answer, not a broken recipe worth disabling and
             # reporting to Telegram.
             empty_markers = {
-                "mangahere": "No Chapters.",
-                "mangatown": "No Manga Chapter",
+                "mangahere": ("No Chapters.",),
+                "mangatown": (
+                    "No Manga Chapter",
+                    "has been licensed, it is not available in MangaTown",
+                ),
             }
-            marker = empty_markers.get(self.parser)
+            title_html = getattr(self, "title_html", "").casefold()
+            source_declares_empty = any(
+                marker.casefold() in title_html
+                for marker in empty_markers.get(self.parser, ())
+            )
             yaoipoisk_empty = (
                 self.parser == "yaoipoisk"
                 and "chapters-infinite-pagination" in getattr(self, "chapter_list_html", "")
@@ -208,7 +215,7 @@ class MwxEngine(Engine):
                 include_chapters
                 and "главы не найдены" in str(exc)
                 and (
-                    marker and marker.casefold() in getattr(self, "title_html", "").casefold()
+                    source_declares_empty
                     or yaoipoisk_empty
                 )
             ):
