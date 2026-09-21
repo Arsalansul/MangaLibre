@@ -113,7 +113,8 @@ class SyncService:
             return None
         return int(parsed.to_integral_value(rounding=ROUND_CEILING))
 
-    def _extract_title(self, manga_data: Dict[str, Any]) -> Dict[str, Any]:
+    @staticmethod
+    def _extract_title(manga_data: Dict[str, Any]) -> Dict[str, Any]:
         """Извлечь данные тайтла из ответа MangaDex"""
         attributes = manga_data.get("attributes", {})
 
@@ -174,12 +175,12 @@ class SyncService:
 
         raw_available_languages = attributes.get("availableTranslatedLanguages")
         available_chapter_languages = (
-            self._normalize_chapter_languages(raw_available_languages)
+            SyncService._normalize_chapter_languages(raw_available_languages)
             if raw_available_languages is not None
             else None
         )
         chapter_count_hint = (
-            self._parse_chapter_count_hint(attributes.get("lastChapter"))
+            SyncService._parse_chapter_count_hint(attributes.get("lastChapter"))
             if attributes.get("lastChapter") is not None
             else None
         )
@@ -220,7 +221,8 @@ class SyncService:
             name for name in (title.alt_titles or []) if name.casefold() not in carried
         ]
 
-    def _extract_cover_url(self, manga_data: Dict[str, Any], relationships: List[Dict]) -> str:
+    @staticmethod
+    def _extract_cover_url(manga_data: Dict[str, Any], relationships: List[Dict]) -> str:
         """Построить URL обложки из relationships"""
         for rel in relationships:
             if rel.get("type") == "cover_art":
@@ -230,7 +232,8 @@ class SyncService:
                     return upstream_cover_url(manga_id, f"{file_name}.256.jpg")
         return ""
 
-    def _extract_authors(self, relationships: List[Dict]) -> List[Dict[str, str]]:
+    @staticmethod
+    def _extract_authors(relationships: List[Dict]) -> List[Dict[str, str]]:
         """Извлечь авторов и художников из relationships"""
         authors = []
         for rel in relationships:
@@ -854,3 +857,46 @@ class SyncService:
 
         logger.info(f"Synced full catalog: {total_synced} titles")
         return total_synced
+
+
+def catalog_snapshot(manga_data: Dict[str, Any]) -> Dict[str, Any]:
+    """One MangaDex work in the shape the candidate queue stores.
+
+    Built from the extractors `sync_manga` uses rather than from a second
+    reading of the same payload: the day the two disagreed about which
+    language wins the title, a work would be imported under one name and
+    refreshed under another, and nothing would say which was wrong.
+
+    `authors` stays a list of plain names because that is what the catalogue
+    matcher compares; the roles MangaDex does give ride alongside in
+    `credits`, which is the only source of them today.
+    """
+    extracted = SyncService._extract_title(manga_data)
+    relationships = manga_data.get("relationships", []) or []
+    credits = SyncService._extract_authors(relationships)
+    localized_titles = extracted["localized_titles"] or {}
+    # The same preference order `_extract_title` used to pick the primary
+    # name, so that `language` names the language that name is written in.
+    language = next(
+        (code for code in ("ru", "en") if localized_titles.get(code)),
+        next(iter(localized_titles), "en"),
+    )
+    return {
+        "title": extracted["title"],
+        "language": language,
+        "localized_title": extracted["title"],
+        "alt_titles": extracted["alt_titles"],
+        "description": extracted["description"] or None,
+        "cover_image": SyncService._extract_cover_url(manga_data, relationships) or None,
+        "status": extracted["status"],
+        "is_adult": extracted["is_adult"],
+        "genres": extracted["genre_names"],
+        "authors": [credit["name"] for credit in credits],
+        "external_title_id": extracted["mangadex_id"],
+        "localized_titles": localized_titles,
+        "languages": extracted["available_chapter_languages"] or [language],
+        "type": extracted["type"],
+        "year": extracted["year"],
+        "chapter_count_hint": extracted["chapter_count_hint"],
+        "credits": credits,
+    }

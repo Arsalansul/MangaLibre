@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from app.services.chapter_providers.base import (
+    CatalogMetadata,
     ChapterBatch,
     ChapterPages,
     ProviderCapabilities,
@@ -61,6 +62,30 @@ class MangaDexChapterProvider:
             pages_count=int(attributes.get("pages") or 0),
             content_hash=attributes.get("hash"),
             external_url=attributes.get("externalUrl"),
+        )
+
+    async def catalog_metadata(self, source_title_id: str) -> CatalogMetadata:
+        """One work as the candidate queue needs it, for the one source whose
+        own identifier is what `titles.mangadex_id` holds.
+
+        `catalog_snapshot` is imported here and not at module scope because
+        `sync_service` imports the provider registry, which imports this
+        module -- the same knot `mwx.py` unties the same way.
+
+        `raw` is the payload as it arrived: relations are a MangaDex-only
+        notion and are read from its `relationships` array, which no snapshot
+        key could carry without inventing a schema for one source.
+        """
+        from app.services.sync_service import catalog_snapshot
+
+        payload = await self.client.get_manga_detail(source_title_id)
+        manga = payload.get("data") or {}
+        if not manga.get("id"):
+            raise LookupError(f"MangaDex не знает тайтл {source_title_id}")
+        return CatalogMetadata(
+            source_title_id=manga["id"],
+            snapshot=catalog_snapshot(manga),
+            raw=manga,
         )
 
     async def get_pages(self, source_chapter_id: str) -> ChapterPages:
