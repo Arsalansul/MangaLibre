@@ -34,7 +34,7 @@ SOURCE_BY_KEY = {source.key: source for source in RATING_SOURCES}
 
 
 class RatingSeedImporter:
-    def __init__(self, interval: float = 1.0):
+    def __init__(self, interval: float = 0.5):
         self.interval = max(interval, 0.0)
         self._last_request_at = 0.0
 

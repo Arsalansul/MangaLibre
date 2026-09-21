@@ -45,7 +45,7 @@ async def run(interval: float, limit: int | None) -> None:
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--interval", type=float, default=1.0)
+    parser.add_argument("--interval", type=float, default=0.5)
     parser.add_argument("--limit", type=int)
     args = parser.parse_args()
     try:
