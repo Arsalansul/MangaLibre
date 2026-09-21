@@ -43,6 +43,21 @@ class MangaDexService:
             )
         return self._redis
 
+    async def get_rating(self, manga_id: str) -> tuple[float, int] | None:
+        """Return MangaDex's 10-point average and exact distribution size."""
+        payload = await self._request_json(f"/statistics/manga/{manga_id}")
+        rating = payload.get("statistics", {}).get(manga_id, {}).get("rating", {})
+        average = rating.get("average")
+        distribution = rating.get("distribution") or {}
+        try:
+            count = sum(int(value) for value in distribution.values())
+            value = float(average)
+        except (TypeError, ValueError):
+            return None
+        if count <= 0 or not 0 <= value <= 10:
+            return None
+        return round(value, 4), count
+
     @staticmethod
     def _retry_delay(response: Optional[httpx.Response], attempt: int) -> float:
         """Return a bounded delay, honoring MangaDex's Retry-After header."""

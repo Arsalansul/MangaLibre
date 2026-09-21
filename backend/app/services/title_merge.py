@@ -17,7 +17,7 @@ worse object than either of the two it came from.
 """
 from __future__ import annotations
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import (
@@ -25,6 +25,7 @@ from app.models.models import (
     SourceTitleMapping, Title, TitleAuthor, TitleGenre, TitleRelation, UserFavorite,
     UserLibrary, UserRating, UserReadProgress,
 )
+from app.services.rating_aggregate import rebuild_title_rating
 
 
 async def _fold_chapters(db: AsyncSession, keep: Title, drop: Title) -> int:
@@ -190,8 +191,12 @@ async def merge_titles(db: AsyncSession, keep_id: int, drop_id: int) -> dict:
     db.expunge(drop)
     await db.flush()
 
-    score, count = (await db.execute(select(func.avg(UserRating.score), func.count())
-                                     .where(UserRating.title_id == keep.id))).one()
-    keep.rating, keep.rating_count = float(score or 0.0), count or 0
+    if not keep.rating_seed_count and drop.rating_seed_count:
+        keep.rating_seed = drop.rating_seed
+        keep.rating_seed_count = drop.rating_seed_count
+        keep.rating_seed_source = drop.rating_seed_source
+        keep.rating_seed_source_url = drop.rating_seed_source_url
+        keep.rating_seed_checked_at = drop.rating_seed_checked_at
+    await rebuild_title_rating(db, keep)
     await db.flush()
     return report

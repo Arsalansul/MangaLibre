@@ -40,6 +40,15 @@ class Title(Base):
     type = Column(String)  # manga, manhua, manhwa, onemanga
     rating = Column(Float, default=0.0, server_default=sql_text("0"))
     rating_count = Column(Integer, default=0, server_default="0")
+    # Imported votes are the starting weight of MangaLibre's public rating.
+    # Keep them separate from UserRating so changing a local vote can
+    # deterministically rebuild the aggregate instead of compounding a rounded
+    # average.
+    rating_seed = Column(Float, nullable=True)
+    rating_seed_count = Column(Integer, default=0, nullable=False, server_default="0")
+    rating_seed_source = Column(String, nullable=True)
+    rating_seed_source_url = Column(String, nullable=True)
+    rating_seed_checked_at = Column(DateTime(timezone=True), nullable=True)
     is_favorite = Column(Boolean, default=False, server_default=sql_text("false"))
     year = Column(Integer)
     is_adult = Column(Boolean, default=False, server_default=sql_text("false"))

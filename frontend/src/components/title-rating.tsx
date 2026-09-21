@@ -10,7 +10,7 @@ import { localize, useUiLocale } from "@/stores/ui-locale";
 import { AuthPromptDialog } from "@/components/auth-prompt-dialog";
 import type { RatingSummary, UserRating } from "@/types/types";
 
-export function TitleRating({ titleId, initialAverage, initialVotes, actionLabel, onRated }: { titleId: number; initialAverage: number; initialVotes: number; actionLabel?: string; onRated?: (score: number) => void }) {
+export function TitleRating({ titleId, initialAverage, initialVotes, seedSource, seedSourceUrl, actionLabel, onRated }: { titleId: number; initialAverage: number; initialVotes: number; seedSource?: string | null; seedSourceUrl?: string | null; actionLabel?: string; onRated?: (score: number) => void }) {
   const { isAuthenticated } = useAuth();
   const locale = useUiLocale((state) => state.locale);
   const l = (ru: string, en: string) => localize(locale, ru, en);
@@ -44,12 +44,17 @@ export function TitleRating({ titleId, initialAverage, initialVotes, actionLabel
 
   return (
     <>
+      <div>
       <button type="button" className={actionLabel ? "btn btn-primary" : "group flex items-center gap-3 text-left"} onClick={openRating} aria-label={l("Оценить тайтл", "Rate title")}>
         {actionLabel ? actionLabel : <>
         <span className="flex items-center gap-1"><Star className="h-5 w-5 fill-[#d5a62c] text-[#d5a62c] transition-transform group-hover:-rotate-6" /><span className="text-xl font-bold tabular-nums text-[#e8c45f]">{votes > 0 && average != null ? average.toFixed(1) : "—"}</span><span className="text-sm text-muted-foreground">/ 10</span></span>
         <span className="text-sm text-muted-foreground">{votes > 0 ? `(${votes} ${l("оценок", "ratings")})` : l("Оценок пока нет", "No ratings yet")}</span>
         </>}
       </button>
+      {!actionLabel && seedSource && <p className="mt-1 text-[11px] leading-4 text-muted-foreground/70" title={l(`Рейтинг был инициализирован данными ${seedSource} и обновляется оценками пользователей MangaLibre`, `The rating was initialized with ${seedSource} data and is updated by MangaLibre readers`)}>
+        {l("Начальные данные:", "Initial data:")} {seedSourceUrl ? <a href={seedSourceUrl} target="_blank" rel="noreferrer" className="underline decoration-transparent underline-offset-2 transition-colors hover:text-muted-foreground hover:decoration-current" onClick={(event) => event.stopPropagation()}>{seedSource}</a> : seedSource}
+      </p>}
+      </div>
 
       <Dialog.Root open={ratingOpen} onOpenChange={setRatingOpen}>
         <Dialog.Portal>

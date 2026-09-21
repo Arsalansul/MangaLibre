@@ -77,6 +77,8 @@ class TitleResponse(BaseModel):
     type: Optional[str]
     rating: float
     rating_count: int
+    rating_seed_source: Optional[str] = None
+    rating_seed_source_url: Optional[str] = None
     year: Optional[int]
     is_adult: bool
     genres: List[GenreResponse] = []

@@ -10,6 +10,8 @@ export interface Title {
   type: string | null;
   rating: number;
   rating_count: number;
+  rating_seed_source?: string | null;
+  rating_seed_source_url?: string | null;
   year: number | null;
   is_adult: boolean;
   genres: Genre[];

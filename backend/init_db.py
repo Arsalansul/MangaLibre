@@ -53,6 +53,17 @@ async def create_tables():
         await conn.execute(text(
             "ALTER TABLE titles ADD COLUMN IF NOT EXISTS relations_refreshed_at TIMESTAMPTZ"
         ))
+        await conn.execute(text("ALTER TABLE titles ADD COLUMN IF NOT EXISTS rating_seed DOUBLE PRECISION"))
+        await conn.execute(text(
+            "ALTER TABLE titles ADD COLUMN IF NOT EXISTS rating_seed_count INTEGER NOT NULL DEFAULT 0"
+        ))
+        await conn.execute(text("ALTER TABLE titles ADD COLUMN IF NOT EXISTS rating_seed_source VARCHAR"))
+        await conn.execute(text("ALTER TABLE titles ADD COLUMN IF NOT EXISTS rating_seed_source_url VARCHAR"))
+        await conn.execute(text("ALTER TABLE titles ADD COLUMN IF NOT EXISTS rating_seed_checked_at TIMESTAMPTZ"))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_titles_rating_seed_pending "
+            "ON titles (id) WHERE rating_seed_checked_at IS NULL"
+        ))
         await conn.execute(text(
             "ALTER TABLE titles ADD COLUMN IF NOT EXISTS "
             "chapter_counts_by_language JSON NOT NULL DEFAULT '{}'::json"

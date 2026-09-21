@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Star } from "lucide-react";
+import { Info, Star } from "lucide-react";
 import type { Title } from "@/types/types";
 import { TYPE_LABELS } from "@/types/types";
 import { getLocalizedTitle, useTitleDisplayLanguage } from "@/lib/title-language";
@@ -29,6 +29,7 @@ export function TitleCard({ title, featured = false }: TitleCardProps) {
           {title.rating > 0 && (
             <div className="absolute left-2 top-2 flex items-center gap-1 bg-[#111310]/90 px-2 py-1 text-xs font-medium tabular-nums text-[#eadfc9]">
               <Star className="h-3 w-3 fill-[#b4433e] text-[#b4433e]" aria-hidden="true" />{title.rating.toFixed(1)}
+              {title.rating_seed_source && <Info className="ml-0.5 h-3 w-3 text-[#a9a194]" aria-label={localize(locale, `Начальные данные: ${title.rating_seed_source}`, `Initial data: ${title.rating_seed_source}`)} title={localize(locale, `Начальные данные: ${title.rating_seed_source}`, `Initial data: ${title.rating_seed_source}`)} />}
             </div>
           )}
           <span className="absolute right-2 top-2 bg-[#8f302e]/95 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#fff5e6]">{typeLabel}</span>

@@ -34,6 +34,41 @@ def plain(value: str) -> str:
     return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", value or "")).split())
 
 
+def aggregate_rating_from_html(page: str) -> tuple[float, int] | None:
+    """Read schema.org/JSON aggregate ratings and normalize them to 10."""
+    decoded = page
+    for _ in range(3):
+        decoded = html.unescape(decoded)
+    decoded = decoded.replace(r"\/", "/").replace(r'\"', '"')
+
+    values: dict[str, float] = {}
+    for tag in re.findall(r"<meta\b[^>]*>", decoded, re.I):
+        prop = re.search(r"itemprop=[\"'](ratingValue|ratingCount|bestRating)[\"']", tag, re.I)
+        content = re.search(r"content=[\"']([0-9]+(?:[.,][0-9]+)?)[\"']", tag, re.I)
+        if prop and content:
+            values[prop.group(1).casefold()] = float(content.group(1).replace(",", "."))
+
+    if "ratingvalue" not in values or "ratingcount" not in values:
+        for field in ("ratingValue", "ratingCount", "bestRating"):
+            match = re.search(
+                rf'[\"\']?{field}[\"\']?\s*:\s*[\"\']?([0-9]+(?:[.,][0-9]+)?)',
+                decoded,
+                re.I,
+            )
+            if match:
+                values[field.casefold()] = float(match.group(1).replace(",", "."))
+
+    value = values.get("ratingvalue")
+    count = int(values.get("ratingcount", 0))
+    best = values.get("bestrating", 10.0)
+    if value is None or count <= 0 or best <= 0:
+        return None
+    normalized = value * 10.0 / best
+    if not 0 <= normalized <= 10:
+        return None
+    return round(normalized, 4), count
+
+
 def chapter_number(item: dict, *, single: bool = False, parser: str | None = None) -> tuple[str, str | None]:
     label = plain(item.get("title", ""))
     number_pattern = r"([0-9]+(?:[.,][0-9]+)?)"
@@ -340,6 +375,26 @@ class MwxChapterProvider:
         async with self.limits.html_slots:
             return await asyncio.wait_for(
                 asyncio.to_thread(self._run, "manga", url, include_chapters=include_chapters),
+                timeout=MWX_OPERATION_TIMEOUT_SECONDS,
+            )
+
+    def _rating(self, url):
+        engine = MwxEngine(self.parser, hosts=self.html_hosts)
+        try:
+            section = engine.source.data.get("manga_complete")
+            if isinstance(section, list):
+                section = section[0]
+            if not isinstance(section, dict):
+                return None
+            page, _ = engine.fetch(normalize_public_url(url, self.html_hosts), section)
+            return aggregate_rating_from_html(page)
+        finally:
+            engine.close()
+
+    async def get_rating(self, url):
+        async with self.limits.html_slots:
+            return await asyncio.wait_for(
+                asyncio.to_thread(self._rating, url),
                 timeout=MWX_OPERATION_TIMEOUT_SECONDS,
             )
 

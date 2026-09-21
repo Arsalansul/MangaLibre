@@ -23,6 +23,7 @@ import asyncio
 from collections import defaultdict
 
 from sqlalchemy import func, select, update
+from app.services.rating_aggregate import rebuild_title_rating
 from sqlalchemy.orm import selectinload
 
 from app.database.session import async_session
@@ -196,9 +197,13 @@ async def merge_title(db, winner: Title, loser: Title) -> None:
     await db.flush()
     await db.delete(loser)
     await db.flush()
-    count, average = (await db.execute(select(func.count(), func.avg(UserRating.score))
-                                       .where(UserRating.title_id == winner.id))).one()
-    winner.rating_count, winner.rating = count or 0, float(average or 0)
+    if not winner.rating_seed_count and loser.rating_seed_count:
+        winner.rating_seed = loser.rating_seed
+        winner.rating_seed_count = loser.rating_seed_count
+        winner.rating_seed_source = loser.rating_seed_source
+        winner.rating_seed_source_url = loser.rating_seed_source_url
+        winner.rating_seed_checked_at = loser.rating_seed_checked_at
+    await rebuild_title_rating(db, winner)
 
 
 async def run(apply: bool, show: int) -> None:

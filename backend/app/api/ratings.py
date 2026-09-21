@@ -1,12 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_
-from typing import List
+from sqlalchemy import select, and_
 
 from app.database.session import get_db
 from app.core.auth import get_current_user
 from app.models.models import Review, User, UserRating, Title
-from app.schemas.schemas import TitleResponse
+from app.services.rating_aggregate import rebuild_title_rating
 
 router = APIRouter()
 
@@ -62,17 +61,11 @@ async def rate_title(
     if review:
         review.rating = score
 
-    await db.commit()
+    await db.flush()
 
-    # Recalculate title rating
-    avg_result = await db.execute(
-        select(func.avg(UserRating.score), func.count(UserRating.id))
-        .where(UserRating.title_id == title_id)
-    )
-    avg_score, count = avg_result.fetchone()
-
-    title.rating = round(float(avg_score or 0), 1)
-    title.rating_count = count or 0
+    # Rebuild from the imported starting weight plus current local votes. This
+    # also handles a reader changing an existing vote without double counting.
+    await rebuild_title_rating(db, title)
     await db.commit()
 
     return {"title_id": title_id, "average_score": title.rating, "total_votes": title.rating_count, "user_score": score}
@@ -80,15 +73,13 @@ async def rate_title(
 
 @router.get("/{title_id}")
 async def get_ratings(title_id: int, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(
-        select(func.avg(UserRating.score), func.count(UserRating.id))
-        .where(UserRating.title_id == title_id)
-    )
-    avg_score, count = result.fetchone()
+    title = await db.get(Title, title_id)
+    if title is None:
+        raise HTTPException(status_code=404, detail="Тайтл не найден")
     return {
         "title_id": title_id,
-        "average_score": round(float(avg_score), 1) if avg_score is not None else None,
-        "total_votes": count or 0,
+        "average_score": title.rating if title.rating_count else None,
+        "total_votes": title.rating_count,
     }
 
 
