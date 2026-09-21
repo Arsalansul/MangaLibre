@@ -53,6 +53,8 @@ def metadata_snapshot(provider, metadata: dict) -> dict:
         normalized for name in raw_genres
         if (normalized := normalize_genre_name(name))
     ))
+    spec = getattr(provider, "spec", None)
+    adult = bool(spec.get("adult", False)) if isinstance(spec, dict) else False
     return {
         "title": primary,
         "language": language,
@@ -61,9 +63,38 @@ def metadata_snapshot(provider, metadata: dict) -> dict:
         "description": plain(metadata.get("summary", "")) or None,
         "cover_image": metadata.get("cover") or None,
         "status": status,
-        "is_adult": bool(metadata.get("is_mature", False) or getattr(provider, "spec", {}).get("adult", False)),
+        "is_adult": bool(metadata.get("is_mature", False) or adult),
         "genres": safe_genres,
         "authors": author_names(metadata.get("author")),
+        # --- the shared part of the schema, which MWX mostly cannot fill ---
+        # Every key below is optional by construction: a snapshot stored before
+        # they existed simply lacks them, and `apply_snapshot` reads a missing
+        # key as "this source has no opinion", which is the correct answer for
+        # the ~40k rows already in the table. Nothing backfills them.
+        #
+        # The source's own id for this title, when it is something other than
+        # the address we fetched it from. MWX titles are identified by their
+        # URL, which is already the mapping key, so there is nothing to carry.
+        "external_title_id": None,
+        # The scalar `language`/`localized_title` pair above says the same
+        # thing for a single-language source and is what `apply_snapshot`
+        # reads; these are for a source that carries several at once.
+        "localized_titles": {language: primary},
+        "languages": [language],
+        # The MWX engine extracts title, uniq, author, summary, cover and
+        # rating and nothing else (vendor/mwx/engine.py), so these stay None
+        # until a parser is taught to find them. Deliberately absent from
+        # `apply_snapshot`'s field loop: a source that never fills them has no
+        # business writing over a value the catalogue learned elsewhere.
+        "type": None,
+        "year": None,
+        "chapter_count_hint": None,
+        # Authorship with the role kept. `authors` stays a flat list of strings
+        # on purpose -- `author_keys` filters on isinstance(name, str), so
+        # retyping it would silently cost the title matcher its author signal.
+        # MWX strips role prefixes before it ever gets here, so it reports
+        # none, which reads as "no role information" rather than "all authors".
+        "credits": [],
     }
 
 
