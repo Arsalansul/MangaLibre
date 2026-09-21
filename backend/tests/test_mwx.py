@@ -923,6 +923,20 @@ def test_broken_sources_are_not_registered():
     assert {f"mwx-{parser}" for parser in removed}.isdisjoint(chapter_provider_registry.keys())
 
 
+def test_timing_out_sources_are_disabled_rather_than_removed():
+    """Disabled keeps the parser and the mappings it already matched.
+
+    Removing the spec outright would orphan 986 source_title_mappings and cost
+    another catalogue walk to rediscover them; a flag makes re-enabling free if
+    the site comes back.
+    """
+    disabled = {"yagami"}
+    specs = {spec["parser"]: spec for spec in json.loads(MANIFEST.read_text("utf-8"))}
+    assert disabled <= specs.keys()
+    assert not any(specs[parser]["enabled"] for parser in disabled)
+    assert {f"mwx-{parser}" for parser in disabled}.isdisjoint(chapter_provider_registry.keys())
+
+
 def test_a_source_may_take_its_covers_from_another_sources_cdn():
     """MangaTown serves covers from MangaHere's CDN, which is why deriving
     cover hosts from image hosts -- or from the source's own domain -- is wrong."""

@@ -187,6 +187,12 @@ async def _refresh_mwx_chapters(title_id: int, db: AsyncSession) -> None:
         # action must clear this state before automatic refreshes resume.
         if refresh_error:
             continue
+        if registered_provider(source_key) is None:
+            # A source this build no longer registers. There is nothing to
+            # refresh from it, and the generic handler below would answer the
+            # LookupError with a warning and a one-minute retry claim -- on
+            # every page view of every title the dropped source was mapped to.
+            continue
         claim_key = f"mwx-chapter-refresh:{title_id}:{source_key}"
         if not await redis_lock_manager.claim(claim_key, ttl=MWX_CHAPTER_REFRESH_INTERVAL):
             continue

@@ -166,3 +166,46 @@ async def test_a_cover_the_source_dropped_stops_costing_a_request_per_visitor(
 def test_thread_pool_must_outsize_the_image_ceiling():
     with pytest.raises(ValueError, match="BLOCKING_THREAD_POOL_SIZE"):
         Settings(BLOCKING_THREAD_POOL_SIZE=32, MWX_IMAGE_CONCURRENCY=32)
+
+
+@pytest.mark.asyncio
+async def test_a_disabled_source_does_not_hide_a_working_siblings_cover(monkeypatch):
+    """Disabling a source must not take the title's cover down with it.
+
+    The pick used to be "first mapping that has a cover_image", registered or
+    not. A disabled source that happened to sort first therefore answered 404 --
+    which nginx holds for ten minutes -- while a sibling on the same title had a
+    perfectly good cover one row away.
+    """
+    engine, factory = await _factory()
+    sibling = MwxChapterProvider({**SPEC, "parser": "mangapoisk", "name": "MangaPoisk",
+                                  "html_hosts": ["mangapoisk.me"],
+                                  "image_hosts": ["static2.mangapoisk.me"],
+                                  "cover_hosts": ["static2.mangapoisk.me"]})
+    sibling.limits = SourceLimits.create(html=2, image=2)
+    monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(8))
+
+    def get(key):
+        if key == "mwx-yagami":
+            raise LookupError(key)
+        return sibling
+
+    monkeypatch.setattr(api.chapter_provider_registry, "get", get)
+    asked = []
+
+    async def fetch_cover(url, title_url):
+        asked.append(url)
+        return png(), url, "image/png"
+
+    monkeypatch.setattr(sibling, "fetch_cover", fetch_cover)
+    try:
+        async with factory() as db:
+            title = await _title(db, snapshots=[
+                ("mwx-yagami", {"cover_image": "https://read.yagami.me/cover.png"}),
+                ("mwx-mangapoisk", {"cover_image": "https://static2.mangapoisk.me/cover.png"}),
+            ])
+            response = await api.mwx_cover(title.id, db=db)
+        assert response.body == png()
+        assert asked == ["https://static2.mangapoisk.me/cover.png"]
+    finally:
+        await engine.dispose()

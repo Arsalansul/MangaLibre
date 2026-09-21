@@ -85,13 +85,30 @@ async def mwx_image(token: str):
                     headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"})
 
 
+def _registered_mwx(source_key: str) -> MwxChapterProvider | None:
+    """The provider behind a stored mapping, or None if it is no longer built."""
+    try:
+        provider = chapter_provider_registry.get(source_key)
+    except LookupError:
+        return None
+    return provider if isinstance(provider, MwxChapterProvider) else None
+
+
 @router.get("/covers/{title_id}")
 async def mwx_cover(title_id: int, db: AsyncSession = Depends(get_db)):
     mappings = (await db.execute(select(SourceTitleMapping).where(
         SourceTitleMapping.title_id == title_id,
         SourceTitleMapping.source_key.like("mwx-%"),
     ))).scalars().all()
-    mapping = next((row for row in mappings if (row.metadata_snapshot or {}).get("cover_image")), None)
+    mapping = next(
+        (row for row in mappings
+         # A row whose source this build no longer registers must not win the
+         # pick: the failure below answers 404, nginx holds that for ten
+         # minutes, and a sibling mwx source with a perfectly good cover would
+         # be hidden behind it for every visitor.
+         if (row.metadata_snapshot or {}).get("cover_image") and _registered_mwx(row.source_key)),
+        None,
+    )
     if mapping is None:
         raise HTTPException(404, "Cover is unavailable")
     try:
