@@ -28,10 +28,15 @@ VOLUME_LOCAL_CHAPTER_SOURCES = frozenset({
     "mangabuff", "mangahere", "mangakatana", "mangatown", "yaoipoisk",
 })
 DUPLICATE_CHAPTER_SOURCES = frozenset({"mangapoisk", "weebcentral"})
+UNNUMBERED_EXTRA_SOURCES = frozenset({"mangapoisk", "yaoipoisk"})
 
 
 def plain(value: str) -> str:
     return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", value or "")).split())
+
+
+def is_unnumbered_extra(item: dict, parser: str) -> bool:
+    return parser in UNNUMBERED_EXTRA_SOURCES and "[extra]" in plain(item.get("title", "")).casefold()
 
 
 def aggregate_rating_from_html(page: str) -> tuple[float, int] | None:
@@ -445,18 +450,23 @@ class MwxChapterProvider:
             for candidate in chapters:
                 path = urlsplit(candidate.get("link", "")).path
                 if not re.search(r"/chapter/([1-9][0-9]+)-([1-9])/?$", path):
-                    yaoipoisk_regular_numbers.add(chapter_number(
-                        candidate, single=len(chapters) == 1, parser=self.parser,
-                    )[0])
+                    try:
+                        yaoipoisk_regular_numbers.add(chapter_number(
+                            candidate, single=len(chapters) == 1, parser=self.parser,
+                        )[0])
+                    except ParserError:
+                        if is_unnumbered_extra(candidate, self.parser):
+                            continue
+                        raise
         for item in chapters:
             url = normalize_public_url(item["link"], self.html_hosts)
             try:
                 number, volume = chapter_number(item, single=len(chapters) == 1, parser=self.parser)
             except ParserError:
-                # MangaPoisk publishes unnumbered prose/bonus entries as
+                # MangaPoisk and YaoiPoisk publish unnumbered prose/bonus entries as
                 # `[extra]`. They cannot be merged or ordered reliably, but one
                 # such row must not discard hundreds of normal chapters.
-                if self.parser == "mangapoisk" and "[extra]" in plain(item.get("title", "")).casefold():
+                if is_unnumbered_extra(item, self.parser):
                     continue
                 raise
             if self.parser == "yaoipoisk":

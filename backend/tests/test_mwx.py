@@ -371,6 +371,25 @@ def test_yaoipoisk_reversed_chapter_identifier_is_recovered():
     assert [(chapter.chapter_number, chapter.volume_number) for chapter in chapters] == [("45", "2")]
 
 
+def test_yaoipoisk_skips_unnumbered_extra_entries():
+    provider = MwxChapterProvider({
+        "parser": "yaoipoisk", "name": "YaoiPoisk", "language": "ru",
+        "html_hosts": ["yaoipoisk.net"], "image_hosts": ["static2.yaoipoisk.net"],
+        "cover_hosts": ["static2.yaoipoisk.net"], "enabled": True,
+    })
+    chapters = provider.chapters_from_metadata({"chapters": [
+        {
+            "link": "https://yaoipoisk.net/manga/risouteki-renai-no-jouken/chapter/1-extra",
+            "title": 'Том 1 Из тви автора "Отчёт о записи CD-драмы" [extra]',
+        },
+        {
+            "link": "https://yaoipoisk.net/manga/risouteki-renai-no-jouken/chapter/1-1",
+            "title": "Том 1 Глава 1",
+        },
+    ]})
+    assert [(chapter.chapter_number, chapter.volume_number) for chapter in chapters] == [("1", "1")]
+
+
 @pytest.mark.parametrize("parser,host", [
     ("mangabuff", "mangabuff.ru"),
     ("mangahere", "www.mangahere.cc"),
