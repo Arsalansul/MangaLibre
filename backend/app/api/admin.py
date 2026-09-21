@@ -16,6 +16,7 @@ from app.core.team_auth import load_team
 from app.schemas.schemas import TeamCreateRequest, TeamMemberRequest, TeamPublic
 from app.services.sync_service import SyncService
 from app.services.chapter_providers import TitleSearchProvider, chapter_provider_registry
+from app.services.chapter_providers.base import may_create_titles
 from app.core.config import get_settings
 from app.services.cover_urls import public_cover_url
 from app.services.mwx_catalog import import_mwx_title
@@ -277,6 +278,26 @@ async def list_ambiguous_mwx(
     return {**empty, "items": items}
 
 
+def _refuse_creation_this_source_cannot_make(source_key: str) -> None:
+    """Stop a decision the source cannot honour before anything is written.
+
+    Some sources may only be mapped onto titles the catalogue already has --
+    Nyora, whose covers are loopback URLs that die with the helper process
+    that served them. Asking for a new title from one is a question with no
+    good answer, so it is refused with the reason and not with a 500 from
+    somewhere deeper in the import.
+    """
+    try:
+        provider = chapter_provider_registry.get(source_key)
+    except LookupError as exc:
+        raise HTTPException(status_code=422, detail=f"Источник {source_key} не подключён") from exc
+    if not may_create_titles(provider):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Источник {source_key} можно только привязывать к существующим тайтлам",
+        )
+
+
 async def _apply_resolution(db: AsyncSession, candidate: MwxCatalogCandidate,
                             action: str, title_id: int | None) -> dict:
     """Carry out one decision about one source card."""
@@ -287,13 +308,23 @@ async def _apply_resolution(db: AsyncSession, candidate: MwxCatalogCandidate,
         return {"state": "skipped"}
     if action == "create":
         candidate_id, source_key = candidate.id, candidate.source_key
-        title = await import_mwx_title(
-            db,
-            source_key=source_key,
-            source_title_id=candidate.source_title_id,
-            searched_title=candidate.catalog_title,
-            force_create=True,
-        )
+        _refuse_creation_this_source_cannot_make(source_key)
+        try:
+            title = await import_mwx_title(
+                db,
+                source_key=source_key,
+                source_title_id=candidate.source_title_id,
+                searched_title=candidate.catalog_title,
+                force_create=True,
+            )
+        except (LookupError, ValueError) as exc:
+            # A refusal by the import itself: an unregistered source, a source
+            # this path does not know how to read, or a title that already
+            # holds the identifier this one would have taken. None of those is
+            # the server going wrong, and a 500 tells the administrator only
+            # that something did -- not that "привязать" is the way out.
+            await db.rollback()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         candidate = await db.get(MwxCatalogCandidate, candidate_id)
         candidate.state, candidate.title_id, candidate.error = "imported", title.id, None
         candidate.match_ids = candidate.match_scores = None
