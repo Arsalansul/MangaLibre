@@ -16,10 +16,11 @@ from app.services.mwx_catalog import enrich_mwx_metadata
 
 
 class _Describing:
-    """A source that can answer for a whole title."""
+    """A source that can answer for a whole title, and may stand alone."""
 
     key = "mwx-example"
     name = "Example"
+    may_create_titles = True
 
     def __init__(self, snapshot):
         self.snapshot = snapshot
@@ -40,6 +41,18 @@ class _ChaptersOnly:
 
     async def get_chapters(self, source_title_id, *, languages, limit=100, offset=0):
         raise AssertionError("enrichment must not ask a source for chapters")
+
+
+class _MappingOnly(_Describing):
+    """A source that describes a title but may not be its only record.
+
+    Nyora, whose covers are loopback URLs into a helper process with a fresh
+    port on every start -- enough to recognise a work, not enough to be the
+    catalogue's sole account of one.
+    """
+
+    key = "nyora-example"
+    may_create_titles = False
 
 
 def _snapshot(title):
@@ -132,5 +145,79 @@ async def test_a_describing_source_is_asked_through_the_capability(monkeypatch):
         assert report["created"] == 0 and report["failed"] == 0
         assert (mapping.title_id, mapping.source_key) == (title_id, "mwx-example")
         assert mapping.source_title_id == "https://example.test/a"
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_map_only_source_with_nothing_to_map_onto_creates_no_title(monkeypatch):
+    """The third answer the queue needs, between "imported" and "failed".
+
+    Nothing went wrong -- the source answered, the description is good, the
+    catalogue simply does not have this work yet. Filing it as a failure would
+    spend three attempts on a verdict that cannot change by retrying, and
+    creating the title is precisely what this source is not allowed to do.
+    """
+    engine, factory = await _factory()
+    provider = _MappingOnly(_snapshot("A Work Nobody Here Carries"))
+    monkeypatch.setattr(
+        mwx_catalog.chapter_provider_registry, "get", lambda key: provider
+    )
+    try:
+        async with factory() as db:
+            db.add(MwxCatalogCandidate(
+                source_key="nyora-example", source_title_id="opaque-id",
+                catalog_title="A Work Nobody Here Carries", state="pending",
+            ))
+            await db.commit()
+
+            report = await enrich_mwx_metadata(db)
+
+            candidate = (await db.execute(select(MwxCatalogCandidate))).scalar_one()
+            titles = (await db.execute(select(Title))).scalars().all()
+            mappings = (await db.execute(select(SourceTitleMapping))).scalars().all()
+        assert (report["unmatched"], report["created"], report["failed"]) == (1, 0, 0)
+        assert (candidate.state, candidate.attempts) == ("unmatched", 0)
+        assert titles == [] and mappings == []
+        # The description is kept so the day this work arrives from a source
+        # that may create it, the row can be matched without a second fetch.
+        assert candidate.metadata_snapshot["title"] == "A Work Nobody Here Carries"
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_map_only_source_still_maps_onto_a_title_we_have(monkeypatch):
+    """Mapping is the whole point of enabling such a source.
+
+    The restriction is on creating rows, not on being useful: matched against
+    a title the catalogue already holds, this source contributes its chapters
+    exactly like any other.
+    """
+    engine, factory = await _factory()
+    provider = _MappingOnly(_snapshot("Kaiju No. 8"))
+    monkeypatch.setattr(
+        mwx_catalog.chapter_provider_registry, "get", lambda key: provider
+    )
+    try:
+        async with factory() as db:
+            title = Title(mangadex_id="local:existing", title="Kaiju No. 8",
+                          alt_titles=["Kaiju No. 8"])
+            db.add(title)
+            await db.flush()
+            title_id = title.id
+            db.add(MwxCatalogCandidate(
+                source_key="nyora-example", source_title_id="opaque-id",
+                catalog_title="Kaiju No. 8", state="pending",
+            ))
+            await db.commit()
+
+            report = await enrich_mwx_metadata(db)
+
+            candidate = (await db.execute(select(MwxCatalogCandidate))).scalar_one()
+            mapping = (await db.execute(select(SourceTitleMapping))).scalar_one()
+        assert (report["mapped_existing"], report["unmatched"]) == (1, 0)
+        assert (candidate.state, candidate.title_id) == ("imported", title_id)
+        assert (mapping.title_id, mapping.source_key) == (title_id, "nyora-example")
     finally:
         await engine.dispose()

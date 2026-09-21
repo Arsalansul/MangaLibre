@@ -20,6 +20,11 @@ class MangaDexChapterProvider:
         supported_languages=frozenset({"ru", "en", "ja", "ko", "zh"}),
     )
 
+    # The richest description any source gives us, and the one whose own id
+    # `titles.mangadex_id` is: a row created from it is indistinguishable from
+    # one `sync_manga` imported, which is where most of the catalogue came from.
+    may_create_titles = True
+
     def __init__(self, client: MangaDexService | None = None):
         self.client = client or mangadex_service
 

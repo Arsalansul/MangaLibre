@@ -118,15 +118,33 @@ class CatalogMetadata:
 
 @runtime_checkable
 class CatalogMetadataProvider(Protocol):
-    """A source the candidate queue can build a whole title from.
+    """A source the candidate queue can ask about a whole title.
 
-    Declaring it is what separates a source that may create a title from one
-    that may only be matched against titles that already exist. Nyora is the
-    second kind today: the bridge reports covers as loopback URLs into its own
-    helper process, so a title created from one would have no cover at all.
+    Declaring it separates a source the queue can decide about from one it can
+    only file away: a provider that reports chapters and nothing else has no
+    name, no cover and no authors to match against, so a candidate for it is
+    not a question the queue can answer.
     """
 
     async def catalog_metadata(self, source_title_id: str) -> CatalogMetadata: ...
+
+
+def may_create_titles(provider: object) -> bool:
+    """Whether this source's description may stand as a title's only record.
+
+    A second and separate question from `CatalogMetadataProvider`, because the
+    two bars are different heights. Describing a work well enough to recognise
+    it among the titles we already have is not the same as describing it well
+    enough to be the only thing the catalogue ever knows about it. Nyora
+    clears the first and not the second: its bridge reports covers as loopback
+    URLs into a helper process whose port changes every run, so a title
+    created from one would have no cover and no way to ever get one.
+
+    The default is no. A source added later then maps quietly until someone
+    has looked at what it actually reports, rather than quietly filling the
+    catalogue with rows nobody meant to create.
+    """
+    return bool(getattr(provider, "may_create_titles", False))
 
 
 @runtime_checkable

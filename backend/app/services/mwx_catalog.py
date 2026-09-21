@@ -10,7 +10,7 @@ from sqlalchemy.orm import selectinload
 from app.models.models import MwxCatalogCandidate, MwxCatalogCursor, SourceTitleMapping, Title, TitleGenre
 from app.services.authors import author_keys, link_authors
 from app.services.chapter_providers import chapter_provider_registry
-from app.services.chapter_providers.base import CatalogMetadataProvider
+from app.services.chapter_providers.base import CatalogMetadataProvider, may_create_titles
 from app.services.chapter_providers.mwx import MwxChapterProvider, plain
 from app.services.genres import resolve_genre_id
 from app.services.mwx_metadata import cover_proxy_url, enforce_source_age_rating, metadata_snapshot
@@ -170,7 +170,7 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
 
     name_index, authors_by_title, titles_by_id = await load_title_indexes()
     report = {"created": 0, "mapped_existing": 0, "ambiguous": 0, "failed": 0,
-              "auto_accepted": 0, "skipped": 0}
+              "auto_accepted": 0, "skipped": 0, "unmatched": 0}
 
     async def fetch(candidate):
         candidate_id, source_key, source_title_id = candidate
@@ -181,11 +181,12 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                     f"{source_key} reports chapters but not whole titles"
                 )
             found = await provider.catalog_metadata(source_title_id)
-            return candidate_id, found.snapshot, found.source_title_id, None
+            return (candidate_id, found.snapshot, found.source_title_id,
+                    may_create_titles(provider), None)
         except Exception as exc:  # recorded against this candidate below
-            return candidate_id, None, None, exc
+            return candidate_id, None, None, False, exc
 
-    async def apply_result(candidate_id, snapshot, source_title_id, fetch_error):
+    async def apply_result(candidate_id, snapshot, source_title_id, may_create, fetch_error):
         nonlocal name_index, authors_by_title, titles_by_id
         try:
             candidate = await db.get(MwxCatalogCandidate, candidate_id)
@@ -229,6 +230,25 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                 matches = {leader}
                 report["auto_accepted"] += 1
             title = await db.get(Title, next(iter(matches))) if matches else None
+            if title is None and not may_create:
+                # This source describes a work well enough to recognise it among
+                # the titles we already have, but not well enough to be the only
+                # thing the catalogue ever knows about one. Nothing matched, so
+                # there is nothing to attach it to -- and nothing to import.
+                #
+                # A state of its own rather than "failed": no request went wrong
+                # and no attempt is worth spending, and rather than "skipped",
+                # which says the source cannot describe titles at all. What is
+                # kept is the description, so that the day the title arrives
+                # from a source that may create it, this row can be matched
+                # again without asking the site a second time.
+                candidate.state = "unmatched"
+                candidate.error = f"{candidate.source_key} may only map onto titles we already have"
+                candidate.metadata_snapshot = snapshot
+                candidate.group_key = group_key_for(snapshot, candidate.catalog_title)
+                report["unmatched"] += 1
+                await db.commit()
+                return
             if title is None:
                 title = await create_title_from_snapshot(db, snapshot, candidate.source_key)
                 for name in title_names(title):

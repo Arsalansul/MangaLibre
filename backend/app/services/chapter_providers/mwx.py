@@ -318,6 +318,12 @@ class MwxEngine(Engine):
 
 
 class MwxChapterProvider:
+    # An MWX source reports a title's name, cover, authors, status and tags off
+    # its own catalogue page, which is everything a catalogue row is made of --
+    # and the cover, the part a reader actually sees missing, is re-served from
+    # our own proxy rather than hotlinked, so it survives the source.
+    may_create_titles = True
+
     def __init__(self, spec: dict):
         self.spec = spec
         self.parser = spec["parser"]
