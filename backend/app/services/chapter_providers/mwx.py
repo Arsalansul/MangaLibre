@@ -39,6 +39,14 @@ def is_unnumbered_extra(item: dict, parser: str) -> bool:
     return parser in UNNUMBERED_EXTRA_SOURCES and "[extra]" in plain(item.get("title", "")).casefold()
 
 
+def is_placeholder_chapter(item: dict, parser: str) -> bool:
+    """Identify source UI rows that are not published chapters."""
+    if parser != "mangarawclub":
+        return False
+    label = plain(item.get("title", "")).casefold()
+    return bool(re.search(r"\bcoming[_\s-]*soon\b", label))
+
+
 def aggregate_rating_from_html(page: str) -> tuple[float, int] | None:
     """Read schema.org/JSON aggregate ratings and normalize them to 10."""
     decoded = page
@@ -481,6 +489,11 @@ class MwxChapterProvider:
                             continue
                         raise
         for item in chapters:
+            # Manga Geko includes a `coming_soon` card in the same collection
+            # as real releases. It has no chapter identity and must not turn a
+            # healthy title into a permanent parser failure.
+            if is_placeholder_chapter(item, self.parser):
+                continue
             url = normalize_public_url(item["link"], self.html_hosts)
             try:
                 number, volume = chapter_number(item, single=len(chapters) == 1, parser=self.parser)

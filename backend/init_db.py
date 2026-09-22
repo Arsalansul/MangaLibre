@@ -83,6 +83,18 @@ async def create_tables():
         await conn.execute(text(
             "ALTER TABLE source_title_mappings ADD COLUMN IF NOT EXISTS chapters_refreshed_at TIMESTAMPTZ"
         ))
+        # Manga Geko exposes a `coming_soon` UI card beside real chapters. Old
+        # builds treated it as a structural parser failure and permanently
+        # stopped the mapping. The adapter now skips that card, so release only
+        # mappings stopped for this exact, now-understood shape.
+        await conn.execute(text("""
+            UPDATE source_title_mappings
+            SET chapter_refresh_error = NULL,
+                chapter_refresh_failed_at = NULL,
+                chapters_refreshed_at = NULL
+            WHERE source_key = 'mwx-mangarawclub'
+              AND lower(chapter_refresh_error) ~ 'coming[_ -]*soon'
+        """))
         await conn.execute(text("""
             UPDATE source_title_mappings SET source_key = 'mwx-mangabuff'
             WHERE source_key = 'mangabuff'

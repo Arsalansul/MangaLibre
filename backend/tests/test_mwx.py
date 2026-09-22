@@ -89,6 +89,26 @@ def test_mangarawclub_decimal_chapter_comes_from_the_slug():
     assert chapter == ("7.5", None)
 
 
+def test_mangarawclub_ignores_coming_soon_placeholder():
+    provider = MwxChapterProvider({
+        "parser": "mangarawclub", "name": "Manga Geko", "language": "en",
+        "html_hosts": ["www.mgeko.cc"], "image_hosts": ["images.test"],
+        "cover_hosts": ["images.test"], "enabled": True,
+    })
+    chapters = provider.chapters_from_metadata({"chapters": [
+        {
+            "link": "https://www.mgeko.cc/reader/en/work-chapter-coming-soon-eng-li/",
+            "title": "Chapters coming_soon eng li",
+        },
+        {
+            "link": "https://www.mgeko.cc/reader/en/work-chapter-7-eng-li/",
+            "title": "Chapters 7 eng li",
+        },
+    ]})
+
+    assert [chapter.chapter_number for chapter in chapters] == ["7"]
+
+
 def test_mangakatana_decimal_suffix_is_a_sequence_identifier():
     assert chapter_number({
         "title": "Chapter 315.10: Turn Back the Pendulum 10",
