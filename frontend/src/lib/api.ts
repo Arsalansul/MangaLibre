@@ -162,6 +162,7 @@ export interface CatalogParams {
   title_language?: string;
   age?: "safe" | "adult";
   min_rating?: number;
+  min_rating_count?: number;
   min_chapters?: number;
 }
 

@@ -41,6 +41,7 @@ async def _catalog_query(
         year=None,
         age=None,
         min_rating=None,
+        min_rating_count=None,
         min_chapters=min_chapters,
         chapter_language=chapter_language,
         title_language=title_language,

@@ -57,7 +57,7 @@ async def _catalog(monkeypatch, **kwargs):
     params = dict(
         page=1, limit=25, type=None, status=None,
         genre=[], tag=[], exclude_genre=[], exclude_tag=[], match="all",
-        year=None, age=None, min_rating=None, min_chapters=None,
+        year=None, age=None, min_rating=None, min_rating_count=None, min_chapters=None,
         chapter_language=None, title_language=None,
         sort="rating", order=None, db=db,
     )
@@ -173,3 +173,10 @@ async def test_a_label_the_vocabulary_cannot_place_is_dropped(monkeypatch):
     )
     assert result["applied"]["genre"] == ["drama"]
     assert "HAVING" not in listing
+
+
+@pytest.mark.asyncio
+async def test_min_rating_count_filters_listing_and_total(monkeypatch):
+    _result, listing, counting = await _catalog(monkeypatch, min_rating_count=25)
+    for sql in (listing, counting):
+        assert "titles.rating_count >= 25" in sql

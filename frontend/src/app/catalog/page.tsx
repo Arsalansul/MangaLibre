@@ -72,11 +72,15 @@ export default async function CatalogPage({ searchParams }: { searchParams: Sear
   const age = one(searchParams.age) === "adult" ? "adult" : "safe";
   const ratingValue = Number(one(searchParams.min_rating));
   const minRating = [6, 7, 8, 9].includes(ratingValue) ? ratingValue : undefined;
+  const ratingCountValue = Number(one(searchParams.min_rating_count));
+  const minRatingCount = sort === "rating" && Number.isInteger(ratingCountValue) && ratingCountValue >= 0 && one(searchParams.min_rating_count)
+    ? ratingCountValue
+    : undefined;
   const chaptersValue = Number(one(searchParams.min_chapters));
   const minChapters = [1, 10, 50, 100].includes(chaptersValue) ? chaptersValue : undefined;
 
   let failed = false;
-  const data = await fetchCatalog({ page, limit: INITIAL_PAGE_SIZE, sort, type: type || undefined, status: status || undefined, order, year, genre, tag, exclude_genre: excludeGenre, exclude_tag: excludeTag, match, age, min_rating: minRating, min_chapters: minChapters, chapter_language: chapterLanguage || undefined }).catch(() => {
+  const data = await fetchCatalog({ page, limit: INITIAL_PAGE_SIZE, sort, type: type || undefined, status: status || undefined, order, year, genre, tag, exclude_genre: excludeGenre, exclude_tag: excludeTag, match, age, min_rating: minRating, min_rating_count: minRatingCount, min_chapters: minChapters, chapter_language: chapterLanguage || undefined }).catch(() => {
     failed = true;
     return null;
   });
@@ -97,7 +101,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Sear
     exclude_tag: barred.tag,
     match,
     year: year?.toString() || "", age,
-    min_rating: minRating?.toString() || "", min_chapters: minChapters?.toString() || "",
+    min_rating: minRating?.toString() || "", min_rating_count: minRatingCount?.toString() || "", min_chapters: minChapters?.toString() || "",
   };
   const selectedLabels = [
     ...values.genre.map((slug) => ({ key: "genre" as const, slug })),
@@ -122,7 +126,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Sear
             {failed ? (
               <div className="border border-[#d2c3a8]/20 px-6 py-20 text-center" role="alert"><p className="font-serif text-xl text-[#ddd3c2]"><UiText ru="Каталог временно недоступен" en="The catalog is temporarily unavailable" /></p><p className="mt-2 text-sm text-[#968e82]"><UiText ru="Обновите страницу или попробуйте немного позже." en="Refresh the page or try again later." /></p></div>
             ) : items.length > 0 ? (
-              <CatalogInfinite initialItems={items} initialTotal={total} initialPage={page} sort={sort} type={type} status={status} order={order} year={year} genre={values.genre} tag={values.tag} excludeGenre={values.exclude_genre} excludeTag={values.exclude_tag} match={match} age={age} minRating={minRating} minChapters={minChapters} chapterLanguage={chapterLanguage} />
+              <CatalogInfinite initialItems={items} initialTotal={total} initialPage={page} sort={sort} type={type} status={status} order={order} year={year} genre={values.genre} tag={values.tag} excludeGenre={values.exclude_genre} excludeTag={values.exclude_tag} match={match} age={age} minRating={minRating} minRatingCount={minRatingCount} minChapters={minChapters} chapterLanguage={chapterLanguage} />
             ) : (
               <CatalogEmpty genres={genres} selected={selectedLabels} match={match} />
             )}

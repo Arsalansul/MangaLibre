@@ -271,6 +271,7 @@ async def get_catalog(
     year: Optional[int] = Query(None, ge=1900, le=2100),
     age: Optional[str] = Query(None, pattern="^(safe|adult)$"),
     min_rating: Optional[float] = Query(None, ge=0, le=10),
+    min_rating_count: Optional[int] = Query(None, ge=0),
     min_chapters: Optional[int] = Query(None, ge=0),
     chapter_language: Optional[str] = Query(
         None,
@@ -327,6 +328,8 @@ async def get_catalog(
         filters.append(Title.is_adult.is_(True))
     if min_rating is not None:
         filters.append(Title.rating >= min_rating)
+    if min_rating_count is not None:
+        filters.append(Title.rating_count >= min_rating_count)
     # `title_language` was the original, misleading public parameter name. Keep
     # it as an alias for bookmarked URLs/API clients, with the new name taking
     # precedence if both are supplied.
@@ -459,7 +462,7 @@ async def get_catalog(
         return (await db.execute(count_query)).scalar() or 0
 
     signature = hashlib.sha1(json.dumps([
-        type, status, year, age, min_rating, min_chapters,
+        type, status, year, age, min_rating, min_rating_count, min_chapters,
         requested_chapter_language, sorted(selected_ids), sorted(excluded_ids), match,
     ], default=str).encode()).hexdigest()[:16]
     total = await catalog_cache.get_or_compute(

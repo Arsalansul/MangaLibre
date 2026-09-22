@@ -27,6 +27,7 @@ interface CatalogInfiniteProps {
   match: VocabularyMatch;
   age: string;
   minRating?: number;
+  minRatingCount?: number;
   minChapters?: number;
   chapterLanguage: string;
 }
@@ -66,6 +67,7 @@ export function CatalogInfinite({
   match,
   age,
   minRating,
+  minRatingCount,
   minChapters,
   chapterLanguage,
 }: CatalogInfiniteProps) {
@@ -81,7 +83,7 @@ export function CatalogInfinite({
   const picked = genre.length + tag.length;
   const narrowed = Boolean(
     type || status || picked || excludeGenre.length || excludeTag.length || year ||
-      chapterLanguage || minRating || minChapters || age === "adult",
+      chapterLanguage || minRating || minRatingCount !== undefined || minChapters || age === "adult",
   );
   // Under "any" every extra label makes the list longer, so the usual
   // advice -- clear a filter to see more -- is the opposite of true.
@@ -150,6 +152,7 @@ export function CatalogInfinite({
       match,
       age: age === "safe" || age === "adult" ? age : undefined,
       min_rating: minRating,
+      min_rating_count: minRatingCount,
       min_chapters: minChapters,
       chapter_language: chapterLanguage || undefined,
     })
@@ -203,7 +206,7 @@ export function CatalogInfinite({
         setLoading(false);
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sort, order, type, status, year, genre, tag, excludeGenre, excludeTag, match, age, minRating, minChapters, chapterLanguage]);
+  }, [sort, order, type, status, year, genre, tag, excludeGenre, excludeTag, match, age, minRating, minRatingCount, minChapters, chapterLanguage]);
 
   useEffect(() => {
     const onScroll = () => {

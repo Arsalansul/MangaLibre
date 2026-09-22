@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { FormEvent, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { FormEvent, useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 import { ChevronDown, SlidersHorizontal, X } from "lucide-react";
 import { CHAPTER_LANGUAGE_LABELS } from "@/lib/chapter-language";
 import { fetchCatalogTotal } from "@/lib/api";
@@ -23,6 +23,7 @@ export interface CatalogFilterValues {
   year: string;
   age: string;
   min_rating: string;
+  min_rating_count: string;
   min_chapters: string;
 }
 
@@ -34,11 +35,11 @@ interface CatalogFiltersProps {
 }
 
 const fieldClass = "h-11 w-full appearance-none border border-[#d2c3a8]/25 bg-[#151715] px-3 pr-9 text-sm text-[#ddd4c5] outline-none transition-colors placeholder:text-[#9d9487] hover:border-[#d2c3a8]/40 focus-visible:border-[#a83a37] focus-visible:ring-2 focus-visible:ring-[#a83a37]/35";
-const keys = ["sort", "order", "type", "status", "chapter_language", "title_language", "genre", "tag", "exclude_genre", "exclude_tag", "match", "year", "age", "min_rating", "min_chapters", "page"];
+const keys = ["sort", "order", "type", "status", "chapter_language", "title_language", "genre", "tag", "exclude_genre", "exclude_tag", "match", "year", "age", "min_rating", "min_rating_count", "min_chapters", "page"];
 const EMPTY: CatalogFilterValues = {
   sort: "rating", order: "desc", type: "", status: "", chapter_language: "",
   genre: [], tag: [], exclude_genre: [], exclude_tag: [], match: "all",
-  year: "", age: "safe", min_rating: "", min_chapters: "",
+  year: "", age: "safe", min_rating: "", min_rating_count: "", min_chapters: "",
 };
 
 // `toLocaleString()` groups differently on the server than in the browser, and
@@ -47,11 +48,19 @@ function groupDigits(value: number) {
   return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
 }
 
-/** How many of the ten controls the reader has actually moved. */
+/** How many controls the reader has actually moved. */
 function activeCount(values: CatalogFilterValues) {
   return (
     values.genre.length + values.tag.length + values.exclude_genre.length + values.exclude_tag.length +
-    [values.type, values.status, values.chapter_language, values.year, values.min_rating, values.min_chapters]
+    [
+      values.type,
+      values.status,
+      values.chapter_language,
+      values.year,
+      values.min_rating,
+      values.sort === "rating" ? values.min_rating_count : "",
+      values.min_chapters,
+    ]
       .filter(Boolean).length +
     (values.age === "adult" ? 1 : 0)
   );
@@ -66,6 +75,7 @@ export function CatalogFilters({ values, genres, mobileOnly, desktopOnly }: Cata
   const [open, setOpen] = useState(false);
   const [preview, setPreview] = useState<number | null>(null);
   const [isPending, startTransition] = useTransition();
+  const ratingCountId = useId();
   useEffect(() => setDraft(values), [values]);
 
   const genreOptions = useMemo(() => genres.filter((entry) => entry.kind === "genre"), [genres]);
@@ -95,6 +105,7 @@ export function CatalogFilters({ values, genres, mobileOnly, desktopOnly }: Cata
         match: draft.match,
         age: draft.age === "adult" ? "adult" : "safe",
         min_rating: draft.min_rating ? Number(draft.min_rating) : undefined,
+        min_rating_count: draft.sort === "rating" && draft.min_rating_count ? Number(draft.min_rating_count) : undefined,
         min_chapters: draft.min_chapters ? Number(draft.min_chapters) : undefined,
         chapter_language: draft.chapter_language || undefined,
       })
@@ -112,6 +123,7 @@ export function CatalogFilters({ values, genres, mobileOnly, desktopOnly }: Cata
     put("sort", next.sort); put("order", next.order); put("type", next.type);
     put("status", next.status); put("chapter_language", next.chapter_language);
     put("year", next.year); put("age", next.age); put("min_rating", next.min_rating);
+    if (next.sort === "rating") put("min_rating_count", next.min_rating_count);
     put("min_chapters", next.min_chapters);
     (["genre", "tag", "exclude_genre", "exclude_tag"] as const).forEach((key) =>
       next[key].forEach((slug) => params.append(key, slug)),
@@ -178,7 +190,43 @@ export function CatalogFilters({ values, genres, mobileOnly, desktopOnly }: Cata
       <FilterGroup title={l("Минимальный рейтинг", "Minimum rating")}><Select value={draft.min_rating} onChange={(value) => set("min_rating", value)}><option value="">{l("Любой", "Any")}</option>{[9,8,7,6].map((value) => <option key={value} value={value}>{l("От", "From")} {value}</option>)}</Select></FilterGroup>
       <FilterGroup title={l("Год выпуска", "Release year")}><input className={fieldClass} type="number" min="1900" max="2100" inputMode="numeric" placeholder={l("Например, 2024", "For example, 2024")} value={draft.year} onChange={(e) => set("year", e.target.value)} /></FilterGroup>
       <FilterGroup title={l("Количество глав", "Chapter count")}><Select value={draft.min_chapters} onChange={(value) => set("min_chapters", value)}><option value="">{l("Любое", "Any")}</option>{[1,10,50,100].map((value) => <option key={value} value={value}>{l("От", "From")} {value}</option>)}</Select></FilterGroup>
-      <FilterGroup title={l("Сортировка", "Sort")}><Select value={draft.sort} onChange={(value) => set("sort", value)}><option value="rating">{l("По рейтингу", "By rating")}</option><option value="created_at">{l("По дате добавления", "By date added")}</option><option value="title">{l("По названию", "By title")}</option><option value="year">{l("По году", "By year")}</option></Select><Select value={draft.order} onChange={(value) => set("order", value)}><option value="desc">{l("По убыванию", "Descending")}</option><option value="asc">{l("По возрастанию", "Ascending")}</option></Select></FilterGroup>
+      <FilterGroup title={l("Сортировка", "Sort")}>
+        <Select
+          value={draft.sort}
+          onChange={(value) => setDraft((current) => ({
+            ...current,
+            sort: value,
+            min_rating_count: value === "rating" ? current.min_rating_count : "",
+          }))}
+        >
+          <option value="rating">{l("По рейтингу", "By rating")}</option>
+          <option value="created_at">{l("По дате добавления", "By date added")}</option>
+          <option value="title">{l("По названию", "By title")}</option>
+          <option value="year">{l("По году", "By year")}</option>
+        </Select>
+        <Select value={draft.order} onChange={(value) => set("order", value)}><option value="desc">{l("По убыванию", "Descending")}</option><option value="asc">{l("По возрастанию", "Ascending")}</option></Select>
+        {draft.sort === "rating" && (
+          <div className="space-y-2 pt-1">
+            <label className="block text-xs font-medium text-[#aaa193]" htmlFor={ratingCountId}>
+              {l("Минимальное количество оценок", "Minimum number of ratings")}
+            </label>
+            <input
+              id={ratingCountId}
+              className={`${fieldClass} pr-3 tabular-nums`}
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              autoComplete="off"
+              value={draft.min_rating_count}
+              onChange={(event) => set("min_rating_count", event.target.value.replace(/\D/g, ""))}
+              aria-describedby={`${ratingCountId}-hint`}
+            />
+            <p id={`${ratingCountId}-hint`} className="text-xs leading-5 text-[#8f887d]">
+              {l("Показывать тайтлы с указанным числом оценок или больше.", "Show titles with at least this many ratings.")}
+            </p>
+          </div>
+        )}
+      </FilterGroup>
       <div className="grid grid-cols-2 gap-3 border-t border-[#d2c3a8]/15 pt-5">
         <button className="h-11 bg-[#a33734] px-3 text-sm font-medium tabular-nums text-[#fff8eb] transition-colors hover:bg-[#b94540] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d78a80] disabled:cursor-wait disabled:opacity-60" type="submit" disabled={isPending}>
           {isPending
