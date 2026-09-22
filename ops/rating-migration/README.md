@@ -12,9 +12,14 @@
 
 ```powershell
 New-Item -ItemType Directory -Force migration\rating-seeds | Out-Null
-docker compose exec -T db psql -U webmanga -d webmanga -c "COPY (SELECT id AS title_id, rating_seed, rating_seed_count, rating_seed_source, rating_seed_source_url, rating_seed_checked_at FROM titles WHERE rating_seed_checked_at IS NOT NULL ORDER BY id) TO STDOUT WITH (FORMAT csv, HEADER true)" | Set-Content -Encoding utf8NoBOM migration\rating-seeds\rating-seeds.csv
+$csv = docker compose exec -T db psql -U webmanga -d webmanga -c "COPY (SELECT id AS title_id, rating_seed, rating_seed_count, rating_seed_source, rating_seed_source_url, rating_seed_checked_at FROM titles WHERE rating_seed_checked_at IS NOT NULL ORDER BY id) TO STDOUT WITH (FORMAT csv, HEADER true)"
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllLines((Join-Path (Get-Location) 'migration\rating-seeds\rating-seeds.csv'), [string[]]$csv, $utf8)
 Get-FileHash migration\rating-seeds\rating-seeds.csv -Algorithm SHA256
 ```
+
+Запись через `System.IO.File` работает как в Windows PowerShell 5.1, так и в
+PowerShell 7 и не добавляет BOM в начало CSV.
 
 Перед копированием CSV первая строка должна быть заголовком `title_id,...`, а
 число последующих строк должно совпадать с числом проверенных тайтлов.
