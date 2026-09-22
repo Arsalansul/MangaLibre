@@ -345,6 +345,24 @@ def test_yaoipoisk_empty_chapter_endpoint_is_not_a_parser_failure(monkeypatch):
         engine.close()
 
 
+def test_mangarawclub_empty_all_chapters_page_is_not_a_parser_failure(monkeypatch):
+    from app.vendor.mwx.engine import Engine
+
+    engine = MwxEngine("mangarawclub", hosts=frozenset({"example.test"}))
+    engine.chapter_list_html = '<ul class="chapter-list"></ul>'
+
+    def manga(_engine, _url, *, include_chapters=True):
+        if include_chapters:
+            raise ParserError("mangarawclub: главы не найдены; возможно, источник требует адаптер")
+        return {"title": "Empty title"}
+
+    monkeypatch.setattr(Engine, "manga", manga)
+    try:
+        assert engine.manga("https://example.test/manga/empty/")["chapters"] == []
+    finally:
+        engine.close()
+
+
 def test_mangabuff_authenticates_lazily_for_chapter_routes(monkeypatch):
     engine = MwxEngine("mangabuff", hosts=frozenset({"mangabuff.ru"}))
     engine.client = MagicMock()

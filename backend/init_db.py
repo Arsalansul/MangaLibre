@@ -95,6 +95,18 @@ async def create_tables():
             WHERE source_key = 'mwx-mangarawclub'
               AND lower(chapter_refresh_error) ~ 'coming[_ -]*soon'
         """))
+        # Re-evaluate Manga Geko mappings stopped only because the site had a
+        # valid, structurally empty all-chapters page. The adapter can now tell
+        # that state from a broken chapter selector.
+        await conn.execute(text("""
+            UPDATE source_title_mappings
+            SET chapter_refresh_error = NULL,
+                chapter_refresh_failed_at = NULL,
+                chapters_refreshed_at = NULL
+            WHERE source_key = 'mwx-mangarawclub'
+              AND chapter_refresh_error =
+                  'mangarawclub: главы не найдены; возможно, источник требует адаптер'
+        """))
         await conn.execute(text("""
             UPDATE source_title_mappings SET source_key = 'mwx-mangabuff'
             WHERE source_key = 'mangabuff'

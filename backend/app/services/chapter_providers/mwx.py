@@ -226,11 +226,15 @@ class MwxEngine(Engine):
         text = data.decode(self.source.data.get("encoding") or "utf-8", errors="replace")
         # Kept from the title page only: the chapter-list pages fetched
         # afterwards would otherwise overwrite it. See manga() below.
-        if self.parser in {"mangabuff", "mangahere", "mangatown"} and re.fullmatch(
+        if self.parser in {"mangabuff", "mangahere", "mangatown", "mangarawclub"} and re.fullmatch(
             r"/manga/[^/]+/?", urlsplit(final).path
         ):
             self.title_html = text
         if self.parser == "yaoipoisk" and urlsplit(final).path.endswith("/chaptersList"):
+            self.chapter_list_html = text
+        if self.parser == "mangarawclub" and re.fullmatch(
+            r"/manga/[^/]+/all-chapters/?", urlsplit(final).path
+        ):
             self.chapter_list_html = text
         return text, final
 
@@ -259,12 +263,18 @@ class MwxEngine(Engine):
                 and "chapters-infinite-pagination" in getattr(self, "chapter_list_html", "")
                 and "chapter-item" not in getattr(self, "chapter_list_html", "")
             )
+            mangarawclub_empty = (
+                self.parser == "mangarawclub"
+                and 'class="chapter-list"' in getattr(self, "chapter_list_html", "")
+                and "data-chapterno" not in getattr(self, "chapter_list_html", "")
+            )
             if (
                 include_chapters
                 and "главы не найдены" in str(exc)
                 and (
                     source_declares_empty
                     or yaoipoisk_empty
+                    or mangarawclub_empty
                 )
             ):
                 result = super().manga(url, include_chapters=False)
