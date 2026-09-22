@@ -109,6 +109,29 @@ def test_mangarawclub_ignores_coming_soon_placeholder():
     assert [chapter.chapter_number for chapter in chapters] == ["7"]
 
 
+def test_mangarawclub_ignores_corrupt_unnumbered_chapter_slug():
+    provider = MwxChapterProvider({
+        "parser": "mangarawclub", "name": "Manga Geko", "language": "en",
+        "html_hosts": ["www.mgeko.cc"], "image_hosts": ["images.test"],
+        "cover_hosts": ["images.test"], "enabled": True,
+    })
+    chapters = provider.chapters_from_metadata({"chapters": [
+        {
+            "link": (
+                "https://www.mgeko.cc/reader/en/the-prime-immortal-magic-chapter-"
+                "https-www-toonix-xyzcdn-mangarawthe-prime-immortal-magicchapter-eng-li/"
+            ),
+            "title": "Chapters https:www.toonix.xyzcdn_mangarawthe prime immortal magicchapter eng li",
+        },
+        {
+            "link": "https://www.mgeko.cc/reader/en/the-prime-immortal-magic-chapter-140-eng-li/",
+            "title": "Chapters 140 eng li",
+        },
+    ]})
+
+    assert [chapter.chapter_number for chapter in chapters] == ["140"]
+
+
 def test_mangakatana_decimal_suffix_is_a_sequence_identifier():
     assert chapter_number({
         "title": "Chapter 315.10: Turn Back the Pendulum 10",

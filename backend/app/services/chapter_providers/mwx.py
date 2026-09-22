@@ -44,7 +44,16 @@ def is_placeholder_chapter(item: dict, parser: str) -> bool:
     if parser != "mangarawclub":
         return False
     label = plain(item.get("title", "")).casefold()
-    return bool(re.search(r"\bcoming[_\s-]*soon\b", label))
+    if re.search(r"\bcoming[_\s-]*soon\b", label):
+        return True
+    path = urlsplit(item.get("link", "")).path.casefold()
+    if "-chapter-" not in path:
+        return False
+    chapter_slug = path.rsplit("-chapter-", 1)[1]
+    chapter_slug = re.sub(r"-(?:eng|raw)-li/?$", "", chapter_slug)
+    # A damaged Manga Geko row can contain an image/CDN path where the chapter
+    # number belongs. Real reader routes always retain at least one digit.
+    return not bool(re.search(r"[0-9]", chapter_slug))
 
 
 def aggregate_rating_from_html(page: str) -> tuple[float, int] | None:

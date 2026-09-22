@@ -107,6 +107,19 @@ async def create_tables():
               AND chapter_refresh_error =
                   'mangarawclub: главы не найдены; возможно, источник требует адаптер'
         """))
+        # Some Manga Geko lists contain one corrupt CDN-like row among hundreds
+        # of valid numbered chapters. The adapter now discards that row rather
+        # than stopping the whole title, so retry mappings stopped by that
+        # recognisable label shape.
+        await conn.execute(text("""
+            UPDATE source_title_mappings
+            SET chapter_refresh_error = NULL,
+                chapter_refresh_failed_at = NULL,
+                chapters_refreshed_at = NULL
+            WHERE source_key = 'mwx-mangarawclub'
+              AND lower(chapter_refresh_error) ~
+                  '^cannot determine actual chapter number: chapters https?:'
+        """))
         await conn.execute(text("""
             UPDATE source_title_mappings SET source_key = 'mwx-mangabuff'
             WHERE source_key = 'mangabuff'
