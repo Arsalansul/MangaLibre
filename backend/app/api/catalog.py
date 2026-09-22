@@ -239,9 +239,12 @@ async def _refresh_mwx_chapters(title_id: int, db: AsyncSession) -> None:
             await db.commit()
         finally:
             # A working source keeps its own thirty-minute interval. A failed
-            # one becomes retryable after a minute even when another source on
-            # the same title succeeded. Cancellation follows the same path.
-            if not succeeded and not terminal_failure:
+            # one keeps only a minute-long claim. Persistent parser failures
+            # are still blocked by their database flag, while clearing that
+            # flag after an adapter fix no longer leaves a stale 30-minute
+            # Redis claim that looks like an endless refresh. Cancellation
+            # follows the same path.
+            if not succeeded:
                 await redis_lock_manager.shorten(claim_key, MWX_CHAPTER_RETRY_INTERVAL)
 
 

@@ -383,7 +383,9 @@ async def test_parser_failure_stops_that_source_and_reports_it_once():
     assert mapping.chapter_refresh_failed_at is not None
     db.commit.assert_awaited_once()
     report.assert_awaited_once()
-    keeper.shorten.assert_not_awaited()
+    keeper.shorten.assert_awaited_once_with(
+        "mwx-chapter-refresh:7:mwx-a", MWX_CHAPTER_RETRY_INTERVAL
+    )
 
     # The persisted state prevents another request and another Telegram report.
     service_cls.return_value.sync_title_chapters.reset_mock()
@@ -413,7 +415,9 @@ async def test_permanent_http_failure_stops_source_and_reports_it():
 
     assert mapping.chapter_refresh_error == "missing"
     report.assert_awaited_once()
-    keeper.shorten.assert_not_awaited()
+    keeper.shorten.assert_awaited_once_with(
+        "mwx-chapter-refresh:7:mwx-a", MWX_CHAPTER_RETRY_INTERVAL
+    )
 
 
 @pytest.mark.asyncio
