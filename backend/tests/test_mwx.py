@@ -412,40 +412,6 @@ def test_mangabuff_authenticates_lazily_for_chapter_routes(monkeypatch):
     assert engine.client.post.call_args.kwargs["data"]["email"] == "reader@example.test"
 
 
-def test_mangapoisk_uses_its_dedicated_proxy_only(monkeypatch):
-    transports = []
-
-    def transport(*, retries, proxy=None):
-        value = SimpleNamespace(retries=retries, proxy=proxy)
-        transports.append(value)
-        return value
-
-    clients = []
-
-    def client(**kwargs):
-        value = MagicMock()
-        clients.append((value, kwargs))
-        return value
-
-    monkeypatch.setattr("app.services.chapter_providers.mwx.httpx.HTTPTransport", transport)
-    monkeypatch.setattr("app.services.chapter_providers.mwx.httpx.Client", client)
-    monkeypatch.setattr(
-        "app.services.chapter_providers.mwx.get_settings",
-        lambda: SimpleNamespace(MANGAPOISK_PROXY_URL=" http://proxy.example.test:3128 "),
-    )
-
-    mangapoisk = MwxEngine("mangapoisk", hosts=frozenset({"mangapoisk.me"}))
-    mangabuff = MwxEngine("mangabuff", hosts=frozenset({"mangabuff.ru"}))
-
-    assert transports[0].proxy == "http://proxy.example.test:3128"
-    assert transports[1].proxy is None
-    assert all(item.retries == 2 for item in transports)
-    assert clients[0][1]["transport"] is transports[0]
-    assert clients[1][1]["transport"] is transports[1]
-    mangapoisk.close()
-    mangabuff.close()
-
-
 def test_yaoipoisk_reversed_chapter_identifier_is_recovered():
     provider = MwxChapterProvider({
         "parser": "yaoipoisk", "name": "YaoiPoisk", "language": "ru",

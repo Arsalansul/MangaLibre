@@ -81,9 +81,6 @@ class Settings(BaseSettings):
     # backend and are never exposed through an API response.
     MANGABUFF_LOGIN: str = ""
     MANGABUFF_PASSWORD: str = ""
-    # Optional HTTP CONNECT proxy for MangaPoisk HTML. Some hosting networks
-    # cannot connect to mangapoisk.me even though its image CDN is reachable.
-    MANGAPOISK_PROXY_URL: str = ""
     # Nyora sources exposed as chapter providers, as '<source id>@<language>'
     # (e.g. "parser:READMANGA_RU@ru"). Empty by default: the bridge lists ~390
     # parsers, and each one has to be checked against a real title before it is
