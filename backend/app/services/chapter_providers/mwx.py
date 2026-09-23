@@ -174,8 +174,11 @@ class MwxEngine(Engine):
         self._mangabuff_authenticated = False
         # A few image hosts occasionally drop a TLS handshake. Retry connection
         # setup only; application errors and parser failures still surface.
+        proxy_url = ""
+        if parser == "mangapoisk":
+            proxy_url = get_settings().MANGAPOISK_PROXY_URL.strip()
         self.client = httpx.Client(timeout=httpx.Timeout(timeout, connect=30), follow_redirects=False,
-                                   transport=httpx.HTTPTransport(retries=2))
+                                   transport=httpx.HTTPTransport(retries=2, proxy=proxy_url or None))
 
     def _authenticate_mangabuff(self) -> None:
         if self._mangabuff_authenticated:
