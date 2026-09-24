@@ -127,7 +127,8 @@ async def _claim_the_drain(db) -> bool:
         select(func.pg_try_advisory_xact_lock(NAME_KEY_DRAIN_LOCK))))
 
 
-async def reconcile_name_keys(db, *, full: bool | None = None) -> int:
+async def reconcile_name_keys(db, *, full: bool | None = None,
+                              budget: int | None = None) -> int:
     """Bring `title_name_keys` up to what the name columns currently say.
 
     Ordinarily this drains `title_name_key_queue`, which a trigger fills with
@@ -147,6 +148,12 @@ async def reconcile_name_keys(db, *, full: bool | None = None) -> int:
     the lock `_claim_the_drain` took. Committing each chunk instead -- which a
     budget makes tempting -- would quietly let a second drain in halfway
     through this one.
+
+    `budget` caps how many queued titles one call answers for, so that a caller
+    with a deadline of its own cannot be made to spend all of it here. A full
+    rebuild ignores it: half a rebuilt key table is not a state the catalogue
+    can be left in, and the caller that asked for one wants the whole thing or
+    nothing.
     """
     if full is None:
         if db.bind.dialect.name != "postgresql":
@@ -171,7 +178,16 @@ async def reconcile_name_keys(db, *, full: bool | None = None) -> int:
         await db.commit()
         return len(rows)
 
-    queued = (await db.execute(select(TitleNameKeyQueue.title_id))).scalars().all()
+    # Ordered, and the order is not decoration: with a `LIMIT` and no `ORDER
+    # BY` the rows a call sees are whatever the plan hands back, and an id can
+    # miss the cut any number of passes in a row. Ascending by id makes the
+    # queue a queue -- every note reaches the head after a bounded number of
+    # drains, because the ones ahead of it are deleted as they are answered.
+    queued = (await db.execute(
+        select(TitleNameKeyQueue.title_id)
+        .order_by(TitleNameKeyQueue.title_id)
+        .limit(budget)
+    )).scalars().all()
     if not queued:
         return 0
     # Claimed after the queue is read rather than before, so that the ordinary

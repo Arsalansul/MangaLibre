@@ -356,3 +356,47 @@ async def test_a_drain_that_finds_another_one_running_leaves_the_queue_alone():
     why reading the catalogue is an assertion here and not just the writes.
     """
     assert await reconcile_name_keys(_LockedOut(), full=True) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_drain_rewrites_at_most_its_budget_and_leaves_the_rest_queued():
+    """A caller with a deadline must be able to say how much of it to spend.
+
+    `enrich_mwx_metadata` drains the queue before it starts, inside its own
+    twenty-five minutes. Unbounded, a long queue makes that a livelock: the
+    pass never reaches a candidate, times out, and starts the same drain again.
+    Bounded, it answers for what it can and the scheduled drain owns the rest.
+
+    Lowest ids first, which is the part that makes the queue a queue: with a
+    limit and no order the same note can miss the cut forever.
+    """
+    engine, factory = await _factory()
+    try:
+        async with factory() as db:
+            rows = await _populate(db)
+            await reconcile_name_keys(db)
+
+            for row in rows[:4]:
+                row.title = f"Renamed {row.id}"
+                db.add(TitleNameKeyQueue(title_id=row.id))
+            await db.commit()
+
+            # `full` spelled out: on SQLite the automatic choice is a rebuild,
+            # which ignores the budget by design.
+            written = await reconcile_name_keys(db, full=False, budget=2)
+
+            # The budget counts titles; the return value counts keys, and a
+            # title has as many as it has names.
+            assert written == len(title_names(rows[0])) + len(title_names(rows[1]))
+            assert await titles_named(db, [f"renamed{rows[0].id}"]) == {
+                f"renamed{rows[0].id}": {rows[0].id}}
+            assert await titles_named(db, [f"renamed{rows[1].id}"]) == {
+                f"renamed{rows[1].id}": {rows[1].id}}
+            # Still answering to the name it no longer has, because nobody got
+            # to it -- the staleness the budget trades for the deadline.
+            assert await titles_named(db, [f"renamed{rows[2].id}"]) == {}
+            assert (await db.execute(
+                select(TitleNameKeyQueue.title_id).order_by(TitleNameKeyQueue.title_id)
+            )).scalars().all() == [rows[2].id, rows[3].id]
+    finally:
+        await engine.dispose()

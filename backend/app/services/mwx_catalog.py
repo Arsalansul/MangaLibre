@@ -26,6 +26,13 @@ from app.vendor.mwx.engine import EmptyCatalogPage
 METADATA_FETCH_CONCURRENCY = 12
 METADATA_SOURCE_DELAY_SECONDS = 1
 
+# How many queued titles this pass answers for before starting its own work.
+# Small on purpose: keeping the keys current is `drain_name_keys_job`'s
+# business, and all this pass needs is that the handful of titles written since
+# it last ran are findable by the matching below. Two thousand of them is a
+# second or two, against a twenty-five minute deadline.
+NAME_KEY_BUDGET = 2000
+
 
 class UnsupportedSource(LookupError):
     """This source can report chapters but cannot describe a whole title.
@@ -131,10 +138,14 @@ async def discover_mwx_catalog(db, *, pages_per_source=3) -> dict:
 async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
     """Enrich a fair, bounded metadata batch from every MWX source."""
     # Everything below matches against the stored keys, so the pass begins by
-    # bringing them up to what the name columns currently say. It is the
-    # recurring job that already writes titles, which makes it the place the
-    # queue the trigger fills gets drained.
-    await reconcile_name_keys(db)
+    # bringing them up to what the name columns currently say.
+    #
+    # Bounded, because this pass has a deadline and the drain does not. An
+    # unbounded drain on a long queue is a livelock: the pass never reaches a
+    # candidate, hits its timeout, and five minutes later starts the same drain
+    # from the same place. With a budget it does what it can and gets on with
+    # the work it exists for; the scheduled drain owns the rest.
+    await reconcile_name_keys(db, budget=NAME_KEY_BUDGET)
     source_keys = (await db.execute(
         select(MwxCatalogCandidate.source_key)
         .where(MwxCatalogCandidate.state.in_(("pending", "retry")))
