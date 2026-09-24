@@ -10,22 +10,12 @@ similar name -- out of the database at the cost of some coverage.
 Usage: python -m app.scripts.sync_nyora_catalog [--pages N] [--delay SECONDS]
        [--source KEY ...] [--dry-run]
 
-Do not run this against the production catalogue as it stands. Two reasons,
-both of which have to be fixed before it is safe again:
-
-`select(Title)` below loads every title as a full ORM object to build its own
-name index. That was written when the catalogue was small. It is 166k titles
-now, which measured at roughly 1.2 GB of resident memory, and the same
-measurement put the ceiling somewhere near 262k before the process is killed
-outright. `app.services.title_index.load_name_index` exists precisely because
-of this and reads only the columns a name index needs.
-
-And it writes `SourceTitleMapping(confirmed=True)` on a single exact name
-match of its own making. The catalogue's own matching -- `matching_titles`,
-the stored name keys, the candidate list for anything ambiguous -- was built
-to keep exactly that decision out of a script's hands, and this one predates
-it and goes around it. A wrong mapping written confirmed is not reviewed by
-anything afterwards.
+One thing is still missing before this is a finished job: a skipped ambiguity
+is recorded nowhere. A card whose name points at two local titles is exactly
+the case the candidate queue exists to put in front of an administrator, and
+here it is counted, written to the `--json` dump if one was asked for, and
+then forgotten. Every run rediscovers the same ambiguities and drops them
+again.
 """
 from __future__ import annotations
 
@@ -33,35 +23,23 @@ import argparse
 import asyncio
 import json
 import logging
-import re
 from collections import Counter
 
 from sqlalchemy import select
 
 from app.database.session import async_session
 from app.core.config import get_settings
-from app.models.models import SourceTitleMapping, Title
+from app.models.models import SourceTitleMapping
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.base import SourceTitleCandidate
 from app.services.chapter_providers.nyora import NyoraChapterProvider
 from app.services.sync_service import SyncService
+from app.services.title_index import matching_titles
+from app.services.title_match import name_snapshot, snapshot_keys
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
 settings = get_settings()
-
-
-def normalize_title(value: str) -> str:
-    return re.sub(r"\s+", " ", value.casefold()).strip()
-
-
-def title_names(title: Title) -> set[str]:
-    names = {title.title}
-    if isinstance(title.localized_titles, dict):
-        names.update(value for value in title.localized_titles.values() if isinstance(value, str))
-    if isinstance(title.alt_titles, list):
-        names.update(value for value in title.alt_titles if isinstance(value, str))
-    return {normalize_title(name) for name in names if normalize_title(name)}
 
 
 async def collect_listing(
@@ -109,12 +87,6 @@ async def map_source(
 
     decisions: list[dict] = []
     async with async_session() as db:
-        titles = (await db.execute(select(Title))).scalars().all()
-        local_by_name: dict[str, set[int]] = {}
-        for title in titles:
-            for name in title_names(title):
-                local_by_name.setdefault(name, set()).add(title.id)
-
         existing = (await db.execute(
             select(SourceTitleMapping).where(SourceTitleMapping.source_key == provider.key)
         )).scalars().all()
@@ -129,12 +101,17 @@ async def map_source(
         # same source incomparable, and comparing two dumps is what the dump is
         # for.
         for entry in sorted(entries, key=lambda entry: entry.source_id):
-            key = normalize_title(entry.title)
+            # The catalogue's own rules, not this script's. It used to fold
+            # every `Title` into a name index of its own under a normalizer
+            # that casefolded and collapsed whitespace, which cost 1.2 GB at
+            # 166k titles and disagreed with the catalogue about what a name
+            # is: to `normalized_name` punctuation is not part of one.
+            snapshot = name_snapshot(entry.title)
             matched_ids: set[int] = set()
             if entry.source_id in mapped_source_ids:
                 decision = "source-already-mapped"
             else:
-                matched_ids = local_by_name.get(key, set())
+                matched_ids = await matching_titles(db, snapshot)
                 if len(matched_ids) != 1:
                     decision = "ambiguous" if matched_ids else "no-match"
                 else:
@@ -149,10 +126,11 @@ async def map_source(
                 "source_key": provider.key,
                 "source_id": entry.source_id,
                 "title": entry.title,
-                # A list of one today. It stays a list so that a dump taken
-                # after the key function changes differs in this field alone
-                # where the decision itself did not move.
-                "keys": [key] if key else [],
+                # A list of one today, because a listing card is one name.
+                # It stays a list so that a dump taken after the key function
+                # changes differs in this field alone where the decision
+                # itself did not move.
+                "keys": sorted(snapshot_keys(snapshot)),
                 "decision": decision,
                 "title_ids": sorted(matched_ids),
             })
