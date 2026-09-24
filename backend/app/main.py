@@ -23,6 +23,7 @@ from app.services import telegram
 from app.services.transactional_email import close_email_sender
 from app.services.redis_lock import redis_lock_manager
 from app.services.mwx_catalog import discover_mwx_catalog, enrich_mwx_metadata
+from app.services.source_feeds import walk_source_feeds
 from app.models.models import LogicalChapter, SourceRelease, SourceTitleMapping
 
 settings = get_settings()
@@ -37,6 +38,17 @@ MWX_CATALOG_JOB_TIMEOUT_SECONDS = 25 * 60
 MWX_CATALOG_METADATA_JOB_TIMEOUT_SECONDS = 25 * 60
 MWX_CATALOG_PAGES_PER_SOURCE = 10
 MWX_CATALOG_INTERVAL_MINUTES = 15
+# The whole point of the feed: a chapter published now is on the site within
+# the hour rather than within the day the retention window allows. One page
+# per source, because at this interval the second page holds what the first
+# one held twenty minutes ago.
+SOURCE_FEED_INTERVAL_MINUTES = 20
+SOURCE_FEED_PAGES_PER_SOURCE = 1
+# A ceiling on the work one pass may create, not an expectation. A source
+# that published fifty titles in twenty minutes is a source whose feed we
+# are reading wrong, and the rest keeps until the next pass either way.
+SOURCE_FEED_REFRESHES_PER_SOURCE = 50
+SOURCE_FEED_JOB_TIMEOUT_SECONDS = 10 * 60
 
 
 async def sync_extra_chapter_providers_job() -> None:
@@ -179,6 +191,47 @@ async def sync_mwx_catalog_metadata_job() -> None:
             )
 
 
+async def sync_source_feeds_job() -> None:
+    """Ask every source with an updates page what it has just published.
+
+    The cheap half of keeping chapters current. `sync_extra_chapter_providers_job`
+    walks every mapping we hold and asks each one whether anything changed,
+    which is why it can only afford to run daily; this asks each source once
+    and acts only on the handful of works it names.
+    """
+    async with redis_lock_manager.lock("source-feed-sync", ttl=300) as acquired:
+        if not acquired:
+            return
+        try:
+            async with asyncio.timeout(SOURCE_FEED_JOB_TIMEOUT_SECONDS):
+                async with background_session() as db:
+                    report = await walk_source_feeds(
+                        db,
+                        pages_per_source=SOURCE_FEED_PAGES_PER_SOURCE,
+                        max_refreshes_per_source=SOURCE_FEED_REFRESHES_PER_SOURCE,
+                    )
+                    # The only place the shape of a pass is visible: without it
+                    # a source that quietly stopped answering looks exactly like
+                    # one with nothing new to report.
+                    logger.info("Source feed pass finished: %s", report)
+        except TimeoutError:
+            # Cancelling a long asyncpg operation can leave its pooled
+            # connection unusable, so the next pass would fail on pool_pre_ping
+            # rather than on whatever was actually slow.
+            await background_engine.dispose()
+            logger.warning(
+                "Source feed pass reached its %s-second deadline; "
+                "committed work will continue on the next run",
+                SOURCE_FEED_JOB_TIMEOUT_SECONDS,
+            )
+        except SQLAlchemyError:
+            await background_engine.dispose()
+            logger.exception(
+                "Source feed database connection failed; "
+                "the background pool was reset for the next run"
+            )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Every blocking source fetch goes through asyncio.to_thread, whose default
@@ -216,6 +269,13 @@ async def lifespan(app: FastAPI):
             minutes=5,
             id="mwx_catalog_metadata_sync",
             next_run_time=datetime.now(timezone.utc) + timedelta(minutes=1),
+        )
+        scheduler.add_job(
+            sync_source_feeds_job,
+            "interval",
+            minutes=SOURCE_FEED_INTERVAL_MINUTES,
+            id="source_feed_sync",
+            next_run_time=datetime.now(timezone.utc) + timedelta(minutes=2),
         )
     else:
         logger.info("Background scheduler is paused; no recurring jobs were registered")
