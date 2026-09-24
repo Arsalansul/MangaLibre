@@ -120,6 +120,19 @@ class Settings(BaseSettings):
     # comfortably above MWX_IMAGE_CONCURRENCY: source HTML fetches and chapter
     # uploads share this pool, and at parity a busy reader starves both.
     BLOCKING_THREAD_POOL_SIZE: int = 48
+    # MangaDex had no ceiling of any kind: only a retry with backoff once the
+    # API had already answered 429. Every background pass that touches it asks
+    # for five languages at a time, and the feed walk and the chapter sweep can
+    # be inside `_request_json` together, so "five" was as easily ten.
+    #
+    # This bounds requests in flight, not their rate, and is not MangaDex's
+    # documented 5/s: four slots against a 50 ms answer would be eighty a
+    # second. The measured steady rate is nowhere near either -- one feed page
+    # per twenty minutes plus a swept batch -- so the honest fix for a rate
+    # limit is a token bucket, and that is worth building when 429 shows up in
+    # the logs and not before. Same shape of debt as seimanga's Crawl-Delay
+    # above.
+    MANGADEX_API_CONCURRENCY: int = 4
 
     # Database connections. SQLAlchemy's own defaults are 5 plus 10 overflow
     # with a 30-second wait, which is a cliff rather than a slope: the

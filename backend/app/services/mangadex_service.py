@@ -23,6 +23,12 @@ class MangaDexService:
         self.cache_ttl = settings.MANGADEX_CACHE_TTL
         self._redis: Optional[aioredis.Redis] = None
         self._http_client: Optional[httpx.AsyncClient] = None
+        # On the service rather than on `MangaDexChapterProvider`, because the
+        # provider is not the only caller: search, `sync_service`, the rating
+        # seed and the catalogue all hold this same module-level instance. A
+        # ceiling on the provider alone would bound the one caller that already
+        # goes one title at a time and leave the rest unbounded.
+        self._slots = asyncio.Semaphore(settings.MANGADEX_API_CONCURRENCY)
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._http_client is None:
@@ -81,31 +87,43 @@ class MangaDexService:
         endpoint: str,
         params: Optional[List[Tuple[str, str]]] = None,
     ) -> Dict[str, Any]:
-        """GET JSON with retries limited to network errors, 429 and server errors."""
+        """GET JSON with retries limited to network errors, 429 and server errors.
+
+        The one way out of this service -- every public method below goes
+        through here -- which is what makes a single semaphore around it a real
+        ceiling rather than a ceiling on one caller.
+
+        The retries are inside the slot on purpose. Backing off outside it
+        would release ten throttled callers to sleep in parallel and come back
+        together, which is the backoff arguing with itself; holding the slot
+        while waiting for `Retry-After` is the whole of what makes 429 cost
+        anything.
+        """
         client = await self._get_client()
         last_error: Optional[Exception] = None
-        for attempt in range(1, 4):
-            response: Optional[httpx.Response] = None
-            try:
-                response = await client.get(endpoint, params=params)
-                response.raise_for_status()
-                return response.json()
-            except httpx.RequestError as exc:
-                last_error = exc
-            except httpx.HTTPStatusError as exc:
-                last_error = exc
-                if exc.response.status_code not in {408, 425, 429} and exc.response.status_code < 500:
-                    raise
+        async with self._slots:
+            for attempt in range(1, 4):
+                response: Optional[httpx.Response] = None
+                try:
+                    response = await client.get(endpoint, params=params)
+                    response.raise_for_status()
+                    return response.json()
+                except httpx.RequestError as exc:
+                    last_error = exc
+                except httpx.HTTPStatusError as exc:
+                    last_error = exc
+                    if exc.response.status_code not in {408, 425, 429} and exc.response.status_code < 500:
+                        raise
 
-            if attempt < 3:
-                delay = self._retry_delay(response, attempt)
-                logger.warning(
-                    "MangaDex request %s failed (attempt %s/3); retrying in %.1fs",
-                    endpoint,
-                    attempt,
-                    delay,
-                )
-                await asyncio.sleep(delay)
+                if attempt < 3:
+                    delay = self._retry_delay(response, attempt)
+                    logger.warning(
+                        "MangaDex request %s failed (attempt %s/3); retrying in %.1fs",
+                        endpoint,
+                        attempt,
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
 
         assert last_error is not None
         raise last_error
