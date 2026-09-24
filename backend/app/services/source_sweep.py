@@ -44,8 +44,14 @@ async def sweepable_source_keys(db) -> list[str]:
     because a mapping to a provider this build dropped is a row nothing can
     answer for. `catalog.py` has to catch that case with a guard; here it
     simply never enters the queue.
+
+    The intersection is a membership test and not a `get`, because `get` is
+    the wrong question to ask about a key that may not be there: it raises
+    rather than answering. `feed_source_keys` and `discover_mwx_catalog` walk
+    `keys()` for the same reason.
     """
     settings = get_settings()
+    registered = set(chapter_provider_registry.keys())
     stored = (await db.scalars(
         select(SourceTitleMapping.source_key).distinct()
     )).all()
@@ -53,7 +59,7 @@ async def sweepable_source_keys(db) -> list[str]:
         key for key in stored
         if key not in NEVER_SWEPT
         and key not in settings.BACKGROUND_SYNC_EXCLUDED_KEYS
-        and chapter_provider_registry.get(key) is not None
+        and key in registered
     )
 
 

@@ -36,7 +36,15 @@ class _Registry:
         return tuple(self.providers)
 
     def get(self, key):
-        return self.providers.get(key)
+        # Raises, like the real `ChapterProviderRegistry.get`. It used to be
+        # `dict.get`, which answers None for an unknown key -- so the double
+        # asserted the opposite of the contract, and
+        # `sweepable_source_keys` passed its test while raising LookupError
+        # against every real catalogue that holds a retired source.
+        try:
+            return self.providers[key]
+        except KeyError as exc:
+            raise LookupError(f"Unknown chapter provider {key!r}") from exc
 
 
 async def _factory():
