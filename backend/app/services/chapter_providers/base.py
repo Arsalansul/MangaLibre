@@ -147,6 +147,47 @@ def may_create_titles(provider: object) -> bool:
     return bool(getattr(provider, "may_create_titles", False))
 
 
+@dataclass(frozen=True, slots=True)
+class FeedEntry:
+    """One work a source's updates page has just said something about.
+
+    `candidate` rather than a flat set of fields because that is exactly what a
+    candidate row is made of, so the code that files one reads as
+    `entry.candidate.title` instead of copying three names across.
+
+    `chapters` is not a second way to write releases -- `_sync_provider_records`
+    merges logical chapters, decides `is_available`, carries `legacy_chapter_id`
+    and recounts `chapter_counts_by_language`, and a feed that wrote its own
+    rows would drift from all of it. It is a way to avoid a refresh: when every
+    release the feed names is already stored, the title has nothing new and the
+    source need not be asked again. A feed that reports works without naming
+    their chapters -- which is most of them -- leaves the tuple empty, and the
+    walker falls back to refreshing, which is what it does today anyway.
+    """
+
+    candidate: SourceTitleCandidate
+    chapters: tuple[SourceChapter, ...] = ()
+
+
+@runtime_checkable
+class ReleaseFeedProvider(Protocol):
+    """A source that can say which works it has just published to.
+
+    A Protocol rather than a flag like `may_create_titles`, because the two
+    say different kinds of thing. `may_create_titles` is a policy: the source
+    is able to describe a title and we have decided whether to trust that
+    description on its own. Here there is nothing to decide -- either the
+    source has an updates page we know how to read or it has not, and having
+    the method is that answer.
+
+    Page numbering starts at 1 and walks backwards in time. There is no cursor
+    to persist: a feed always starts at the newest release, and where to stop
+    follows from what is already stored.
+    """
+
+    async def latest_releases(self, *, page: int = 1) -> tuple[FeedEntry, ...]: ...
+
+
 @runtime_checkable
 class TitleSearchProvider(Protocol):
     async def search_titles(self, query: str, *, page: int = 1) -> tuple[SourceTitleCandidate, ...]: ...
