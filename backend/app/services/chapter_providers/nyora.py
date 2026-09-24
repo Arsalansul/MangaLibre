@@ -11,6 +11,7 @@ from app.services.chapter_providers.base import (
     CatalogMetadata,
     ChapterBatch,
     ChapterPages,
+    FeedEntry,
     ProviderCapabilities,
     SourceChapter,
     SourceTitleCandidate,
@@ -186,6 +187,20 @@ class NyoraChapterProvider:
                 f"The Nyora bridge at {self.base_url} does not serve /latest; "
                 "deploy the bridge before the backend"
             ) from exc
+
+    async def latest_releases(self, *, page: int = 1) -> tuple[FeedEntry, ...]:
+        """The updates page in the shape every feed walker reads.
+
+        `chapters` stays empty because the bridge's own listing is a list of
+        works: Kotatsu's `manga.latest` names what a source just published to,
+        not which chapter it published. So a walker cannot tell from this alone
+        whether a title has something new, and falls back to asking -- which is
+        what it does for this source today anyway.
+        """
+        return tuple(
+            FeedEntry(candidate=candidate)
+            for candidate in await self.list_latest(page=page)
+        )
 
     async def get_chapters(
         self,

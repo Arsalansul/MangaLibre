@@ -1,6 +1,7 @@
 import httpx
 import pytest
 
+from app.services.chapter_providers.base import ReleaseFeedProvider
 from app.services.chapter_providers.nyora import (
     NyoraChapterProvider,
     NyoraSourceSpec,
@@ -138,4 +139,41 @@ async def test_latest_on_an_older_bridge_refuses_to_walk_the_popular_listing():
     provider = _provider("parser:WEEBCENTRAL@en", client)
     with pytest.raises(LookupError):
         await provider.list_latest()
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_the_updates_feed_arrives_in_the_shape_a_walker_reads():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/latest"
+        return httpx.Response(200, json={"entries": [
+            {
+                "url": "https://weebcentral.example/series/eleceed",
+                "title": "Eleceed",
+                "cover_url": "https://cover.example/small.jpg",
+            },
+        ]})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    provider = _provider("parser:WEEBCENTRAL@en", client)
+    assert isinstance(provider, ReleaseFeedProvider)
+    entries = await provider.latest_releases()
+    assert entries[0].candidate.source_id == "https://weebcentral.example/series/eleceed"
+    # Kotatsu's `manga.latest` names the works a source just published to, not
+    # which chapter it published. Reporting an empty tuple is how the walker
+    # learns it must ask -- a guessed chapter identity would let it skip a
+    # refresh that was in fact needed.
+    assert entries[0].chapters == ()
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_bridge_without_the_feed_fails_the_walk_rather_than_emptying_it():
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(404)))
+    provider = _provider("parser:WEEBCENTRAL@en", client)
+    # The refusal must survive the wrapper: a walker that received () here
+    # would report a successful pass over a bridge that is simply too old,
+    # and a half-finished deploy would look like a quiet week.
+    with pytest.raises(LookupError):
+        await provider.latest_releases()
     await client.aclose()
