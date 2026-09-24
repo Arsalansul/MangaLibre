@@ -319,6 +319,59 @@ def configure_logging() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
+def register_background_jobs(scheduler, *, now=None) -> None:
+    """Put the five recurring passes on the scheduler.
+
+    A function rather than a stretch of `lifespan`, because this is the only
+    statement of what this deployment does on its own, and while it lived
+    inside the startup hook nothing could read it back: `grep add_job
+    backend/tests` was empty, so the ids, the intervals and the order of the
+    first runs were asserted by nobody.
+
+    `now` is an argument for the same reason. The first runs are staggered
+    relative to a single instant -- the feed at +2 minutes, the sweep half an
+    interval behind it at +12 -- and a test that has to guess what
+    `datetime.now` returned between five calls cannot check the stagger, which
+    is the only part of this that is a decision rather than a number.
+    """
+    now = now or datetime.now(timezone.utc)
+    scheduler.add_job(
+        sync_mwx_catalog_job,
+        "interval",
+        minutes=MWX_CATALOG_INTERVAL_MINUTES,
+        id="mwx_catalog_sync",
+        next_run_time=now + timedelta(minutes=5),
+    )
+    scheduler.add_job(
+        sync_mwx_catalog_metadata_job,
+        "interval",
+        minutes=MWX_CATALOG_METADATA_INTERVAL_MINUTES,
+        id="mwx_catalog_metadata_sync",
+        next_run_time=now + timedelta(minutes=MWX_CATALOG_METADATA_FIRST_RUN_MINUTES),
+    )
+    scheduler.add_job(
+        sync_source_feeds_job,
+        "interval",
+        minutes=SOURCE_FEED_INTERVAL_MINUTES,
+        id="source_feed_sync",
+        next_run_time=now + timedelta(minutes=SOURCE_FEED_FIRST_RUN_MINUTES),
+    )
+    scheduler.add_job(
+        drain_name_keys_job,
+        "interval",
+        minutes=NAME_KEY_DRAIN_INTERVAL_MINUTES,
+        id="name_key_drain",
+        next_run_time=now + timedelta(minutes=NAME_KEY_DRAIN_FIRST_RUN_MINUTES),
+    )
+    scheduler.add_job(
+        sweep_source_chapters_job,
+        "interval",
+        minutes=SWEEP_INTERVAL_MINUTES,
+        id="source_chapter_sweep",
+        next_run_time=now + timedelta(minutes=SWEEP_FIRST_RUN_MINUTES),
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
@@ -335,45 +388,7 @@ async def lifespan(app: FastAPI):
     asyncio.get_running_loop().set_default_executor(blocking_pool)
     scheduler = AsyncIOScheduler(job_defaults={"coalesce": True, "max_instances": 1})
     if not settings.PAUSE_BACKGROUND_SYNC:
-        scheduler.add_job(
-            sync_mwx_catalog_job,
-            "interval",
-            minutes=MWX_CATALOG_INTERVAL_MINUTES,
-            id="mwx_catalog_sync",
-            next_run_time=datetime.now(timezone.utc) + timedelta(minutes=5),
-        )
-        scheduler.add_job(
-            sync_mwx_catalog_metadata_job,
-            "interval",
-            minutes=MWX_CATALOG_METADATA_INTERVAL_MINUTES,
-            id="mwx_catalog_metadata_sync",
-            next_run_time=datetime.now(timezone.utc)
-            + timedelta(minutes=MWX_CATALOG_METADATA_FIRST_RUN_MINUTES),
-        )
-        scheduler.add_job(
-            sync_source_feeds_job,
-            "interval",
-            minutes=SOURCE_FEED_INTERVAL_MINUTES,
-            id="source_feed_sync",
-            next_run_time=datetime.now(timezone.utc)
-            + timedelta(minutes=SOURCE_FEED_FIRST_RUN_MINUTES),
-        )
-        scheduler.add_job(
-            drain_name_keys_job,
-            "interval",
-            minutes=NAME_KEY_DRAIN_INTERVAL_MINUTES,
-            id="name_key_drain",
-            next_run_time=datetime.now(timezone.utc)
-            + timedelta(minutes=NAME_KEY_DRAIN_FIRST_RUN_MINUTES),
-        )
-        scheduler.add_job(
-            sweep_source_chapters_job,
-            "interval",
-            minutes=SWEEP_INTERVAL_MINUTES,
-            id="source_chapter_sweep",
-            next_run_time=datetime.now(timezone.utc)
-            + timedelta(minutes=SWEEP_FIRST_RUN_MINUTES),
-        )
+        register_background_jobs(scheduler)
     else:
         logger.info("Background scheduler is paused; no recurring jobs were registered")
     scheduler.start()
