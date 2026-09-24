@@ -14,8 +14,9 @@ from app.services.chapter_providers.base import CatalogMetadataProvider, may_cre
 from app.services.chapter_providers.mwx import MwxChapterProvider, plain
 from app.services.genres import resolve_genre_id
 from app.services.mwx_metadata import cover_proxy_url, enforce_source_age_rating, metadata_snapshot
+from app.services.title_index import load_name_index
 from app.services.title_match import (
-    author_index_for, confident_leader, group_key_for, match_local_titles, rank_matches, title_names,
+    confident_leader, group_key_for, match_local_titles, rank_matches, title_names,
 )
 from app.vendor.mwx.engine import EmptyCatalogPage
 
@@ -137,6 +138,8 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
         .distinct()
         .order_by(MwxCatalogCandidate.source_key)
     )).scalars().all()
+    # Keep a separate bounded queue per source. The waves below draw one item
+    # from each queue, so a slow site cannot occupy the whole pass.
     candidates_by_source = []
     for source_key in source_keys:
         rows = (await db.execute(
@@ -157,29 +160,7 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
             (row.id, row.source_key, row.source_title_id)
             for row in rows
         ])
-    # Keep a separate bounded queue per source. The waves below draw one item
-    # from each queue, so a slow site cannot occupy the whole pass.
-    async def load_title_indexes():
-        """Every name and every author in the catalogue, as two plain dictionaries.
-
-        No genres: nothing here reads them. They belong to `score_match`, which
-        only ever sees the handful of titles a shared name put in question, and
-        `scorable_titles` loads them for exactly those.
-
-        Nothing survives this function but strings and integers -- deliberately.
-        A rollback expires ORM instances, and an index holding them would have
-        to be rebuilt after every failed candidate.
-        """
-        titles = (await db.execute(
-            select(Title).options(selectinload(Title.authors))
-        )).scalars().all()
-        names: dict[str, set[int]] = {}
-        for title in titles:
-            for name in title_names(title):
-                names.setdefault(name, set()).add(title.id)
-        return names, author_index_for(titles)
-
-    name_index, authors_by_title = await load_title_indexes()
+    name_index, authors_by_title = await load_name_index(db)
     report = {"created": 0, "mapped_existing": 0, "ambiguous": 0, "failed": 0,
               "auto_accepted": 0, "skipped": 0, "unmatched": 0}
 
@@ -426,21 +407,18 @@ async def import_mwx_title(
 
     metadata = await provider.get_metadata(source_title_id, include_chapters=False)
     snapshot = metadata_snapshot(provider, metadata)
-    titles = (await db.execute(
-        select(Title).options(selectinload(Title.genres), selectinload(Title.authors))
-    )).scalars().all()
-    name_index: dict[str, set[int]] = {}
-    for existing_title in titles:
-        for name in title_names(existing_title):
-            name_index.setdefault(name, set()).add(existing_title.id)
+    name_index, authors_by_title = await load_name_index(db)
     # The same rules the catalogue pass uses, so a title an administrator
     # imports by hand lands on the card the automatic pass would have chosen.
     known = await title_by_external_id(db, snapshot)
     matches = ({known.id} if known is not None
-               else match_local_titles(snapshot, name_index, author_index_for(titles)))
+               else match_local_titles(snapshot, name_index, authors_by_title))
     if len(matches) > 1:
-        titles_by_id = {title.id: title for title in titles}
-        leader = confident_leader(rank_matches(snapshot, [titles_by_id[id_] for id_ in sorted(matches)]))
+        # Only the titles actually in question carry their genres here. This
+        # runs inside a request under a deadline, and eager-loading the
+        # catalogue's genres to rank two rows is the rest of that deadline.
+        leader = confident_leader(rank_matches(
+            snapshot, await scorable_titles(db, sorted(matches), {})))
         if leader is None:
             if not force_create:
                 raise ValueError("Найдено несколько тайтлов с таким названием; требуется ручное объединение")

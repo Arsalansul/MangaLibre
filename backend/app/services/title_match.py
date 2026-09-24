@@ -142,15 +142,20 @@ def is_weak_name(key: str) -> bool:
     return len(key) < WEAK_NAME_LENGTH and key.isascii()
 
 
-def title_names(title: Title) -> set[str]:
-    values = [title.title, *(title.localized_titles or {}).values()]
-    for alternative in title.alt_titles or []:
+def names_from(title, localized_titles, alt_titles) -> set[str]:
+    """Every key a work can be found by, from the three columns that hold them.
+
+    Takes values rather than a row so the index can be built from columns: an
+    ORM instance is the expensive way to read three fields off 166241 rows.
+    """
+    values = [title, *(localized_titles or {}).values()]
+    for alternative in alt_titles or []:
         values.extend(alternative.values() if isinstance(alternative, dict) else [alternative])
     return {normalized_name(value) for value in values if isinstance(value, str) and normalized_name(value)}
 
 
-def author_index_for(titles) -> dict[int, set[str]]:
-    return {title.id: author_keys(author.name for author in title.authors) for title in titles}
+def title_names(title: Title) -> set[str]:
+    return names_from(title.title, title.localized_titles, title.alt_titles)
 
 
 def group_key_for(snapshot: dict | None, fallback: str | None) -> str | None:

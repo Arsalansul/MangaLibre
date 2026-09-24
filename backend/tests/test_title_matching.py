@@ -6,7 +6,6 @@ from app.services.title_match import (
     AUTHOR_AGREE,
     AUTO_ACCEPT_SCORE,
     NAME_EXACT,
-    author_index_for,
     comparable_text,
     confident_leader,
     dominant_script,

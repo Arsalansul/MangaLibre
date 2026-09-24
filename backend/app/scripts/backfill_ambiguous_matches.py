@@ -35,8 +35,9 @@ from sqlalchemy.orm import selectinload
 
 from app.database.session import async_session
 from app.models.models import MwxCatalogCandidate, Title
+from app.services.title_index import load_name_index
 from app.services.title_match import (
-    author_index_for, confident_leader, group_key_for, match_local_titles, rank_matches, title_names,
+    confident_leader, group_key_for, match_local_titles, rank_matches,
 )
 
 
@@ -48,14 +49,7 @@ async def run(refetch_blind: bool, dry_run: bool, show: int) -> None:
         if not rows:
             print("Nothing to backfill.")
             return
-        titles = (await db.execute(
-            select(Title).options(selectinload(Title.authors))
-        )).scalars().all()
-        name_index: dict[str, set[int]] = {}
-        for title in titles:
-            for name in title_names(title):
-                name_index.setdefault(name, set()).add(title.id)
-        authors_by_title = author_index_for(titles)
+        name_index, authors_by_title = await load_name_index(db)
 
         def recorded_ids(row: MwxCatalogCandidate) -> list[int]:
             if row.match_ids:
