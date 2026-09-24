@@ -23,6 +23,26 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+# Hoisted out of the function so the test suite can run it: every other
+# statement here is Postgres-shaped, but this one has to be right the first
+# time it meets a real catalogue, and `CURRENT_TIMESTAMP` costs nothing over
+# `now()` while making the whole thing executable on SQLite.
+BACKFILL_MANGADEX_MAPPINGS = """
+    INSERT INTO source_title_mappings
+        (title_id, source_key, source_title_id, confirmed, created_at, updated_at)
+    SELECT id, 'mangadex', mangadex_id, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM titles
+    WHERE mangadex_id IS NOT NULL
+      AND mangadex_id NOT LIKE 'local:%'
+      AND NOT EXISTS (
+            SELECT 1 FROM source_title_mappings AS existing
+            WHERE existing.title_id = titles.id
+              AND existing.source_key = 'mangadex'
+        )
+    ON CONFLICT DO NOTHING
+"""
+
+
 async def create_tables():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -120,6 +140,30 @@ async def create_tables():
               AND lower(chapter_refresh_error) ~
                   '^cannot determine actual chapter number: chapters https?:'
         """))
+        # Give every MangaDex-sourced title the mapping row it never got.
+        # `sync_manga` imported most of this catalogue and wrote the source's
+        # id into `titles.mangadex_id`, but never into `source_title_mappings`:
+        # MangaDex predates that table and was never moved onto it, so the one
+        # source the site was built around is the one source with no mappings
+        # at all.
+        #
+        # Invisible while MangaDex was only ever read through `titles`. It
+        # stops being invisible the moment a feed walker treats every source
+        # the same way: `sync_title_chapters` raises LookupError without a
+        # mapping, the walker's first question ("do we already carry this
+        # work?") would need a MangaDex-shaped special case, and on the first
+        # pass every entry in the feed would be filed as a new candidate and
+        # fetched again -- thousands of requests for works we have had for
+        # years.
+        #
+        # `metadata_snapshot` stays NULL deliberately: `apply_snapshot` reads a
+        # missing snapshot as "no opinion was ever recorded" and then only
+        # fills fields that are still empty, leaving editorial edits alone.
+        # Writing today's MangaDex description in instead would make the next
+        # refresh believe it had authored every field it finds. `confirmed` is
+        # true because these are not guesses -- the title carries the source's
+        # own identifier, which is how it was created.
+        await conn.execute(text(BACKFILL_MANGADEX_MAPPINGS))
         await conn.execute(text("""
             UPDATE source_title_mappings SET source_key = 'mwx-mangabuff'
             WHERE source_key = 'mangabuff'
