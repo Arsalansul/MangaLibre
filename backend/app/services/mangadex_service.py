@@ -246,6 +246,40 @@ class MangaDexService:
         await self._cache_set(cache_key, json.dumps(data))
         return data
 
+    async def get_release_feed(
+        self,
+        limit: int = 100,
+        offset: int = 0,
+        translated_language: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """Самые свежие главы во всём MangaDex, для обхода лент источников.
+
+        Не `get_recent_chapters`: тот эндпоинт обслуживает страницу "последние
+        обновления" и кешируется в Redis, потому что сотня читателей просит
+        один и тот же список. Здесь запрос ровно один и делает его планировщик;
+        кеш между ним и MangaDex означал бы проход, который каждые двадцать
+        минут читает свой собственный предыдущий ответ и решает, что ничего не
+        вышло. Тот же довод, что и у `get_chapters` выше.
+
+        `includes[]=manga` -- чтобы из одного ответа собрать и главу, и
+        произведение, к которому она относится: иначе на каждую главу пришёлся
+        бы ещё один запрос к /manga.
+        """
+        if not 1 <= limit <= 100:
+            raise ValueError("MangaDex chapter page limit must be between 1 and 100")
+        if offset < 0:
+            raise ValueError("MangaDex offset must be non-negative")
+        raw_params: List[Tuple[str, Any]] = [
+            ("limit", limit),
+            ("offset", offset),
+            ("includes[]", ["scanlation_group", "manga"]),
+            ("order[readableAt]", "desc"),
+        ]
+        if translated_language:
+            raw_params.append(("translatedLanguage[]", translated_language))
+
+        return await self._request_json("/chapter", self._build_params(raw_params))
+
     async def get_manga_detail(self, manga_id: str) -> Dict[str, Any]:
         """Получить детальную информацию о тайтле"""
         params = self._build_params([
