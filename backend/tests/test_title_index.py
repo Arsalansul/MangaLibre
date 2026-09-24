@@ -221,6 +221,39 @@ async def test_a_name_a_title_lost_stops_finding_it():
 
 
 @pytest.mark.asyncio
+async def test_a_key_left_over_from_before_a_rename_matches_nothing():
+    """Between two drains the table is a guess, and a guess may not decide.
+
+    The keys are only as fresh as the last pass, and the pass that drains them
+    is the one `PAUSE_BACKGROUND_SYNC` turns off -- while the import button
+    behind `import_mwx_title` goes on matching against them all day. So the
+    stale key is left in place here deliberately: what it proposes must be put
+    to the rows before it is believed.
+    """
+    engine, factory = await _factory()
+    try:
+        async with factory() as db:
+            rows = await _populate(db)
+            await reconcile_name_keys(db)
+
+            rows[2].alt_titles = ["Guts"]
+            await db.commit()
+            # No reconcile: this is the window the guard exists for.
+            assert await titles_named(db, ["берсерк"]) == {"берсерк": {rows[2].id}}
+
+            assert await matching_titles(db, _card("Берсерк")) == set()
+            # The title is still itself, by a name it did not lose.
+            assert await matching_titles(db, _card("Berserk")) == {rows[2].id}
+            # And the name it gained is simply not found yet, which is the one
+            # way the table is allowed to be wrong: a miss, never a mismatch.
+            assert await matching_titles(db, _card("Guts")) == set()
+            await reconcile_name_keys(db, full=True)
+            assert await matching_titles(db, _card("Guts")) == {rows[2].id}
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_a_drain_rewrites_the_queued_titles_and_leaves_the_rest_alone():
     """What a pass does on PostgreSQL, where the trigger names what changed.
 

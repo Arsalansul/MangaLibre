@@ -201,14 +201,45 @@ async def author_keys_for(db, title_ids) -> dict[int, set[str]]:
 async def matching_titles(db, snapshot: dict) -> set[int]:
     """The local titles one source card could be, asked of the database.
 
-    Two indexed lookups where the callers used to build two whole indexes, and
-    the second is skipped unless the first left a question: a card matching one
-    title or none has nothing for an author to narrow.
+    Two or three indexed lookups where the callers used to build two whole
+    indexes, and the last is skipped unless the others left a question: a card
+    matching one title or none has nothing for an author to narrow.
+
+    The table proposes and the rows confirm. A stored key is a copy of what a
+    name column said at the last drain, and a copy can be stale in two ways:
+    a title gained a name, or it lost one. A gained name is a match this misses
+    and the next pass finds. A lost name is a match onto a title that no longer
+    answers to it -- a wrong answer, written into a mapping, undone by hand.
+    Asking the two or three proposed rows what they are called now costs one
+    small query and leaves only the harmless failure.
     """
-    matches = name_matches(snapshot, await titles_named(db, snapshot_keys(snapshot)))
+    keys = snapshot_keys(snapshot)
+    proposed = name_matches(snapshot, await titles_named(db, keys))
+    if not proposed:
+        return proposed
+    matches = name_matches(snapshot, await names_of(db, proposed, keys))
     if len(matches) < 2:
         return matches
     return narrow_by_author(snapshot, matches, await author_keys_for(db, matches))
+
+
+async def names_of(db, title_ids, keys) -> dict[str, set[int]]:
+    """What these titles are called now, as an index over the names asked about.
+
+    The same shape `titles_named` returns, so that the weak-name rules in
+    `name_matches` apply to the confirmation exactly as they applied to the
+    proposal -- narrowed to `keys` because a title's other forty names cannot
+    decide anything about a card that did not mention them.
+    """
+    live: dict[str, set[int]] = {}
+    for chunk in _chunks(sorted(set(title_ids)), READ_CHUNK):
+        for title_id, title, localized, alternatives in await db.execute(
+            select(Title.id, Title.title, Title.localized_titles, Title.alt_titles)
+            .where(Title.id.in_(chunk))
+        ):
+            for key in names_from(title, localized, alternatives) & keys:
+                live.setdefault(key, set()).add(title_id)
+    return live
 
 
 async def remember_names(db, title) -> None:
