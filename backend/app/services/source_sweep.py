@@ -129,3 +129,75 @@ async def record_failure(db, mapping_id: int, now=None) -> None:
         .values(chapter_refresh_failed_at=now or datetime.now(timezone.utc))
     )
     await db.commit()
+
+
+# Consecutive failures after which a source is left alone until the next tick.
+# The same number and the same reasoning as `source_feeds`, spelled again
+# rather than imported: a site that has failed three titles in a row is down
+# rather than unlucky, and the two passes are free to disagree about it later.
+FAILURES_BEFORE_DROPPING_SOURCE = 3
+
+
+async def sweep_sources(db, *, budget_per_source: int, budget_overrides=None,
+                        min_age: timedelta, retry_after: timedelta,
+                        source_keys=None, now=None) -> dict:
+    """Ask a bounded number of titles per source, taking the sources in turn.
+
+    One queue per source, then waves drawing one mapping from each: A, B, C,
+    A, B, C. So a slow site cannot occupy the tick, and two requests to the
+    same site have every other site between them -- which is cheaper politeness
+    than a sleep, because the time is spent working.
+
+    Sequential, not `asyncio.gather`. `sync_title_chapters` writes and commits
+    on this one session, and concurrent writers on a single `AsyncSession` is
+    the MissingGreenlet that `mwx_catalog` documents at length. The real
+    ceiling on a site is below this anyway: `SourceLimits.html_slots` is two
+    per provider, process-wide.
+    """
+    report = {"refreshed": 0, "failed": 0, "sources_dropped": []}
+    if source_keys is None:
+        source_keys = await sweepable_source_keys(db)
+    overrides = budget_overrides or {}
+    queues = {}
+    for source_key in source_keys:
+        drawn = await due_mappings(
+            db, source_key, limit=overrides.get(source_key, budget_per_source),
+            min_age=min_age, retry_after=retry_after, now=now,
+        )
+        if drawn:
+            queues[source_key] = list(drawn)
+    # Imported here so the module can be read, and its selection tested,
+    # without dragging in the writer and everything the writer imports.
+    from app.services.sync_service import SyncService
+
+    sync = SyncService(db)
+    failures = dict.fromkeys(queues, 0)
+    for wave in range(max((len(queue) for queue in queues.values()), default=0)):
+        for source_key, queue in queues.items():
+            if wave >= len(queue) or failures[source_key] >= FAILURES_BEFORE_DROPPING_SOURCE:
+                continue
+            mapping_id, title_id = queue[wave]
+            try:
+                await sync.sync_title_chapters(title_id, source_key)
+            except Exception:
+                await db.rollback()
+                report["failed"] += 1
+                failures[source_key] += 1
+                # The stamp went back with that rollback, so this is the only
+                # record that the mapping was reached at all -- and the only
+                # thing keeping it out of the very next tick.
+                await record_failure(db, mapping_id, now=now)
+                logger.warning(
+                    "Sweep refresh failed for title_id=%s source=%s",
+                    title_id, source_key, exc_info=True,
+                )
+                if failures[source_key] == FAILURES_BEFORE_DROPPING_SOURCE:
+                    report["sources_dropped"].append(source_key)
+                    logger.warning(
+                        "Leaving %s alone until the next tick: %s failures in a row",
+                        source_key, FAILURES_BEFORE_DROPPING_SOURCE,
+                    )
+            else:
+                report["refreshed"] += 1
+                failures[source_key] = 0
+    return report

@@ -238,3 +238,124 @@ async def test_only_the_sources_we_have_mappings_for_and_can_still_reach(monkeyp
             assert await sweepable_source_keys(db) == ["mangadex", "mwx-a", "nyora-a"]
     finally:
         await engine.dispose()
+
+
+class _FakeSync:
+    """The one writer, replaced: a sweep must be testable without a network."""
+
+    asked: list[tuple[int, str]] = []
+    fails_for: set[str] = set()
+
+    def __init__(self, db):
+        self.db = db
+
+    async def sync_title_chapters(self, title_id, source_key=None):
+        _FakeSync.asked.append((title_id, source_key))
+        if source_key in _FakeSync.fails_for:
+            raise RuntimeError(f"{source_key} is down")
+        return 1
+
+
+def _install(monkeypatch, *, fails_for=()):
+    _FakeSync.asked = []
+    _FakeSync.fails_for = set(fails_for)
+    import app.services.sync_service as sync_service
+    monkeypatch.setattr(sync_service, "SyncService", _FakeSync)
+    return _FakeSync
+
+
+async def _sweep(db, *, budget_per_source=2, budget_overrides=None, source_keys=None):
+    return await source_sweep.sweep_sources(
+        db, budget_per_source=budget_per_source, budget_overrides=budget_overrides,
+        min_age=MIN_AGE, retry_after=RETRY_AFTER, source_keys=source_keys, now=NOW,
+    )
+
+
+@pytest.mark.asyncio
+async def test_each_source_is_asked_about_its_own_budget_and_no_more(monkeypatch):
+    """Per source, not per pass. An unbudgeted pass is the thing being replaced.
+
+    And a larger source does not get a larger share by being larger: the tick
+    is the same size for a site with 57 thousand mappings and one with 18.
+    Overrides exist to say otherwise deliberately, in one place.
+    """
+    engine, factory = await _factory()
+    fake = _install(monkeypatch)
+    try:
+        async with factory() as db:
+            for n in range(5):
+                await _map(db, "mwx-a", tag=n)
+            for n in range(5):
+                await _map(db, "mwx-b", tag=n)
+            await db.commit()
+
+            report = await _sweep(db, source_keys=["mwx-a", "mwx-b"],
+                                  budget_overrides={"mwx-b": 3})
+
+        assert report["refreshed"] == 5
+        assert sum(1 for _, key in fake.asked if key == "mwx-a") == 2
+        assert sum(1 for _, key in fake.asked if key == "mwx-b") == 3
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_the_sources_are_taken_in_turn_rather_than_one_at_a_time(monkeypatch):
+    """Two requests to one site always have every other site between them.
+
+    Cheaper politeness than a sleep, because the waiting time is spent on
+    somebody else's work -- and it is what stops a slow site from owning the
+    whole tick before the next one is reached at all.
+    """
+    engine, factory = await _factory()
+    fake = _install(monkeypatch)
+    try:
+        async with factory() as db:
+            for key in ("mwx-a", "mwx-b", "mwx-c"):
+                for n in range(2):
+                    await _map(db, key, tag=n)
+            await db.commit()
+
+            await _sweep(db, source_keys=["mwx-a", "mwx-b", "mwx-c"])
+
+        assert [key for _, key in fake.asked] == [
+            "mwx-a", "mwx-b", "mwx-c", "mwx-a", "mwx-b", "mwx-c",
+        ]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_source_that_is_down_is_dropped_and_the_others_carry_on(monkeypatch):
+    """One site being down must cost that site's tick and nobody else's.
+
+    Three in a row is the same threshold `source_feeds` uses. The sources are
+    interleaved, so the healthy one is being served throughout -- the test
+    would pass by accident if the dead one were drained first.
+    """
+    engine, factory = await _factory()
+    fake = _install(monkeypatch, fails_for=["mwx-dead"])
+    try:
+        async with factory() as db:
+            for n in range(6):
+                await _map(db, "mwx-dead", tag=n)
+            for n in range(6):
+                await _map(db, "mwx-live", tag=n)
+            await db.commit()
+
+            report = await _sweep(db, source_keys=["mwx-dead", "mwx-live"],
+                                  budget_per_source=6)
+
+            assert report == {"refreshed": 6, "failed": 3,
+                              "sources_dropped": ["mwx-dead"]}
+            assert sum(1 for _, key in fake.asked if key == "mwx-live") == 6
+            # The three it did reach are noted as unanswered, which is what
+            # keeps them out of the next tick -- and nothing more than that.
+            stopped = (await db.scalars(select(SourceTitleMapping).where(
+                SourceTitleMapping.source_key == "mwx-dead",
+                SourceTitleMapping.chapter_refresh_failed_at.is_not(None),
+            ))).all()
+            assert len(stopped) == 3
+            assert {row.chapter_refresh_error for row in stopped} == {None}
+    finally:
+        await engine.dispose()
