@@ -95,6 +95,18 @@ class SourceTitleMapping(Base):
     __table_args__ = (
         UniqueConstraint("source_key", "source_title_id", name="uq_source_title_identity"),
         UniqueConstraint("title_id", "source_key", name="uq_title_source"),
+        # The two halves of what the sweep draws: the rows never asked about
+        # yet, then the rows asked about longest ago. `source_key` alone is
+        # 85584 index hits and a sort for `mangadex`.
+        #
+        # The first is partial and empties itself: after one full cycle nothing
+        # is unasked any more, and it costs nothing to keep. PostgreSQL gets
+        # both from `init_db.py` as well, because `create_all` never runs there
+        # -- these are declared here so one definition serves both databases.
+        Index("ix_source_title_mappings_unswept", "source_key", "id",
+              postgresql_where=sql_text("chapters_refreshed_at IS NULL"),
+              sqlite_where=sql_text("chapters_refreshed_at IS NULL")),
+        Index("ix_source_title_mappings_swept", "source_key", "chapters_refreshed_at"),
     )
 
     id = Column(Integer, primary_key=True)

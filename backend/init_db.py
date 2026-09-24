@@ -104,6 +104,18 @@ async def create_tables():
         await conn.execute(text(
             "ALTER TABLE source_title_mappings ADD COLUMN IF NOT EXISTS chapters_refreshed_at TIMESTAMPTZ"
         ))
+        # The order the sweep draws in, declared alongside the column it reads.
+        # Both are also on the model, which is the definition the test database
+        # gets -- `create_all` never runs against this one. The partial index
+        # empties itself once every mapping has been asked about once.
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_source_title_mappings_unswept "
+            "ON source_title_mappings (source_key, id) WHERE chapters_refreshed_at IS NULL"
+        ))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_source_title_mappings_swept "
+            "ON source_title_mappings (source_key, chapters_refreshed_at)"
+        ))
         # Manga Geko exposes a `coming_soon` UI card beside real chapters. Old
         # builds treated it as a structural parser failure and permanently
         # stopped the mapping. The adapter now skips that card, so release only
