@@ -692,6 +692,17 @@ class SyncService:
             raise LookupError(
                 f"Title {title_id} is not mapped to provider {provider.key!r}"
             )
+        # When this source was last asked about this title -- one clock, wound by
+        # all four paths that ask: a page view, the feed walker, the sweep, and an
+        # operator. A sweep that orders by it is then told what the feed did
+        # without the feed having to tell it.
+        #
+        # Set before the dispatch and carried by the commit the branches below
+        # make, rather than written afterwards in a commit of its own. Every
+        # caller rolls back before handling a failure, so a source that did not
+        # answer leaves no mark -- which is what keeps this the same thing the
+        # reader's "refresh pending" flag already reads it as.
+        mapping.chapters_refreshed_at = datetime.now(timezone.utc)
         worker = self if provider is self.chapter_provider else SyncService(self.db, chapter_provider=provider)
         if provider.key != "mangadex":
             return await worker.sync_provider_releases(mapping.source_title_id, title_id)

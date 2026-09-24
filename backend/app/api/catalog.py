@@ -233,10 +233,10 @@ async def _refresh_mwx_chapters(title_id: int, db: AsyncSession) -> None:
                 title_id, source_key, exc_info=True,
             )
         else:
+            # The stamp and the commit are `sync_title_chapters`'s own now, so
+            # that a title refreshed by the feed or by the sweep is marked the
+            # same way a viewed one is.
             succeeded = True
-            refreshed_mapping = await db.get(SourceTitleMapping, mapping_id)
-            refreshed_mapping.chapters_refreshed_at = datetime.now(timezone.utc)
-            await db.commit()
         finally:
             # A working source keeps its own thirty-minute interval. A failed
             # one keeps only a minute-long claim. Persistent parser failures
