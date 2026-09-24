@@ -21,6 +21,7 @@ import secrets
 import time
 from contextlib import asynccontextmanager
 from dataclasses import asdict, is_dataclass
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
@@ -94,6 +95,18 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="MangaLibre Nyora bridge", version="0.1.0", lifespan=lifespan)
+
+
+def _sdk_version() -> str | None:
+    """The installed `nyora`, or None if the metadata is not there to read.
+
+    None rather than an exception: a health check that fails because it could
+    not name a version would turn a reporting detail into an outage.
+    """
+    try:
+        return version("nyora")
+    except PackageNotFoundError:
+        return None
 
 
 def _new_owned_client() -> Nyora:
@@ -189,9 +202,18 @@ def _is_helper_image_url(url: str) -> bool:
 
 @app.get("/health")
 async def health():
+    """Whether the parser answers, and which SDK is answering.
+
+    The version is here because nothing else says it. The bridge's own
+    `version` is a 0.1.0 that has never moved, the SDK appears in no response,
+    and the only way to find out what an image is running has been to `exec`
+    into it. The contract with the SDK is its field names, so "which one is
+    this" is the first question of any investigation into a title that stopped
+    matching -- and the first line of the report on any upgrade.
+    """
     try:
         result = await _call_nyora(lambda client: client.health())
-        return {"status": "ok", "nyora": serialize(result)}
+        return {"status": "ok", "nyora": serialize(result), "sdk": _sdk_version()}
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Nyora unavailable: {exc}") from exc
 
