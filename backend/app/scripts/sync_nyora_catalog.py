@@ -31,8 +31,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import re
+from collections import Counter
 
 from sqlalchemy import select
 
@@ -89,12 +91,23 @@ async def collect_listing(
     return entries
 
 
-async def map_source(provider: NyoraChapterProvider, args: argparse.Namespace) -> None:
+async def map_source(
+    provider: NyoraChapterProvider, args: argparse.Namespace
+) -> list[dict]:
+    """Decide what this source's listing maps onto, and act on it.
+
+    Returns one record per listing entry -- including the ones it rejects,
+    which is the point. What the run wrote is already in the log; what it
+    declined to write, and on what evidence, was nowhere until now, and that
+    is the half a person has to read to judge whether the matching is any
+    good.
+    """
     entries = await collect_listing(provider, args.pages, args.delay)
     logger.info("%s: listed %s entries", provider.key, len(entries))
     if not entries:
-        return
+        return []
 
+    decisions: list[dict] = []
     async with async_session() as db:
         titles = (await db.execute(select(Title))).scalars().all()
         local_by_name: dict[str, set[int]] = {}
@@ -109,28 +122,52 @@ async def map_source(provider: NyoraChapterProvider, args: argparse.Namespace) -
         mapped_source_ids = {mapping.source_title_id for mapping in existing}
 
         pending: list[tuple[int, str, str]] = []
-        ambiguous = 0
-        for entry in entries:
+        # By source id rather than in the order the site handed the listing
+        # back. Two entries can point at one local title, and whichever comes
+        # first takes it -- so in listing order the outcome is decided by the
+        # site's ranking, which moves between runs. That made two dumps of the
+        # same source incomparable, and comparing two dumps is what the dump is
+        # for.
+        for entry in sorted(entries, key=lambda entry: entry.source_id):
+            key = normalize_title(entry.title)
+            matched_ids: set[int] = set()
             if entry.source_id in mapped_source_ids:
-                continue
-            matched_ids = local_by_name.get(normalize_title(entry.title), set())
-            if len(matched_ids) != 1:
-                ambiguous += int(bool(matched_ids))
-                continue
-            title_id = next(iter(matched_ids))
-            if title_id in mapped_title_ids:
-                continue
-            pending.append((title_id, entry.source_id, entry.title))
-            mapped_title_ids.add(title_id)
+                decision = "source-already-mapped"
+            else:
+                matched_ids = local_by_name.get(key, set())
+                if len(matched_ids) != 1:
+                    decision = "ambiguous" if matched_ids else "no-match"
+                else:
+                    title_id = next(iter(matched_ids))
+                    if title_id in mapped_title_ids:
+                        decision = "title-already-mapped"
+                    else:
+                        decision = "map"
+                        pending.append((title_id, entry.source_id, entry.title))
+                        mapped_title_ids.add(title_id)
+            decisions.append({
+                "source_key": provider.key,
+                "source_id": entry.source_id,
+                "title": entry.title,
+                # A list of one today. It stays a list so that a dump taken
+                # after the key function changes differs in this field alone
+                # where the decision itself did not move.
+                "keys": [key] if key else [],
+                "decision": decision,
+                "title_ids": sorted(matched_ids),
+            })
 
+        counts = Counter(record["decision"] for record in decisions)
         logger.info(
             "%s: %s new mappings, %s ambiguous names, %s already mapped",
-            provider.key, len(pending), ambiguous, len(existing),
+            provider.key, len(pending), counts["ambiguous"], len(existing),
         )
+        for name in sorted(counts):
+            logger.info("%s: %s %s", provider.key, counts[name], name)
         if args.dry_run:
             for title_id, _, source_title in pending[:20]:
                 logger.info("%s: would map title_id=%s %r", provider.key, title_id, source_title)
-            return
+            return decisions
 
         for title_id, source_id, _ in pending:
             db.add(SourceTitleMapping(
@@ -161,6 +198,7 @@ async def map_source(provider: NyoraChapterProvider, args: argparse.Namespace) -
             if args.delay:
                 await asyncio.sleep(args.delay)
         logger.info("%s: mapped=%s synced=%s failed=%s", provider.key, len(pending), synced, failed)
+    return decisions
 
 
 async def main() -> None:
@@ -169,6 +207,7 @@ async def main() -> None:
     parser.add_argument("--delay", type=float, default=0.25, help="Seconds between requests to a source")
     parser.add_argument("--source", action="append", dest="sources", help="Limit to these provider keys")
     parser.add_argument("--dry-run", action="store_true", help="Report the matches without writing them")
+    parser.add_argument("--json", dest="json_path", help="Write every match decision to this file")
     args = parser.parse_args()
 
     providers = [
@@ -182,8 +221,18 @@ async def main() -> None:
 
     # Sources are walked one after another: they share the single-threaded
     # bridge, so running them together would only queue behind each other.
+    decisions: list[dict] = []
     for provider in providers:
-        await map_source(provider, args)
+        decisions.extend(await map_source(provider, args))
+
+    # Written whether or not the run was dry. A dump of what a real run
+    # decided is worth at least as much as a dump of what a rehearsal would
+    # have: it is the only record of the entries it passed over.
+    if args.json_path:
+        decisions.sort(key=lambda record: (record["source_key"], record["source_id"]))
+        with open(args.json_path, "w", encoding="utf-8") as handle:
+            json.dump(decisions, handle, ensure_ascii=False, indent=1)
+        logger.info("Wrote %s decisions to %s", len(decisions), args.json_path)
 
 
 if __name__ == "__main__":
