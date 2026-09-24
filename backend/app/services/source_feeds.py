@@ -45,7 +45,7 @@ def feed_source_keys() -> list[str]:
         key for key in chapter_provider_registry.keys()
         # Legacy providers stay registered so their saved releases remain
         # readable, but polling them duplicates traffic MWX already makes.
-        if key not in settings.EXTRA_PROVIDER_SYNC_EXCLUDED_KEYS
+        if key not in settings.BACKGROUND_SYNC_EXCLUDED_KEYS
         and isinstance(chapter_provider_registry.get(key), ReleaseFeedProvider)
     ]
 

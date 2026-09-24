@@ -52,7 +52,7 @@ async def sweepable_source_keys(db) -> list[str]:
     return sorted(
         key for key in stored
         if key not in NEVER_SWEPT
-        and key not in settings.EXTRA_PROVIDER_SYNC_EXCLUDED_KEYS
+        and key not in settings.BACKGROUND_SYNC_EXCLUDED_KEYS
         and chapter_provider_registry.get(key) is not None
     )
 

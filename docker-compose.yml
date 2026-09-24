@@ -81,7 +81,7 @@ services:
       NYORA_SOURCES: '${NYORA_SOURCES:-["parser:WEEBCENTRAL@en","parser:MANGAFREAK@en","parser:MANGABALL_EN@en","parser:ASURASCANS@en"]}'
       MANGABUFF_LOGIN: ${MANGABUFF_LOGIN:-}
       MANGABUFF_PASSWORD: ${MANGABUFF_PASSWORD:-}
-      EXTRA_PROVIDER_SYNC_EXCLUDED_KEYS: '${EXTRA_PROVIDER_SYNC_EXCLUDED_KEYS:-["nyora-weebcentral"]}'
+      BACKGROUND_SYNC_EXCLUDED_KEYS: '${BACKGROUND_SYNC_EXCLUDED_KEYS:-["nyora-weebcentral"]}'
       # Where the browser fetches Nyora page images from, and -- through
       # Settings.site_origin -- the origin under every other absolute URL this
       # API hands out, covers included. A path rather than an origin leaves all

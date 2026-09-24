@@ -157,7 +157,7 @@ async def main() -> None:
     providers = [
         provider for provider in map(chapter_provider_registry.get, chapter_provider_registry.keys())
         if isinstance(provider, NyoraChapterProvider)
-        and provider.key not in settings.EXTRA_PROVIDER_SYNC_EXCLUDED_KEYS
+        and provider.key not in settings.BACKGROUND_SYNC_EXCLUDED_KEYS
         and (not args.sources or provider.key in args.sources)
     ]
     if not providers:

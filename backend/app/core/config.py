@@ -88,8 +88,10 @@ class Settings(BaseSettings):
     NYORA_SOURCES: list[str] = []
     # Keep legacy providers registered so their saved releases remain readable,
     # while avoiding duplicate upstream traffic when MWX owns the same site.
-    EXTRA_PROVIDER_SYNC_EXCLUDED_KEYS: list[str] = ["nyora-weebcentral"]
-    EXTRA_PROVIDER_SYNC_INTERVAL_HOURS: int = 24
+    # Read by every background pass that contacts a source -- the feed walk,
+    # the sweep and the nyora catalogue script -- and by none of the paths a
+    # reader is on: an excluded source still answers when a title is opened.
+    BACKGROUND_SYNC_EXCLUDED_KEYS: list[str] = ["nyora-weebcentral"]
     # Temporary maintenance mode: register no recurring background jobs.
     # On-demand title/chapter refreshes and manual scripts remain available.
     PAUSE_BACKGROUND_SYNC: bool = False

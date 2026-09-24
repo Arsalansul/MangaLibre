@@ -226,7 +226,7 @@ async def test_only_the_sources_we_have_mappings_for_and_can_still_reach(monkeyp
     monkeypatch.setattr(source_sweep, "chapter_provider_registry",
                         _Registry("mwx-a", "nyora-a", "mangadex", "local", "retired"))
     monkeypatch.setattr(
-        source_sweep.get_settings(), "EXTRA_PROVIDER_SYNC_EXCLUDED_KEYS", ("retired",),
+        source_sweep.get_settings(), "BACKGROUND_SYNC_EXCLUDED_KEYS", ("retired",),
         raising=False,
     )
     try:

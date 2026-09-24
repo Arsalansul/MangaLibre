@@ -7,14 +7,12 @@ from datetime import datetime, timedelta, timezone
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import and_, func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import get_settings
 from app.api import mwx
 from app.api import catalog, covers, feedback, search, users, library, ratings, social, reviews, admin, recommendations, nyora, teams, uploads
 from app.database.session import background_engine, background_session, engine
-from app.services.sync_service import SyncService
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.catalog_cache import catalog_cache
 from app.services.page_cache import page_list_cache
@@ -25,7 +23,6 @@ from app.services.redis_lock import redis_lock_manager
 from app.services.mwx_catalog import discover_mwx_catalog, enrich_mwx_metadata
 from app.services.source_feeds import walk_source_feeds
 from app.services.source_sweep import sweep_sources
-from app.models.models import LogicalChapter, SourceRelease, SourceTitleMapping
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -34,7 +31,6 @@ logger = logging.getLogger(__name__)
 # unlucky, and the pass still has hundreds of mappings from other sources to
 # get through. Counted per source and reset by that source's next success, so a
 # single awkward title costs nothing.
-FAILURES_BEFORE_DROPPING_SOURCE = 5
 MWX_CATALOG_JOB_TIMEOUT_SECONDS = 25 * 60
 MWX_CATALOG_METADATA_JOB_TIMEOUT_SECONDS = 25 * 60
 MWX_CATALOG_PAGES_PER_SOURCE = 10
@@ -91,97 +87,6 @@ SOURCE_FEED_FIRST_RUN_MINUTES = 2
 SWEEP_FIRST_RUN_MINUTES = SOURCE_FEED_FIRST_RUN_MINUTES + SOURCE_FEED_INTERVAL_MINUTES // 2
 
 
-async def sync_extra_chapter_providers_job() -> None:
-    """Refresh mapped non-MangaDex sources only after their retention window.
-
-    Source releases are served directly from the database, so source polling is
-    decoupled from title-page visits. A source with no previous releases is
-    included to recover incomplete or first-time imports.
-
-    `refresh_mwx_metadata` used to run first here. It has neither a LIMIT nor a
-    cursor, so every pass restarts from the same head and spends around forty
-    seven hours re-deriving snapshots that 99.96% of mappings already carry --
-    longer than this job's own interval, with `max_instances: 1` on top, which
-    meant the loop below was never reached at all.
-    """
-    # The lock renews itself every third of its TTL for as long as this pass
-    # runs, so the TTL is how long a crashed process keeps the lock rather than
-    # how long the pass may take. An hour of it meant that every restart -- and
-    # a restart is how the code gets here at all -- silently skipped the pass.
-    async with redis_lock_manager.lock("extra-chapter-provider-sync", ttl=300) as acquired:
-        if not acquired:
-            logger.info("Extra provider sync already running elsewhere; skipping this pass")
-            return
-        stale_before = datetime.now(timezone.utc) - timedelta(
-            hours=settings.EXTRA_PROVIDER_SYNC_INTERVAL_HOURS
-        )
-        async with background_session() as db:
-            mappings = (await db.execute(
-                select(
-                    SourceTitleMapping.title_id,
-                    SourceTitleMapping.source_key,
-                    func.max(SourceRelease.updated_at).label("last_synced_at"),
-                )
-                .outerjoin(LogicalChapter, LogicalChapter.title_id == SourceTitleMapping.title_id)
-                .outerjoin(
-                    SourceRelease,
-                    and_(
-                        SourceRelease.logical_chapter_id == LogicalChapter.id,
-                        SourceRelease.source_key == SourceTitleMapping.source_key,
-                    ),
-                )
-                .where(
-                    SourceTitleMapping.source_key != "mangadex",
-                    ~SourceTitleMapping.source_key.like("mwx-%"),
-                    ~SourceTitleMapping.source_key.in_(settings.EXTRA_PROVIDER_SYNC_EXCLUDED_KEYS),
-                )
-                .group_by(SourceTitleMapping.title_id, SourceTitleMapping.source_key)
-            )).all()
-            sync = SyncService(db)
-            failures: dict[str, int] = {}
-            synced = failed = skipped = 0
-            for title_id, source_key, last_synced_at in mappings:
-                if last_synced_at is not None:
-                    if last_synced_at.tzinfo is None:
-                        last_synced_at = last_synced_at.replace(tzinfo=timezone.utc)
-                    if last_synced_at > stale_before:
-                        continue
-                if failures.get(source_key, 0) >= FAILURES_BEFORE_DROPPING_SOURCE:
-                    skipped += 1
-                    continue
-                try:
-                    await sync.sync_title_chapters(title_id, source_key)
-                except Exception:
-                    await db.rollback()
-                    failed += 1
-                    failures[source_key] = failures.get(source_key, 0) + 1
-                    # A broken source/title must not abort all other sources.
-                    logger.warning(
-                        "Extra provider sync failed for title_id=%s source=%s",
-                        title_id,
-                        source_key,
-                        exc_info=True,
-                    )
-                    if failures[source_key] == FAILURES_BEFORE_DROPPING_SOURCE:
-                        logger.warning(
-                            "Leaving %s alone until the next pass: %s failures in a row",
-                            source_key,
-                            FAILURES_BEFORE_DROPPING_SOURCE,
-                        )
-                else:
-                    synced += 1
-                    failures[source_key] = 0
-            # The only place the shape of a pass is visible: without it a source
-            # that quietly stopped answering looks exactly like one with nothing
-            # new to report.
-            logger.info(
-                "Extra provider sync finished: %s synced, %s failed, %s skipped",
-                synced,
-                failed,
-                skipped,
-            )
-
-
 async def sync_mwx_catalog_job() -> None:
     """Discover a bounded batch of new titles from each MWX catalogue."""
     async with redis_lock_manager.lock("mwx-catalog-sync", ttl=900) as acquired:
@@ -234,10 +139,9 @@ async def sync_mwx_catalog_metadata_job() -> None:
 async def sync_source_feeds_job() -> None:
     """Ask every source with an updates page what it has just published.
 
-    The cheap half of keeping chapters current. `sync_extra_chapter_providers_job`
-    walks every mapping we hold and asks each one whether anything changed,
-    which is why it can only afford to run daily; this asks each source once
-    and acts only on the handful of works it names.
+    The cheap half of keeping chapters current: one request per source, acting
+    only on the handful of works the source itself names. `sweep_source_chapters_job`
+    is the other half, for the sources that publish no such page at all.
     """
     async with redis_lock_manager.lock("source-feed-sync", ttl=300) as acquired:
         if not acquired:
@@ -330,15 +234,6 @@ async def lifespan(app: FastAPI):
     asyncio.get_running_loop().set_default_executor(blocking_pool)
     scheduler = AsyncIOScheduler(job_defaults={"coalesce": True, "max_instances": 1})
     if not settings.PAUSE_BACKGROUND_SYNC:
-        scheduler.add_job(
-            sync_extra_chapter_providers_job,
-            "interval",
-            hours=settings.EXTRA_PROVIDER_SYNC_INTERVAL_HOURS,
-            id="extra_chapter_provider_sync",
-            # An interval job first fires one whole interval after startup, so
-            # a daily one never ran on a box restarted more often than daily.
-            next_run_time=datetime.now(timezone.utc),
-        )
         scheduler.add_job(
             sync_mwx_catalog_job,
             "interval",
