@@ -23,6 +23,7 @@ from app.services.redis_lock import redis_lock_manager
 from app.services.mwx_catalog import discover_mwx_catalog, enrich_mwx_metadata
 from app.services.source_feeds import walk_source_feeds
 from app.services.source_sweep import sweep_sources
+from app.services.title_index import reconcile_name_keys
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -35,6 +36,8 @@ MWX_CATALOG_JOB_TIMEOUT_SECONDS = 25 * 60
 MWX_CATALOG_METADATA_JOB_TIMEOUT_SECONDS = 25 * 60
 MWX_CATALOG_PAGES_PER_SOURCE = 10
 MWX_CATALOG_INTERVAL_MINUTES = 15
+MWX_CATALOG_METADATA_INTERVAL_MINUTES = 5
+MWX_CATALOG_METADATA_FIRST_RUN_MINUTES = 1
 # The whole point of the feed: a chapter published now is on the site within
 # the hour rather than within the day the retention window allows. One page
 # per source, because at this interval the second page holds what the first
@@ -85,6 +88,34 @@ SWEEP_JOB_TIMEOUT_SECONDS = 10 * 60
 # because the gap between them is the whole point of the numbers.
 SOURCE_FEED_FIRST_RUN_MINUTES = 2
 SWEEP_FIRST_RUN_MINUTES = SOURCE_FEED_FIRST_RUN_MINUTES + SOURCE_FEED_INTERVAL_MINUTES // 2
+
+# Keeping `title_name_keys` level with the name columns. A trigger notes every
+# title whose names were written and this answers for the notes; until now the
+# only thing that did was `enrich_mwx_metadata`, at the head of its own pass,
+# which made the freshness of the whole matching index a side effect of the
+# catalogue pass finishing.
+#
+# The same interval as the pass that reads the keys, because the only consumer
+# is `matching_titles` and the only caller of that is `enrich_mwx_metadata`:
+# draining less often than it runs would guarantee it matched against keys
+# older than one of its own passes.
+NAME_KEY_DRAIN_INTERVAL_MINUTES = MWX_CATALOG_METADATA_INTERVAL_MINUTES
+# Offset from that pass for the same reason the sweep is offset from the feed.
+# Both take the same advisory lock, and there the loser does not wait -- it
+# gives up its whole tick. Two minutes is enough that they never coincide.
+NAME_KEY_DRAIN_FIRST_RUN_MINUTES = MWX_CATALOG_METADATA_FIRST_RUN_MINUTES + 2
+# Titles per tick, not keys. 414426 keys over 166241 titles is two and a half
+# each, so this is on the order of fifty thousand rows -- ten chunks, seconds.
+# At this interval it is 240000 titles an hour, orders of magnitude above any
+# rate the catalogue can actually be written at; in the steady state the queue
+# is empty and a tick is one SELECT.
+NAME_KEY_DRAIN_BUDGET = 20000
+# Not sized for the drain above, which cannot approach it. Sized for the one
+# tick after `NAME_KEY_VERSION` is bumped, when `init_db` has emptied the table
+# and the automatic choice becomes a full rebuild of all 414426 rows. That is
+# the only thing here that takes minutes, and it is why this number must not be
+# "optimised" down to match the ordinary tick.
+NAME_KEY_DRAIN_JOB_TIMEOUT_SECONDS = 10 * 60
 
 
 async def sync_mwx_catalog_job() -> None:
@@ -219,6 +250,42 @@ async def sweep_source_chapters_job() -> None:
             )
 
 
+async def drain_name_keys_job() -> None:
+    """Answer for the titles whose names were written since the last tick.
+
+    The matching index is only as current as its last drain, and until now the
+    only drain was the one at the head of `enrich_mwx_metadata`. That made the
+    freshness of every name lookup in the system a side effect of a catalogue
+    pass reaching its end -- and that pass now spends a small budget on the
+    queue rather than all of it, precisely because this owns the rest.
+
+    No Redis lock, unlike the three jobs above it, and the difference is
+    deliberate: `reconcile_name_keys` takes an advisory lock in the database
+    itself, which covers this, `enrich_mwx_metadata` and `sync_mwx_catalog` run
+    by hand, in every container. A Redis lock here would be a second mechanism
+    with the same meaning and two ways to disagree with the first.
+    """
+    try:
+        async with asyncio.timeout(NAME_KEY_DRAIN_JOB_TIMEOUT_SECONDS):
+            async with background_session() as db:
+                written = await reconcile_name_keys(db, budget=NAME_KEY_DRAIN_BUDGET)
+                if written:
+                    logger.info("Name key drain wrote %s keys", written)
+    except TimeoutError:
+        await background_engine.dispose()
+        logger.warning(
+            "Name key drain reached its %s-second deadline; the notes it did "
+            "not answer for are still queued",
+            NAME_KEY_DRAIN_JOB_TIMEOUT_SECONDS,
+        )
+    except SQLAlchemyError:
+        await background_engine.dispose()
+        logger.exception(
+            "Name key drain database connection failed; "
+            "the background pool was reset for the next run"
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Every blocking source fetch goes through asyncio.to_thread, whose default
@@ -244,9 +311,10 @@ async def lifespan(app: FastAPI):
         scheduler.add_job(
             sync_mwx_catalog_metadata_job,
             "interval",
-            minutes=5,
+            minutes=MWX_CATALOG_METADATA_INTERVAL_MINUTES,
             id="mwx_catalog_metadata_sync",
-            next_run_time=datetime.now(timezone.utc) + timedelta(minutes=1),
+            next_run_time=datetime.now(timezone.utc)
+            + timedelta(minutes=MWX_CATALOG_METADATA_FIRST_RUN_MINUTES),
         )
         scheduler.add_job(
             sync_source_feeds_job,
@@ -255,6 +323,14 @@ async def lifespan(app: FastAPI):
             id="source_feed_sync",
             next_run_time=datetime.now(timezone.utc)
             + timedelta(minutes=SOURCE_FEED_FIRST_RUN_MINUTES),
+        )
+        scheduler.add_job(
+            drain_name_keys_job,
+            "interval",
+            minutes=NAME_KEY_DRAIN_INTERVAL_MINUTES,
+            id="name_key_drain",
+            next_run_time=datetime.now(timezone.utc)
+            + timedelta(minutes=NAME_KEY_DRAIN_FIRST_RUN_MINUTES),
         )
         scheduler.add_job(
             sweep_source_chapters_job,
