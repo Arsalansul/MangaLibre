@@ -286,8 +286,42 @@ async def drain_name_keys_job() -> None:
         )
 
 
+def configure_logging() -> None:
+    """Give the application's own loggers somewhere to write.
+
+    uvicorn configures three loggers of its own -- `uvicorn`, `uvicorn.error`
+    and `uvicorn.access`, all with `propagate: False` -- and leaves the root
+    logger exactly as the interpreter made it: no handlers, level WARNING. So
+    every `logger.info` in this file resolved to "not enabled" and every
+    warning went out through `logging.lastResort`, which is bare text on
+    stderr with no timestamp and no logger name. The five report lines each
+    background pass ends with -- the only place the shape of a pass is
+    visible -- had never once been printed.
+
+    Called from `lifespan` rather than at import, so that the test suite and
+    the scripts under `app/scripts` keep the logging they set up for
+    themselves, and so that nothing is configured twice when a handler is
+    already there.
+
+    httpx is pinned above INFO for the same reason `vet_nyora_sources` pins
+    it: a sweep tick is a hundred outbound requests, and one line each would
+    bury the five reports this exists to show. SQLAlchemy needs no pin --
+    `echo=False` holds its loggers at WARNING regardless of the root.
+    """
+    root = logging.getLogger()
+    if not root.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter(
+            "%(asctime)s %(levelname)s %(name)s %(message)s"
+        ))
+        root.addHandler(handler)
+    root.setLevel(logging.INFO)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    configure_logging()
     # Every blocking source fetch goes through asyncio.to_thread, whose default
     # pool is min(32, cpu_count + 4) -- six threads on a two-core box. The MWX
     # image ceiling, the per-source HTML ceilings and the chapter upload writes
