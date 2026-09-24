@@ -17,7 +17,7 @@ import logging
 from sqlalchemy import select
 
 from app.core.config import get_settings
-from app.models.models import MwxCatalogCandidate, SourceTitleMapping
+from app.models.models import MwxCatalogCandidate, SourceRelease, SourceTitleMapping
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.base import ReleaseFeedProvider
 from app.services.chapter_providers.mwx import plain
@@ -50,19 +50,41 @@ def feed_source_keys() -> list[str]:
     ]
 
 
-async def classify_page(db, source_key: str, entries) -> tuple[list, list]:
-    """Split one page of a feed into "we know this title" and "file this".
+async def stored_releases(db, source_key: str, entries) -> set:
+    """Which of the releases this page named we already hold.
 
-    Two queries for the whole page rather than two per entry: a feed page is
-    dominated by works we already carry, and asking the database about each of
-    them separately is the cost of the pass.
+    Only the available ones. A release we once stored and later marked
+    unavailable -- because the source stopped listing it -- being named again
+    is news: it is back, and only a refresh puts `is_available` right.
+    """
+    chapter_ids = [
+        chapter_id for entry in entries for chapter in entry.chapters
+        if (chapter_id := database_text(chapter.source_id))
+    ]
+    if not chapter_ids:
+        return set()
+    return set((await db.execute(
+        select(SourceRelease.source_chapter_id).where(
+            SourceRelease.source_key == source_key,
+            SourceRelease.source_chapter_id.in_(chapter_ids),
+            SourceRelease.is_available.is_(True),
+        )
+    )).scalars())
+
+
+async def classify_page(db, source_key: str, entries) -> tuple[list, list, list]:
+    """Split one page of a feed into file it, ask about it, or leave it alone.
+
+    A few queries for the whole page rather than a few per entry: a feed page
+    is dominated by works we already carry, and asking the database about each
+    of them separately is the cost of the pass.
     """
     source_ids = [
         source_id for entry in entries
         if (source_id := database_text(entry.candidate.source_id))
     ]
     if not source_ids:
-        return [], []
+        return [], [], []
     # Every mapping, broken ones included. A pair whose parser failed is still
     # a work we carry: leaving it out of this dict would send it down the
     # "never seen" path and file a second row for a title already mapped.
@@ -85,7 +107,8 @@ async def classify_page(db, source_key: str, entries) -> tuple[list, list]:
             MwxCatalogCandidate.source_title_id.in_(source_ids),
         )
     )).scalars())
-    known, unknown = [], []
+    stored = await stored_releases(db, source_key, entries)
+    known, unknown, up_to_date = [], [], []
     for entry in entries:
         source_id = database_text(entry.candidate.source_id)
         if not source_id:
@@ -95,11 +118,25 @@ async def classify_page(db, source_key: str, entries) -> tuple[list, list]:
             # A structural parser failure is terminal for this exact pair and
             # is only ever cleared by hand. Retrying it every time the source
             # publishes is the hammering the stored error exists to prevent.
-            if refresh_error is None:
-                known.append((title_id, entry))
+            if refresh_error is not None:
+                continue
+            # The feed named what it published, and we hold all of it. Asking
+            # the source for this title's chapter list again would return the
+            # list we just proved we have -- and a busy source repeats the same
+            # works across passes for as long as they stay near the top.
+            #
+            # `entry.chapters` empty means the feed named no releases at all,
+            # which is most of them: then nothing has been proved and the only
+            # way to find out is to ask.
+            if entry.chapters and all(
+                database_text(chapter.source_id) in stored for chapter in entry.chapters
+            ):
+                up_to_date.append(entry)
+                continue
+            known.append((title_id, entry))
         elif source_id not in filed:
             unknown.append(entry)
-    return known, unknown
+    return known, unknown, up_to_date
 
 
 def file_candidate(db, source_key: str, entry) -> bool:
@@ -133,7 +170,8 @@ def file_candidate(db, source_key: str, entry) -> bool:
 async def walk_source_feeds(db, *, source_keys=None, pages_per_source=1,
                             max_refreshes_per_source=50) -> dict:
     """Ask every source with an updates page what it has just published."""
-    report = {"refreshed": 0, "filed": 0, "failed": 0, "sources_failed": []}
+    report = {"refreshed": 0, "filed": 0, "failed": 0, "up_to_date": 0,
+              "sources_failed": []}
     sync = SyncService(db)
     for source_key in (feed_source_keys() if source_keys is None else source_keys):
         provider = chapter_provider_registry.get(source_key)
@@ -152,7 +190,8 @@ async def walk_source_feeds(db, *, source_keys=None, pages_per_source=1,
                 break
             if not entries:
                 break
-            known, unknown = await classify_page(db, source_key, entries)
+            known, unknown, up_to_date = await classify_page(db, source_key, entries)
+            report["up_to_date"] += len(up_to_date)
             for entry in unknown:
                 if file_candidate(db, source_key, entry):
                     report["filed"] += 1
@@ -180,7 +219,8 @@ async def walk_source_feeds(db, *, source_keys=None, pages_per_source=1,
                     report["refreshed"] += 1
             if not unknown and not known:
                 # Every work on this page was one we have already filed and
-                # decided about. Deeper pages are older still, so there is
-                # nothing further back that this pass would act on.
+                # decided about, or one whose releases we already hold. Deeper
+                # pages are older still, so there is nothing further back that
+                # this pass would act on.
                 break
     return report
