@@ -148,10 +148,11 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
             .order_by(MwxCatalogCandidate.created_at)
             .limit(budget_per_source)
         )).scalars().all()
-        # apply_result commits after every candidate. SQLAlchemy expires every
-        # ORM row in the shared session on that commit, so later fetch waves
-        # must not dereference the original objects (that implicit async load
-        # raises MissingGreenlet). The fetch stage only needs these scalars.
+        # apply_result rolls back whenever a candidate fails, and a rollback
+        # expires every ORM row in the shared session -- expire_on_commit=False
+        # does not cover it. Later fetch waves must not dereference the original
+        # objects (that implicit async load raises MissingGreenlet). The fetch
+        # stage only needs these scalars.
         candidates_by_source.append([
             (row.id, row.source_key, row.source_title_id)
             for row in rows
@@ -159,16 +160,26 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
     # Keep a separate bounded queue per source. The waves below draw one item
     # from each queue, so a slow site cannot occupy the whole pass.
     async def load_title_indexes():
+        """Every name and every author in the catalogue, as two plain dictionaries.
+
+        No genres: nothing here reads them. They belong to `score_match`, which
+        only ever sees the handful of titles a shared name put in question, and
+        `scorable_titles` loads them for exactly those.
+
+        Nothing survives this function but strings and integers -- deliberately.
+        A rollback expires ORM instances, and an index holding them would have
+        to be rebuilt after every failed candidate.
+        """
         titles = (await db.execute(
-            select(Title).options(selectinload(Title.genres), selectinload(Title.authors))
+            select(Title).options(selectinload(Title.authors))
         )).scalars().all()
         names: dict[str, set[int]] = {}
         for title in titles:
             for name in title_names(title):
                 names.setdefault(name, set()).add(title.id)
-        return names, author_index_for(titles), {title.id: title for title in titles}
+        return names, author_index_for(titles)
 
-    name_index, authors_by_title, titles_by_id = await load_title_indexes()
+    name_index, authors_by_title = await load_title_indexes()
     report = {"created": 0, "mapped_existing": 0, "ambiguous": 0, "failed": 0,
               "auto_accepted": 0, "skipped": 0, "unmatched": 0}
 
@@ -187,7 +198,6 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
             return candidate_id, None, None, False, exc
 
     async def apply_result(candidate_id, snapshot, source_title_id, may_create, fetch_error):
-        nonlocal name_index, authors_by_title, titles_by_id
         try:
             candidate = await db.get(MwxCatalogCandidate, candidate_id)
             if candidate is None or candidate.state not in {"pending", "retry"}:
@@ -212,7 +222,11 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                 # A shared name opens the question; the rest of the metadata
                 # usually answers it. Only a candidate that is both convincing
                 # and clearly ahead of the others is taken without asking.
-                ranked = rank_matches(snapshot, await scorable_titles(db, sorted(matches), titles_by_id))
+                # A cache of its own, thrown away with the candidate. Carrying
+                # ORM objects from one candidate to the next is what made a
+                # rollback poisonous; `scorable_titles` fetches what it needs,
+                # and a question this expensive is asked of two or three titles.
+                ranked = rank_matches(snapshot, await scorable_titles(db, sorted(matches), {}))
                 leader = confident_leader(ranked)
                 if leader is None:
                     candidate.state = "ambiguous"
@@ -290,13 +304,12 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
             await db.commit()
         except Exception as exc:
             await db.rollback()
-            # Rollback expires every ORM instance held by this session even
-            # when expire_on_commit=False. Keeping the old title cache makes
-            # the next candidate perform an implicit async load from ordinary
-            # attribute access, which raises MissingGreenlet and turns an
-            # unrelated title into a permanent failure. Rebuild the cache;
-            # this also drops names added by work the rollback discarded.
-            name_index, authors_by_title, titles_by_id = await load_title_indexes()
+            # Nothing to repair here any more. The indexes hold strings and ids,
+            # which a rollback cannot reach, so the next candidate reads them
+            # exactly as this one did. What it discards are the names of a title
+            # whose creation was just undone: they point at an id `SERIAL` has
+            # burned and will never issue, so a later match on one resolves to
+            # no row and takes the same path an empty match set takes.
             retry = await db.get(MwxCatalogCandidate, candidate_id)
             retry.attempts += 1
             retry.state = "retry" if retry.attempts < 3 else "failed"

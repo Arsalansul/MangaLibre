@@ -5,7 +5,7 @@ The queue is about to hold rows from sources other than MWX, so the question
 of the provider object, not of the key, which is what these tests pin.
 """
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -219,5 +219,75 @@ async def test_a_map_only_source_still_maps_onto_a_title_we_have(monkeypatch):
         assert (report["mapped_existing"], report["unmatched"]) == (1, 0)
         assert (candidate.state, candidate.title_id) == ("imported", title_id)
         assert (mapping.title_id, mapping.source_key) == (title_id, "nyora-example")
+    finally:
+        await engine.dispose()
+
+
+class _Broken(_Describing):
+    """A source whose answer cannot be applied, so the candidate rolls back."""
+
+    key = "mwx-a-broken"
+
+    async def catalog_metadata(self, source_title_id):
+        raise RuntimeError("the page said something we cannot read")
+
+
+def _count_catalogue_scans(engine) -> list[int]:
+    """How many times a pass reads the whole `titles` table.
+
+    A statement selecting from `titles` with no `WHERE` is the index build and
+    nothing else: every other read in the pass is by id or by identity.
+    """
+    scans = [0]
+
+    def observe(conn, cursor, statement, parameters, context, executemany):
+        flat = " ".join(statement.split()).lower()
+        if "from titles" in flat and " where " not in flat:
+            scans[0] += 1
+
+    event.listen(engine.sync_engine, "before_cursor_execute", observe)
+    return scans
+
+
+@pytest.mark.asyncio
+async def test_a_failed_candidate_does_not_cost_the_catalogue_a_second_reading(monkeypatch):
+    """The index is read once per pass, however many candidates fail.
+
+    It used to be rebuilt inside the failure handler, because the pass carried
+    live ORM rows that `rollback` expires -- and rebuilding meant reading every
+    title in the catalogue again, for each failure, on a queue where failures
+    are routine.  The index holds strings and ids now, which a rollback cannot
+    reach, so the candidate after a failure reads exactly what the one before
+    it read.
+    """
+    engine, factory = await _factory()
+    providers = {"mwx-a-broken": _Broken({}),
+                 "mwx-b-example": _Describing(_snapshot("Kaiju No. 8"))}
+    monkeypatch.setattr(
+        mwx_catalog.chapter_provider_registry, "get", lambda key: providers[key]
+    )
+    try:
+        async with factory() as db:
+            title = Title(mangadex_id="local:existing", title="Kaiju No. 8",
+                          alt_titles=["Kaiju No. 8"])
+            db.add(title)
+            await db.flush()
+            for source_key in providers:
+                db.add(MwxCatalogCandidate(
+                    source_key=source_key, source_title_id=f"{source_key}/1",
+                    catalog_title="Kaiju No. 8", state="pending",
+                ))
+            await db.commit()
+            title_id = title.id
+
+            scans = _count_catalogue_scans(engine)
+            report = await enrich_mwx_metadata(db)
+
+            mapping = (await db.execute(select(SourceTitleMapping))).scalar_one()
+        assert scans == [1]
+        # And the candidate behind the failure is still matched, rather than
+        # dragged down with it: the rollback undid one row, not the pass.
+        assert (report["failed"], report["mapped_existing"], report["created"]) == (1, 1, 0)
+        assert (mapping.title_id, mapping.source_key) == (title_id, "mwx-b-example")
     finally:
         await engine.dispose()
