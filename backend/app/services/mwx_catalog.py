@@ -8,16 +8,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.models.models import MwxCatalogCandidate, MwxCatalogCursor, SourceTitleMapping, Title, TitleGenre
-from app.services.authors import author_keys, link_authors
+from app.services.authors import link_authors
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.base import CatalogMetadataProvider, may_create_titles
 from app.services.chapter_providers.mwx import MwxChapterProvider, plain
 from app.services.genres import resolve_genre_id
 from app.services.mwx_metadata import cover_proxy_url, enforce_source_age_rating, metadata_snapshot
-from app.services.title_index import load_name_index, reconcile_name_keys
-from app.services.title_match import (
-    confident_leader, group_key_for, match_local_titles, rank_matches, title_names,
-)
+from app.services.title_index import matching_titles, reconcile_name_keys, remember_names
+from app.services.title_match import confident_leader, group_key_for, rank_matches
 from app.vendor.mwx.engine import EmptyCatalogPage
 
 
@@ -132,10 +130,10 @@ async def discover_mwx_catalog(db, *, pages_per_source=3) -> dict:
 
 async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
     """Enrich a fair, bounded metadata batch from every MWX source."""
-    # Nothing reads the stored keys yet. The pass is where they are kept
-    # current because it is the recurring job that already writes titles, and
-    # filling the table before anything depends on it is how it can be
-    # compared against the index built below before it replaces it.
+    # Everything below matches against the stored keys, so the pass begins by
+    # bringing them up to what the name columns currently say. It is the
+    # recurring job that already writes titles, which makes it the place the
+    # queue the trigger fills gets drained.
     await reconcile_name_keys(db)
     source_keys = (await db.execute(
         select(MwxCatalogCandidate.source_key)
@@ -165,7 +163,6 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
             (row.id, row.source_key, row.source_title_id)
             for row in rows
         ])
-    name_index, authors_by_title = await load_name_index(db)
     report = {"created": 0, "mapped_existing": 0, "ambiguous": 0, "failed": 0,
               "auto_accepted": 0, "skipped": 0, "unmatched": 0}
 
@@ -203,7 +200,7 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                 return
             known = await title_by_external_id(db, snapshot)
             matches = ({known.id} if known is not None
-                       else match_local_titles(snapshot, name_index, authors_by_title))
+                       else await matching_titles(db, snapshot))
             if len(matches) > 1:
                 # A shared name opens the question; the rest of the metadata
                 # usually answers it. Only a candidate that is both convincing
@@ -251,14 +248,15 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                 return
             if title is None:
                 title = await create_title_from_snapshot(db, snapshot, candidate.source_key)
-                for name in title_names(title):
-                    name_index.setdefault(name, set()).add(title.id)
+                # Before the mapping and the genres, so that a candidate this
+                # one fails ahead of still cannot see a half-made title: both
+                # go back together if it does.
+                await remember_names(db, title)
                 report["created"] += 1
             else:
                 report["mapped_existing"] += 1
             enforce_source_age_rating(title, snapshot)
             await link_authors(db, title.id, snapshot["authors"], snapshot.get("credits"))
-            authors_by_title.setdefault(title.id, set()).update(author_keys(snapshot["authors"]))
             # A source can expose the same work through more than one catalogue
             # URL. The title already owns this provider, so retain its canonical
             # mapping and mark this duplicate candidate resolved instead of
@@ -290,12 +288,11 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
             await db.commit()
         except Exception as exc:
             await db.rollback()
-            # Nothing to repair here any more. The indexes hold strings and ids,
-            # which a rollback cannot reach, so the next candidate reads them
-            # exactly as this one did. What it discards are the names of a title
-            # whose creation was just undone: they point at an id `SERIAL` has
-            # burned and will never issue, so a later match on one resolves to
-            # no row and takes the same path an empty match set takes.
+            # Nothing to repair. Nothing is carried from one candidate to the
+            # next any more: the match is read from the database each time, so
+            # what this rollback undid -- including a title it had created and
+            # the names it had recorded for it -- is simply not there to be
+            # found when the next candidate asks.
             retry = await db.get(MwxCatalogCandidate, candidate_id)
             retry.attempts += 1
             retry.state = "retry" if retry.attempts < 3 else "failed"
@@ -407,17 +404,19 @@ async def import_mwx_title(
             "is_adult": bool(getattr(provider, "spec", {}).get("adult", False)),
         })
         _remember_searched_title(title, searched_title, provider.language)
+        await remember_names(db, title)
         await db.commit()
         return title
 
     metadata = await provider.get_metadata(source_title_id, include_chapters=False)
     snapshot = metadata_snapshot(provider, metadata)
-    name_index, authors_by_title = await load_name_index(db)
     # The same rules the catalogue pass uses, so a title an administrator
     # imports by hand lands on the card the automatic pass would have chosen.
+    # Two indexed lookups, because this runs inside a request that `search.py`
+    # gives forty-five seconds and reading the catalogue took longer than that.
     known = await title_by_external_id(db, snapshot)
     matches = ({known.id} if known is not None
-               else match_local_titles(snapshot, name_index, authors_by_title))
+               else await matching_titles(db, snapshot))
     if len(matches) > 1:
         # Only the titles actually in question carry their genres here. This
         # runs inside a request under a deadline, and eager-loading the
@@ -454,5 +453,9 @@ async def import_mwx_title(
         ))
         if exists is None:
             db.add(TitleGenre(title_id=title.id, genre_id=genre_id))
+    # `_remember_searched_title` has just written names the search result gave,
+    # which is the point of the two lines above it -- and the next import from
+    # this page should find the title by them rather than create it again.
+    await remember_names(db, title)
     await db.commit()
     return title

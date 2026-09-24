@@ -168,28 +168,43 @@ def group_key_for(snapshot: dict | None, fallback: str | None) -> str | None:
     return normalized_name(name) or None
 
 
-def match_local_titles(snapshot: dict, name_index: dict, authors_by_title: dict) -> set[int]:
-    """The local titles one source card could be.
+def snapshot_keys(snapshot: dict) -> set[str]:
+    """Every name a source card should be looked up by.
 
-    A name is the primary evidence, but the short latin ones are shared by
-    unrelated works, so a card matching on nothing else has to agree about the
-    author too. Agreement only ever narrows an existing set, and an empty
-    result falls back to the wider one: an author the source did not publish
-    must leave the case for an administrator rather than quietly become a
-    second copy of a title the catalogue already has.
+    The counterpart of `names_from` on the other side of the comparison, and
+    the reason it is named: a caller holding a database rather than a dictionary
+    has to know which keys to ask for before it can ask.
+    """
+    return {key for name in snapshot["alt_titles"] if (key := normalized_name(name))}
+
+
+def name_matches(snapshot: dict, name_index: dict) -> set[int]:
+    """The local titles this card's names point at.
+
+    Short latin names are shared by unrelated works, so they are kept apart and
+    used only when nothing stronger answered at all -- a card whose only
+    evidence is "Hero" has found every Hero in the catalogue, which is a
+    question rather than an answer.
     """
     strong: set[int] = set()
     weak: set[int] = set()
-    for name in snapshot["alt_titles"]:
-        key = normalized_name(name)
-        if not key:
-            continue
+    for key in snapshot_keys(snapshot):
         found = name_index.get(key, set())
         if is_weak_name(key):
             weak |= found
         else:
             strong |= found
-    matches = strong or weak
+    return strong or weak
+
+
+def narrow_by_author(snapshot: dict, matches: set[int], authors_by_title: dict) -> set[int]:
+    """The ones of those that the author agrees with, when that helps.
+
+    Agreement only ever narrows an existing set, and an empty result falls back
+    to the wider one: an author the source did not publish must leave the case
+    for an administrator rather than quietly become a second copy of a title
+    the catalogue already has.
+    """
     if len(matches) < 2:
         return matches
     keys = author_keys(snapshot.get("authors"))
@@ -197,6 +212,18 @@ def match_local_titles(snapshot: dict, name_index: dict, authors_by_title: dict)
         return matches
     agreed = {title_id for title_id in matches if authors_by_title.get(title_id, set()) & keys}
     return agreed or matches
+
+
+def match_local_titles(snapshot: dict, name_index: dict, authors_by_title: dict) -> set[int]:
+    """The local titles one source card could be, from two indexes in hand.
+
+    Kept as one call for the scripts that hold the whole catalogue in memory
+    already. A caller reading the indexes from the database wants the two steps
+    apart, because what it asks for in the second depends on what came back
+    from the first.
+    """
+    return narrow_by_author(
+        snapshot, name_matches(snapshot, name_index), authors_by_title)
 
 
 def _trigrams(value: str | None) -> set[str]:

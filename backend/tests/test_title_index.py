@@ -12,10 +12,15 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import selectinload
 from sqlalchemy.pool import StaticPool
 
-from app.models.models import Author, Base, Title, TitleAuthor
+from app.models.models import (
+    Author, Base, Title, TitleAuthor, TitleNameKey, TitleNameKeyQueue,
+)
 from app.services.authors import author_keys
-from app.services.title_index import load_name_index
-from app.services.title_match import title_names
+from app.services.title_index import (
+    load_name_index, matching_titles, reconcile_name_keys, remember_names,
+    titles_named,
+)
+from app.services.title_match import match_local_titles, title_names
 
 
 async def _factory():
@@ -144,5 +149,136 @@ async def test_an_empty_catalogue_is_two_empty_indexes():
             # And the session is still usable: a stream left half-read would
             # hold the connection and fail here instead.
             await db.commit()
+    finally:
+        await engine.dispose()
+
+
+def _card(title, *names, authors=()):
+    """A source card in the shape the matcher reads one in."""
+    return {"title": title, "alt_titles": [title, *names], "authors": list(authors)}
+
+
+@pytest.mark.asyncio
+async def test_the_stored_keys_answer_what_the_whole_catalogue_answered():
+    """The table replaces the index, so it has to give the same answers.
+
+    Every shape in the fixture at once, against the function the callers used
+    to reach the same verdict with: a name two works share, a name only an
+    author separates, a name in another alphabet, and a name nothing has.
+    """
+    engine, factory = await _factory()
+    try:
+        async with factory() as db:
+            rows = await _populate(db)
+            names, authors = await load_name_index(db)
+            await reconcile_name_keys(db)
+
+            for card in (
+                _card("Kaiju No. 8"),
+                _card("Кайдзю №8"),
+                _card("Bleach"),
+                _card("Bleach", authors=["Naoya Matsumoto"]),
+                _card("Vinland Saga", "ヴィンランド・サガ"),
+                _card("Берсерк"),
+                _card("A Work Nobody Has"),
+            ):
+                assert await matching_titles(db, card) == match_local_titles(
+                    card, names, authors), card["title"]
+            assert await matching_titles(db, _card("Bleach")) == {
+                rows[3].id, rows[4].id}
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_name_a_title_lost_stops_finding_it():
+    """The keys are a copy, and a copy that is never withdrawn is a wrong answer.
+
+    A title renamed by a merge or by a re-import keeps its old row in the table
+    until something takes it out, and until then a card bearing the old name is
+    matched onto a title that no longer answers to it.
+    """
+    engine, factory = await _factory()
+    try:
+        async with factory() as db:
+            rows = await _populate(db)
+            await reconcile_name_keys(db)
+            assert await titles_named(db, ["берсерк"]) == {"берсерк": {rows[2].id}}
+
+            rows[2].alt_titles = ["Guts"]
+            await db.commit()
+            # `full` explicitly: on PostgreSQL the trigger has queued this row
+            # and the drain would find it, but SQLite carries no trigger and
+            # the automatic choice reflects that.
+            await reconcile_name_keys(db, full=True)
+
+            assert await titles_named(db, ["берсерк"]) == {}
+            assert await titles_named(db, ["guts"]) == {"guts": {rows[2].id}}
+            # The name it kept is still its own.
+            assert await titles_named(db, ["berserk"]) == {"berserk": {rows[2].id}}
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_drain_rewrites_the_queued_titles_and_leaves_the_rest_alone():
+    """What a pass does on PostgreSQL, where the trigger names what changed.
+
+    The queue is the whole economy of the thing: rewriting 414426 rows every
+    twenty minutes to catch the four titles that were edited is what the table
+    was supposed to avoid.
+    """
+    engine, factory = await _factory()
+    try:
+        async with factory() as db:
+            rows = await _populate(db)
+            await reconcile_name_keys(db)
+
+            rows[0].alt_titles = ["Kaiju No. 8", "Monster #8"]
+            rows[5].title = "Renamed Behind The Queue"
+            # Only the first is announced, standing in for the trigger.
+            db.add(TitleNameKeyQueue(title_id=rows[0].id))
+            await db.commit()
+
+            written = await reconcile_name_keys(db, full=False)
+
+            assert written == len(title_names(rows[0]))
+            assert await titles_named(db, ["monster8"]) == {"monster8": {rows[0].id}}
+            # Still findable by the names it kept, not replaced by the new one.
+            assert await titles_named(db, ["kaijuno8"]) == {"kaijuno8": {rows[0].id}}
+            # Nobody said this one changed, so nobody looked, and its old key
+            # stands -- which is the trigger's job to prevent, not the drain's.
+            assert await titles_named(db, ["уединённый"]) == {"уединённый": {rows[5].id}}
+            assert (await db.execute(select(TitleNameKeyQueue.title_id))).scalars().all() == []
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_title_answers_to_its_names_before_its_transaction_commits():
+    """A pass that creates a title must be able to find it again immediately.
+
+    Two sources describing one new work are applied one after the other inside
+    the same run, and the second only finds the first's work because the keys
+    were written where it can read them.
+    """
+    engine, factory = await _factory()
+    try:
+        async with factory() as db:
+            await _populate(db)
+            await reconcile_name_keys(db)
+
+            fresh = Title(mangadex_id="local:new", title="Sakamoto Days",
+                          alt_titles=["サカモトデイズ"])
+            db.add(fresh)
+            await db.flush()
+            await remember_names(db, fresh)
+
+            assert await matching_titles(db, _card("サカモトデイズ")) == {fresh.id}
+
+            await db.rollback()
+            # And it takes its keys with it, so a candidate that fails after
+            # creating a title does not leave the name pointing at nothing.
+            assert await titles_named(db, ["sakamotodays", "サカモトデイズ"]) == {}
     finally:
         await engine.dispose()

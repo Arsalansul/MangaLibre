@@ -311,3 +311,42 @@ async def test_a_failed_candidate_does_not_cost_the_catalogue_a_second_reading(m
     assert [(row.title_id, row.source_key) for row in mappings] == [
         (title_id, "mwx-b-example")
     ]
+
+
+@pytest.mark.asyncio
+async def test_two_sources_describing_one_work_in_one_wave_make_one_title(monkeypatch):
+    """The second source must find what the first just created.
+
+    A wave holds one candidate per source, so two sites describing the same
+    new work are applied back to back. Matching reads the stored name keys
+    now, and the keys of a title created a moment ago are only there because
+    the creating candidate wrote them in its own transaction -- without that
+    the catalogue would acquire a second copy of every work two sites publish
+    at once, which is most of them.
+    """
+    engine, factory = await _factory()
+    providers = {"mwx-a-example": _Describing(_snapshot("Sakamoto Days")),
+                 "mwx-b-example": _Describing(_snapshot("Sakamoto Days"))}
+    monkeypatch.setattr(
+        mwx_catalog.chapter_provider_registry, "get", lambda key: providers[key]
+    )
+    try:
+        async with factory() as db:
+            for source_key in providers:
+                db.add(MwxCatalogCandidate(
+                    source_key=source_key, source_title_id=f"{source_key}/1",
+                    catalog_title="Sakamoto Days", state="pending",
+                ))
+            await db.commit()
+
+            report = await enrich_mwx_metadata(db)
+
+            titles = (await db.execute(select(Title))).scalars().all()
+            mappings = (await db.execute(select(SourceTitleMapping))).scalars().all()
+        assert (report["created"], report["mapped_existing"]) == (1, 1)
+        assert [title.title for title in titles] == ["Sakamoto Days"]
+        # One work, both sites attached to it.
+        assert {row.source_key for row in mappings} == set(providers)
+        assert {row.title_id for row in mappings} == {titles[0].id}
+    finally:
+        await engine.dispose()

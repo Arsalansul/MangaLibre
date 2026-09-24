@@ -18,7 +18,9 @@ from app.models.models import (
     Author, Title, TitleAuthor, TitleNameKey, TitleNameKeyQueue,
 )
 from app.services.authors import author_keys
-from app.services.title_match import names_from
+from app.services.title_match import (
+    name_matches, names_from, narrow_by_author, snapshot_keys, title_names,
+)
 
 # Rows per round trip while streaming. Large enough that the catalogue is not
 # read in ten thousand conversations, small enough that a chunk is not the
@@ -103,9 +105,15 @@ async def reconcile_name_keys(db, *, full: bool | None = None) -> int:
     edit of that title repairs.
     """
     if full is None:
-        has_keys = await db.scalar(select(TitleNameKey.title_id).limit(1))
-        has_titles = await db.scalar(select(Title.id).limit(1))
-        full = has_titles is not None and has_keys is None
+        if db.bind.dialect.name != "postgresql":
+            # No trigger, so no queue, so no way to know which titles changed:
+            # the only reconcile that can be right is the whole thing. This is
+            # the test database, where a catalogue is a dozen rows.
+            full = True
+        else:
+            has_keys = await db.scalar(select(TitleNameKey.title_id).limit(1))
+            has_titles = await db.scalar(select(Title.id).limit(1))
+            full = has_titles is not None and has_keys is None
     if full:
         names, _ = await load_name_index(db)
         await db.execute(delete(TitleNameKey))
@@ -140,3 +148,87 @@ async def reconcile_name_keys(db, *, full: bool | None = None) -> int:
         written += len(rows)
     await db.commit()
     return written
+
+
+# How many keys or ids one lookup asks about. A wave of the catalogue pass has
+# a dozen cards and perhaps a hundred names between them, so this is a ceiling
+# rather than a working size -- but `IN` is a bound parameter each, and
+# PostgreSQL stops at 65535 of them.
+READ_CHUNK = 5000
+
+
+async def titles_named(db, keys) -> dict[str, set[int]]:
+    """Which titles answer to each of these names, from the stored keys.
+
+    The reason the table exists. The same question used to be answered by
+    reading all three name columns of all 166241 titles and folding them in
+    Python, which is a minute -- longer than the deadline on the request that
+    asks it. Here it is an index lookup.
+
+    A key nothing answers to is absent rather than present and empty, because
+    `name_matches` reads it with `.get(key, set())` and most of a card's names
+    match nothing.
+    """
+    keys = sorted(set(keys))
+    found: dict[str, set[int]] = {}
+    for chunk in _chunks(keys, READ_CHUNK):
+        for name_key, title_id in await db.execute(
+            select(TitleNameKey.name_key, TitleNameKey.title_id)
+            .where(TitleNameKey.name_key.in_(chunk))
+        ):
+            found.setdefault(name_key, set()).add(title_id)
+    return found
+
+
+async def author_keys_for(db, title_ids) -> dict[int, set[str]]:
+    """The author keys of these titles alone, for narrowing a set of matches.
+
+    Asked only of the titles a name already proposed, which is two or three of
+    them -- the whole author index is 128307 entries and is read here to
+    compare against four.
+    """
+    by_title: dict[int, list[str]] = {}
+    for chunk in _chunks(sorted(set(title_ids)), READ_CHUNK):
+        for title_id, name in await db.execute(
+            select(TitleAuthor.title_id, Author.name)
+            .join(Author, Author.id == TitleAuthor.author_id)
+            .where(TitleAuthor.title_id.in_(chunk))
+        ):
+            by_title.setdefault(title_id, []).append(name)
+    return {title_id: author_keys(found) for title_id, found in by_title.items()}
+
+
+async def matching_titles(db, snapshot: dict) -> set[int]:
+    """The local titles one source card could be, asked of the database.
+
+    Two indexed lookups where the callers used to build two whole indexes, and
+    the second is skipped unless the first left a question: a card matching one
+    title or none has nothing for an author to narrow.
+    """
+    matches = name_matches(snapshot, await titles_named(db, snapshot_keys(snapshot)))
+    if len(matches) < 2:
+        return matches
+    return narrow_by_author(snapshot, matches, await author_keys_for(db, matches))
+
+
+async def remember_names(db, title) -> None:
+    """Record this title's names now, without waiting for the next pass.
+
+    The trigger has already queued the row, and draining that queue is what
+    would ordinarily write these. But a pass that creates a title has to be
+    able to find it again a moment later -- two sources describing one work in
+    one run is exactly how the catalogue acquires a duplicate -- and the queue
+    is not drained until the next pass.
+
+    Written in the caller's transaction on purpose. A creation that then rolls
+    back takes its keys with it, which is what makes this safe to do before the
+    work the candidate might still fail at.
+    """
+    await db.execute(delete(TitleNameKey).where(TitleNameKey.title_id == title.id))
+    rows = [{"title_id": title.id, "name_key": key} for key in title_names(title)]
+    if rows:
+        await db.execute(insert(TitleNameKey), rows)
+    # The note the trigger just left is answered, and leaving it would have the
+    # next pass rewrite these same rows to the same values.
+    await db.execute(
+        delete(TitleNameKeyQueue).where(TitleNameKeyQueue.title_id == title.id))
