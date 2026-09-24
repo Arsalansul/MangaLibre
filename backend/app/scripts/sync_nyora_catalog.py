@@ -9,6 +9,23 @@ similar name -- out of the database at the cost of some coverage.
 
 Usage: python -m app.scripts.sync_nyora_catalog [--pages N] [--delay SECONDS]
        [--source KEY ...] [--dry-run]
+
+Do not run this against the production catalogue as it stands. Two reasons,
+both of which have to be fixed before it is safe again:
+
+`select(Title)` below loads every title as a full ORM object to build its own
+name index. That was written when the catalogue was small. It is 166k titles
+now, which measured at roughly 1.2 GB of resident memory, and the same
+measurement put the ceiling somewhere near 262k before the process is killed
+outright. `app.services.title_index.load_name_index` exists precisely because
+of this and reads only the columns a name index needs.
+
+And it writes `SourceTitleMapping(confirmed=True)` on a single exact name
+match of its own making. The catalogue's own matching -- `matching_titles`,
+the stored name keys, the candidate list for anything ambiguous -- was built
+to keep exactly that decision out of a script's hands, and this one predates
+it and goes around it. A wrong mapping written confirmed is not reviewed by
+anything afterwards.
 """
 from __future__ import annotations
 

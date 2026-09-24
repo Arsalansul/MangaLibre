@@ -16,6 +16,16 @@ could not be checked at all is not the same as one that passed.
 
 Usage: python -m app.scripts.vet_nyora_sources [--lang en] [--source ID ...]
        [--limit N] [--delay SECONDS] [--include-nsfw] [--json PATH]
+
+Do not run this against the production catalogue as it stands.
+`load_catalogue_index` below loads every title as a full ORM object to build
+its own name index, which was written when the catalogue was small. It is 166k
+titles now, which measured at roughly 1.2 GB of resident memory, and the same
+measurement put the ceiling somewhere near 262k before the process is killed
+outright. `app.services.title_index.load_name_index` exists precisely because
+of this and reads only the columns a name index needs. Unlike
+`sync_nyora_catalog`, this script writes nothing, so the memory is the whole
+of the problem.
 """
 from __future__ import annotations
 
