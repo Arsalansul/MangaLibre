@@ -1,4 +1,4 @@
-from sqlalchemy import CheckConstraint, Column, Integer, String, Float, DateTime, JSON, Text, Boolean, ForeignKey, UniqueConstraint, func, text as sql_text
+from sqlalchemy import CheckConstraint, Column, Index, Integer, String, Float, DateTime, JSON, Text, Boolean, ForeignKey, UniqueConstraint, func, text as sql_text
 from sqlalchemy.orm import DeclarativeBase, deferred, relationship
 
 
@@ -271,6 +271,45 @@ class TitleAuthor(Base):
     __tablename__ = "title_authors"
     title_id = Column(Integer, ForeignKey("titles.id"), primary_key=True)
     author_id = Column(Integer, ForeignKey("authors.id"), primary_key=True)
+
+
+class TitleNameKey(Base):
+    """Every name a title can be recognised by, normalised, one row each.
+
+    The same keys `title_match.names_from` produces, kept where they can be
+    looked up instead of assembled: matching one source card used to mean
+    reading all 166241 titles and folding their three name columns into a
+    dictionary of 408383 keys, for a handful of `get` calls against it.
+
+    The keys are written by Python, never by SQL. A trigger only records that a
+    row's names changed (see `title_name_key_queue`) -- "this row changed"
+    cannot be got wrong, while a second spelling of `normalized_name` in
+    plpgsql could drift from the first over ß, final sigma or whatever the
+    database's ctype thinks a letter is, and drift here is silent: a title
+    quietly stops matching itself and is imported a second time.
+    """
+
+    __tablename__ = "title_name_keys"
+    __table_args__ = (Index("ix_title_name_keys_name_key", "name_key"),)
+
+    title_id = Column(
+        Integer, ForeignKey("titles.id", ondelete="CASCADE"), primary_key=True
+    )
+    name_key = Column(String, primary_key=True)
+
+
+class TitleNameKeyQueue(Base):
+    """Titles whose names changed and whose keys have not been rewritten yet.
+
+    No foreign key: the trigger fires inside the transaction that wrote the
+    title, and a row here is a note to self, not a reference. A title deleted
+    before the note is read leaves one behind, which the reconciler drops
+    along with it.
+    """
+
+    __tablename__ = "title_name_key_queue"
+
+    title_id = Column(Integer, primary_key=True)
 
 
 class TitleRelation(Base):

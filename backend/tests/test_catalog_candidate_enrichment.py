@@ -235,8 +235,8 @@ class _Broken(_Describing):
 def _count_catalogue_scans(engine) -> list[int]:
     """How many times a pass reads the whole `titles` table.
 
-    A statement selecting from `titles` with no `WHERE` is the index build and
-    nothing else: every other read in the pass is by id or by identity.
+    A statement selecting from `titles` with no `WHERE` reads all of it: every
+    other read in the pass is by id or by identity.
     """
     scans = [0]
 
@@ -249,19 +249,14 @@ def _count_catalogue_scans(engine) -> list[int]:
     return scans
 
 
-@pytest.mark.asyncio
-async def test_a_failed_candidate_does_not_cost_the_catalogue_a_second_reading(monkeypatch):
-    """The index is read once per pass, however many candidates fail.
+async def _pass_over_two_sources(monkeypatch, first):
+    """One candidate from `first` and one from a source that matches a title.
 
-    It used to be rebuilt inside the failure handler, because the pass carried
-    live ORM rows that `rollback` expires -- and rebuilding meant reading every
-    title in the catalogue again, for each failure, on a queue where failures
-    are routine.  The index holds strings and ids now, which a rollback cannot
-    reach, so the candidate after a failure reads exactly what the one before
-    it read.
+    Two sources rather than two candidates of one, because the pass draws one
+    item per source per wave and would otherwise sleep between them.
     """
     engine, factory = await _factory()
-    providers = {"mwx-a-broken": _Broken({}),
+    providers = {"mwx-a-example": first,
                  "mwx-b-example": _Describing(_snapshot("Kaiju No. 8"))}
     monkeypatch.setattr(
         mwx_catalog.chapter_provider_registry, "get", lambda key: providers[key]
@@ -283,11 +278,36 @@ async def test_a_failed_candidate_does_not_cost_the_catalogue_a_second_reading(m
             scans = _count_catalogue_scans(engine)
             report = await enrich_mwx_metadata(db)
 
-            mapping = (await db.execute(select(SourceTitleMapping))).scalar_one()
-        assert scans == [1]
-        # And the candidate behind the failure is still matched, rather than
-        # dragged down with it: the rollback undid one row, not the pass.
-        assert (report["failed"], report["mapped_existing"], report["created"]) == (1, 1, 0)
-        assert (mapping.title_id, mapping.source_key) == (title_id, "mwx-b-example")
+            mappings = (await db.execute(select(SourceTitleMapping))).scalars().all()
+        return scans[0], report, title_id, mappings
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_candidate_does_not_cost_the_catalogue_a_second_reading(monkeypatch):
+    """A pass reads the catalogue the same number of times however many fail.
+
+    The index used to be rebuilt inside the failure handler, because the pass
+    carried live ORM rows that `rollback` expires -- and rebuilding meant
+    reading every title in the catalogue again, for each failure, on a queue
+    where failures are routine. The index holds strings and ids now, which a
+    rollback cannot reach, so the candidate after a failure reads exactly what
+    the one before it read.
+
+    Counted against an otherwise identical pass rather than against a number,
+    so that changing how often a pass reads the catalogue stays a separate
+    question from what a failure adds to it -- which is nothing.
+    """
+    quiet, _, _, _ = await _pass_over_two_sources(
+        monkeypatch, _Describing(_snapshot("Something Else Entirely")))
+    noisy, report, title_id, mappings = await _pass_over_two_sources(
+        monkeypatch, _Broken({}))
+
+    assert noisy == quiet
+    # And the candidate behind the failure is still matched, rather than
+    # dragged down with it: the rollback undid one row, not the pass.
+    assert (report["failed"], report["mapped_existing"]) == (1, 1)
+    assert [(row.title_id, row.source_key) for row in mappings] == [
+        (title_id, "mwx-b-example")
+    ]

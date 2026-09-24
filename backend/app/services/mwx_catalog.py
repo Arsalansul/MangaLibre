@@ -14,7 +14,7 @@ from app.services.chapter_providers.base import CatalogMetadataProvider, may_cre
 from app.services.chapter_providers.mwx import MwxChapterProvider, plain
 from app.services.genres import resolve_genre_id
 from app.services.mwx_metadata import cover_proxy_url, enforce_source_age_rating, metadata_snapshot
-from app.services.title_index import load_name_index
+from app.services.title_index import load_name_index, reconcile_name_keys
 from app.services.title_match import (
     confident_leader, group_key_for, match_local_titles, rank_matches, title_names,
 )
@@ -132,6 +132,11 @@ async def discover_mwx_catalog(db, *, pages_per_source=3) -> dict:
 
 async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
     """Enrich a fair, bounded metadata batch from every MWX source."""
+    # Nothing reads the stored keys yet. The pass is where they are kept
+    # current because it is the recurring job that already writes titles, and
+    # filling the table before anything depends on it is how it can be
+    # compared against the index built below before it replaces it.
+    await reconcile_name_keys(db)
     source_keys = (await db.execute(
         select(MwxCatalogCandidate.source_key)
         .where(MwxCatalogCandidate.state.in_(("pending", "retry")))

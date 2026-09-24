@@ -18,6 +18,7 @@ from sqlalchemy import select, text, update
 from app.database.session import engine, async_session
 from app.models.models import Base, Genre, GenreAlias
 from app.services.genre_vocabulary import CANON, alias_key, iter_aliases
+from app.services.title_index import NAME_KEY_VERSION
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -582,6 +583,54 @@ async def create_tables():
                 title, alt_titles, localized_titles
             )
         """))
+        # `title_name_keys` is the same idea one step further: the normalised
+        # names that matching a source card looks a title up by, stored instead
+        # of assembled from the whole catalogue on every pass.
+        #
+        # This trigger deliberately computes nothing. `search_text` can be
+        # written in SQL because `lower()` is `lower()` anywhere; a normalised
+        # match key cannot, because `normalized_name` folds with `casefold` and
+        # strips by Python's notion of a word character, and plpgsql's nearest
+        # equivalents disagree about the sharp s, the final sigma and whatever
+        # the database ctype currently calls a letter. A second spelling would
+        # also be the one piece of matching logic this repository cannot test:
+        # the test database is SQLite. So SQL records only that a row's names
+        # changed, which cannot be got wrong, and Python writes the keys.
+        await conn.execute(text("""
+            CREATE OR REPLACE FUNCTION titles_queue_name_keys() RETURNS trigger
+            LANGUAGE plpgsql AS $function$
+            BEGIN
+                INSERT INTO title_name_key_queue (title_id) VALUES (NEW.id)
+                ON CONFLICT DO NOTHING;
+                RETURN NULL;
+            END;
+            $function$
+        """))
+        await conn.execute(text("DROP TRIGGER IF EXISTS trg_titles_name_keys ON titles"))
+        # The column list must stay in step with `title_match.names_from`,
+        # which reads exactly these three. A fourth name column added there and
+        # not here would simply never be matched on.
+        await conn.execute(text("""
+            CREATE TRIGGER trg_titles_name_keys
+            AFTER INSERT OR UPDATE OF title, alt_titles, localized_titles ON titles
+            FOR EACH ROW EXECUTE FUNCTION titles_queue_name_keys()
+        """))
+        # Which version of `normalized_name` wrote the stored keys. When it
+        # changes they are all suspect and only a rebuild is right, so the
+        # table is emptied and the next pass fills it again -- what the
+        # `IS DISTINCT FROM` refill above does for `search_text`, which can
+        # compare the expression from SQL where this cannot. Kept as the
+        # table's comment rather than as a table holding a single row.
+        assert NAME_KEY_VERSION.isalnum()  # it is inlined below, not bound
+        stored = await conn.scalar(text(
+            "SELECT obj_description('title_name_keys'::regclass, 'pg_class')"
+        ))
+        if stored != NAME_KEY_VERSION:
+            await conn.execute(text("TRUNCATE title_name_keys"))
+            await conn.execute(text("DELETE FROM title_name_key_queue"))
+            await conn.execute(text(
+                f"COMMENT ON TABLE title_name_keys IS '{NAME_KEY_VERSION}'"
+            ))
         # The ambiguity queue keeps what it judged from, so an administrator can
         # compare two candidates without the page asking the source again.
         await conn.execute(text(
