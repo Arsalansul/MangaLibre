@@ -198,6 +198,13 @@ services:
       # (/api/nyora/images/...); this port exists just so a source can be vetted
       # from the host, and publishing it wide would let anyone run parsers here.
       - "127.0.0.1:8010:8010"
+    environment:
+      # Parser runs in flight at once. They all queue for one helper process
+      # inside this container, so this is a ceiling on the queue rather than on
+      # any source; raising it moves the wait into the thread pool instead of
+      # removing it. Lower it if the bridge starts eating memory, not to be
+      # polite to a site.
+      NYORA_BRIDGE_CONCURRENCY: ${NYORA_BRIDGE_CONCURRENCY:-4}
     # Isolated from the data plane on purpose: it has no database or Redis
     # access and serves the reader only through its page-image proxy.
     volumes:

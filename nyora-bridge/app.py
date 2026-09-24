@@ -77,6 +77,33 @@ def _load_token_secret() -> bytes:
         return secrets.token_bytes(32)
 
 
+def _parser_concurrency() -> int:
+    """How many parser runs may be in flight at once.
+
+    Four by default, and the number is about this container rather than about
+    any source: every call goes through one synchronous `Nyora` client talking
+    to one `HelperProcess`, so the parsers are not really parallel past the
+    point where that process is busy. Without a ceiling the queue simply moves
+    into the default thread pool, where it is invisible and unbounded -- a
+    catalogue sweep firing a hundred `/details` at the bridge would hold a
+    hundred threads waiting on one helper.
+
+    Four rather than two because `/pages` is on the reader's path: someone
+    opening a chapter asks the bridge for its page list, and that request waits
+    here behind whatever a sweep is doing.
+    """
+    try:
+        configured = int(os.environ.get("NYORA_BRIDGE_CONCURRENCY", "4"))
+    except ValueError:
+        logger.warning(
+            "NYORA_BRIDGE_CONCURRENCY is not a number; using 4",
+        )
+        return 4
+    # A zero would wedge every parser call forever, and a negative number is
+    # rejected outright by `Semaphore`. Neither is worth a failed start.
+    return max(1, configured)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # AsyncNyora requires an independently managed helper URL. The synchronous
@@ -85,6 +112,10 @@ async def lifespan(app: FastAPI):
     client = await asyncio.to_thread(_new_owned_client)
     app.state.client = client
     app.state.client_restart_lock = asyncio.Lock()
+    # Built here and not at import time: a semaphore binds to the loop that
+    # first contends on it, and the loop that matters is the one serving
+    # requests.
+    app.state.parser_slots = asyncio.Semaphore(_parser_concurrency())
     app.state.token_secret = _load_token_secret()
     app.state.http = httpx.AsyncClient(timeout=30.0, follow_redirects=True)
     try:
@@ -140,13 +171,32 @@ async def _restart_dead_client(failed_client: Nyora) -> Nyora:
 
 
 async def _call_nyora(operation):
-    """Run an SDK call and retry it once after a dead helper is replaced."""
-    client = app.state.client
-    try:
-        return await asyncio.to_thread(operation, client)
-    except NyoraTransportError:
-        client = await _restart_dead_client(client)
-        return await asyncio.to_thread(operation, client)
+    """Run an SDK call and retry it once after a dead helper is replaced.
+
+    The one door to the parsers, which is why the ceiling is here and nowhere
+    else. `/images/{token}` deliberately stays outside it: that route streams
+    bytes through `app.state.http` without touching the helper client, and
+    putting it under the same ceiling would park a reader with an open chapter
+    behind a catalogue sweep.
+
+    A helper restart happens inside the slot rather than around it, so the
+    order is always slot then `client_restart_lock` and never the reverse.
+    Holding the slot across the restart is the point: the waiters behind it
+    have nothing to talk to until the replacement answers `health`.
+
+    Consequence worth knowing: `/health` comes through here too, so a bridge
+    with every slot busy answers its own healthcheck slowly. That is the
+    honest report -- the parser really is unavailable -- but it means a long
+    enough sweep can colour the container unhealthy without anything being
+    broken.
+    """
+    async with app.state.parser_slots:
+        client = app.state.client
+        try:
+            return await asyncio.to_thread(operation, client)
+        except NyoraTransportError:
+            client = await _restart_dead_client(client)
+            return await asyncio.to_thread(operation, client)
 
 # Nyora serves page images from its bundled helper on 127.0.0.1 inside this
 # container, on a port that changes with every restart. A browser cannot be
