@@ -24,6 +24,7 @@ from app.services.transactional_email import close_email_sender
 from app.services.redis_lock import redis_lock_manager
 from app.services.mwx_catalog import discover_mwx_catalog, enrich_mwx_metadata
 from app.services.source_feeds import walk_source_feeds
+from app.services.source_sweep import sweep_sources
 from app.models.models import LogicalChapter, SourceRelease, SourceTitleMapping
 
 settings = get_settings()
@@ -49,6 +50,45 @@ SOURCE_FEED_PAGES_PER_SOURCE = 1
 # are reading wrong, and the rest keeps until the next pass either way.
 SOURCE_FEED_REFRESHES_PER_SOURCE = 50
 SOURCE_FEED_JOB_TIMEOUT_SECONDS = 10 * 60
+
+# The sweep: what the feed cannot reach. Only MangaDex and nyora publish an
+# updates page at all, so for every MWX source this is the whole of their
+# background chapter refresh.
+SWEEP_INTERVAL_MINUTES = 20
+# Deliberately uneven, because the catalogue is. Of the mappings on sources
+# that matter to a reader, 88% sit on MangaDex or nyora and are already served
+# by the feed; the two that matter and have no feed are mangabuff (5205
+# mappings) and mangapoisk (6033), and at this budget each is walked end to end
+# in under three days. Measured on the live catalogue at 1.0s and 1.4s a title.
+#
+# The rest -- hentai2read at 57k, mangahere at 33k, mangakatana, mangatown --
+# are bulk-imported aggregator catalogues nobody reads from, and they get a
+# trickle. Spreading the budget evenly across all twenty-five sources is what
+# made the first arithmetic give mangabuff a hundred-day cycle: the large
+# sources are not the important ones.
+#
+# MangaDex is swept at all only because its feed sees new chapters and nothing
+# else puts is_available right on a title no reader opens.
+SWEEP_BUDGET_PER_SOURCE = 2
+SWEEP_BUDGET_OVERRIDES = {
+    "mwx-mangabuff": 30,
+    "mwx-mangapoisk": 30,
+    "mangadex": 20,
+}
+# How stale an answer has to be before it is worth asking again. Also what
+# keeps the sweep off a title the feed refreshed minutes ago: both wind the
+# same column, so the two passes need no knowledge of each other.
+SWEEP_MIN_AGE = timedelta(hours=24)
+# A source that answered 404 may have lost the page or may be having a bad
+# day, and a sweep is the last thing that should decide which. So it asks
+# again -- once a week rather than once a cycle.
+SWEEP_RETRY_AFTER = timedelta(days=7)
+SWEEP_JOB_TIMEOUT_SECONDS = 10 * 60
+# Both passes ask the same sites on the same interval, so they start half
+# an interval apart. Named rather than written into `add_job` twice,
+# because the gap between them is the whole point of the numbers.
+SOURCE_FEED_FIRST_RUN_MINUTES = 2
+SWEEP_FIRST_RUN_MINUTES = SOURCE_FEED_FIRST_RUN_MINUTES + SOURCE_FEED_INTERVAL_MINUTES // 2
 
 
 async def sync_extra_chapter_providers_job() -> None:
@@ -232,6 +272,49 @@ async def sync_source_feeds_job() -> None:
             )
 
 
+async def sweep_source_chapters_job() -> None:
+    """Ask each source about a few of the titles its feed will never mention.
+
+    The other half of keeping chapters current. The feed asks a source what it
+    has just published and reaches only the sources that have such a page;
+    this walks the mappings themselves, oldest answer first, so that a work
+    nobody opens and no feed names is still looked at eventually.
+
+    Offset from the feed pass rather than sharing its minute: both ask the same
+    sites, and the only cost of spacing them is a line here.
+    """
+    async with redis_lock_manager.lock("source-chapter-sweep", ttl=300) as acquired:
+        if not acquired:
+            return
+        try:
+            async with asyncio.timeout(SWEEP_JOB_TIMEOUT_SECONDS):
+                async with background_session() as db:
+                    report = await sweep_sources(
+                        db,
+                        budget_per_source=SWEEP_BUDGET_PER_SOURCE,
+                        budget_overrides=SWEEP_BUDGET_OVERRIDES,
+                        min_age=SWEEP_MIN_AGE,
+                        retry_after=SWEEP_RETRY_AFTER,
+                    )
+                    # `sources_dropped` is the line worth reading: a source
+                    # that appears in it every tick has changed its markup,
+                    # and nothing else in the system will say so.
+                    logger.info("Source chapter sweep finished: %s", report)
+        except TimeoutError:
+            await background_engine.dispose()
+            logger.warning(
+                "Source chapter sweep reached its %s-second deadline; "
+                "the mappings it did reach keep their stamps",
+                SWEEP_JOB_TIMEOUT_SECONDS,
+            )
+        except SQLAlchemyError:
+            await background_engine.dispose()
+            logger.exception(
+                "Source chapter sweep database connection failed; "
+                "the background pool was reset for the next run"
+            )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Every blocking source fetch goes through asyncio.to_thread, whose default
@@ -275,7 +358,16 @@ async def lifespan(app: FastAPI):
             "interval",
             minutes=SOURCE_FEED_INTERVAL_MINUTES,
             id="source_feed_sync",
-            next_run_time=datetime.now(timezone.utc) + timedelta(minutes=2),
+            next_run_time=datetime.now(timezone.utc)
+            + timedelta(minutes=SOURCE_FEED_FIRST_RUN_MINUTES),
+        )
+        scheduler.add_job(
+            sweep_source_chapters_job,
+            "interval",
+            minutes=SWEEP_INTERVAL_MINUTES,
+            id="source_chapter_sweep",
+            next_run_time=datetime.now(timezone.utc)
+            + timedelta(minutes=SWEEP_FIRST_RUN_MINUTES),
         )
     else:
         logger.info("Background scheduler is paused; no recurring jobs were registered")
