@@ -386,6 +386,23 @@ def title_snapshot(title: Title) -> dict:
     }
 
 
+def name_snapshot(name: str) -> dict:
+    """A bare name in the shape the matcher reads a source card in.
+
+    For the callers that genuinely hold nothing else. A source listing is a
+    grid of covers: a name, a picture and a link, with the author and the
+    description only on the page behind it. Asking those callers to assemble a
+    snapshot by hand is how they ended up with a `normalize_title` of their own
+    instead -- one that casefolds and collapses whitespace and stops there, so
+    the catalogue answered a question about "Re:Zero" differently depending on
+    which script asked it.
+
+    `alt_titles` is where `snapshot_keys` looks, and `title` is what everything
+    that reports on a match prints, so the one name has to be in both.
+    """
+    return {"title": name, "alt_titles": [name]}
+
+
 def same_work(left: Title, right: Title) -> MatchScore | None:
     """Whether two catalogue rows are one work that was imported twice.
 

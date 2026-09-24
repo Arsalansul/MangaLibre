@@ -22,7 +22,7 @@ from app.services.title_index import (
     load_name_index, matching_titles, reconcile_name_keys, remember_names,
     titles_named,
 )
-from app.services.title_match import match_local_titles, title_names
+from app.services.title_match import match_local_titles, name_snapshot, title_names
 
 
 async def _factory():
@@ -188,6 +188,33 @@ async def test_the_stored_keys_answer_what_the_whole_catalogue_answered():
                     card, names, authors), card["title"]
             assert await matching_titles(db, _card("Bleach")) == {
                 rows[3].id, rows[4].id}
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_bare_name_is_matched_by_the_catalogue_s_own_rules():
+    """A script holding nothing but a name still gets the catalogue's answer.
+
+    `name_snapshot` is what the two Nyora scripts reach for now, having each
+    carried a `normalize_title` of their own that casefolded, collapsed
+    whitespace and stopped -- so a listing spelling a work "Kaiju No.8" was a
+    work the catalogue did not have. The three answers that differ from that
+    one are all here: punctuation is not part of a name, a name two works share
+    is two answers rather than the first of them, and a name that is only
+    punctuation is not a name.
+    """
+    engine, factory = await _factory()
+    try:
+        async with factory() as db:
+            rows = await _populate(db)
+            await reconcile_name_keys(db, full=True)
+
+            assert await matching_titles(db, name_snapshot("Kaiju No.8")) == {
+                rows[0].id}
+            assert await matching_titles(db, name_snapshot("Bleach")) == {
+                rows[3].id, rows[4].id}
+            assert await matching_titles(db, name_snapshot("!!!")) == set()
     finally:
         await engine.dispose()
 
