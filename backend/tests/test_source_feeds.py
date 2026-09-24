@@ -388,3 +388,60 @@ async def test_a_stored_release_of_another_source_is_not_ours(monkeypatch):
     # identifies a release.
     assert FakeSync.refreshed == [(title.id, "nyora-test")]
     assert report["up_to_date"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_page_that_names_one_work_twice_files_it_once(monkeypatch):
+    """A feed page lists chapters, so a busy work appears on it more than once.
+
+    Two cards for a work we have never seen used to reach `file_candidate`
+    twice, and `file_candidate` only ever inserts. The page's commit then died
+    on `uq_mwx_catalog_candidate` -- and it is not inside the try that guards a
+    source, so the pass died with it, having filed nothing and refreshed
+    nothing. Measured on mangafreak's first page: 91 cards, 87 works, four of
+    them named twice.
+    """
+    provider = FeedProvider("nyora-test", [[
+        ("work-1", "Кайдзю №8", ["ch-120"]),
+        ("work-1", "Кайдзю №8", ["ch-121"]),
+    ]])
+    install(monkeypatch, provider)
+    _, sessions = await factory()
+    async with sessions() as db:
+        report = await source_feeds.walk_source_feeds(db)
+        filed = (await db.execute(select(MwxCatalogCandidate))).scalars().all()
+
+    assert report["filed"] == 1
+    assert [row.source_title_id for row in filed] == ["work-1"]
+
+
+@pytest.mark.asyncio
+async def test_the_newer_chapter_on_a_repeated_card_is_not_hidden(monkeypatch):
+    """Merged, not deduplicated: the cards differ in what they published.
+
+    Keeping the first card and dropping the rest would have been the shorter
+    fix, and it would have answered "we hold ch-120, so this work has nothing
+    new" while the page was saying on its second line that ch-121 exists. A
+    missed chapter is worse than the crash it replaces, because nothing
+    reports it.
+    """
+    provider = FeedProvider("nyora-test", [[
+        ("work-1", "Кайдзю №8", ["ch-120"]),
+        ("work-1", "Кайдзю №8", ["ch-121"]),
+    ]])
+    install(monkeypatch, provider)
+    _, sessions = await factory()
+    async with sessions() as db:
+        title = await a_title(db, "Kaiju No. 8", "local:kaiju")
+        db.add(SourceTitleMapping(
+            title_id=title.id, source_key="nyora-test", source_title_id="work-1",
+        ))
+        await a_stored_release(db, title, "nyora-test", "ch-120")
+        await db.commit()
+        report = await source_feeds.walk_source_feeds(db)
+
+    assert FakeSync.refreshed == [(title.id, "nyora-test")]
+    assert report["up_to_date"] == 0
+    # Once, not once per card: the refresh reads the source's whole chapter
+    # list, so asking twice would be the same answer at twice the cost.
+    assert report["refreshed"] == 1

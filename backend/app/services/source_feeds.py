@@ -13,6 +13,7 @@ calls into it rather than alongside it.
 
 import asyncio
 import logging
+from dataclasses import replace
 
 from sqlalchemy import select
 
@@ -72,6 +73,48 @@ async def stored_releases(db, source_key: str, entries) -> set:
     )).scalars())
 
 
+def merge_page_entries(entries) -> list:
+    """One entry per work, however many times the page names it.
+
+    A feed page is a list of chapters, not a list of works: a source that
+    published three chapters of one title in the last hour puts that title on
+    the page three times. Measured on mangafreak's first page: 91 cards, 87
+    works.
+
+    Classified card by card, two cards for a work we have never seen both
+    reached `file_candidate`, which is an INSERT and nothing else, and the
+    page's commit died on `uq_mwx_catalog_candidate`. That commit is not
+    inside the try that guards a source, so the whole pass went with it --
+    filing nothing, refreshing nothing, and never reaching the sources after
+    the one that repeated itself.
+
+    Merged rather than deduplicated, because the cards differ in exactly the
+    field that decides whether the work is asked about. Keeping the first and
+    dropping the rest would hide the newer chapter behind the older one and
+    conclude the work has nothing new: a missed chapter instead of a crash,
+    which is the worse of the two.
+
+    An entry with no source id is passed through untouched. It is dropped
+    further down, where every other unusable entry is dropped, rather than
+    here where the subject is duplication.
+    """
+    ordered: list = []
+    position: dict[str, int] = {}
+    for entry in entries:
+        source_id = database_text(entry.candidate.source_id)
+        if not source_id:
+            ordered.append(entry)
+            continue
+        index = position.get(source_id)
+        if index is None:
+            position[source_id] = len(ordered)
+            ordered.append(entry)
+        else:
+            held = ordered[index]
+            ordered[index] = replace(held, chapters=held.chapters + entry.chapters)
+    return ordered
+
+
 async def classify_page(db, source_key: str, entries) -> tuple[list, list, list]:
     """Split one page of a feed into file it, ask about it, or leave it alone.
 
@@ -79,6 +122,7 @@ async def classify_page(db, source_key: str, entries) -> tuple[list, list, list]
     is dominated by works we already carry, and asking the database about each
     of them separately is the cost of the pass.
     """
+    entries = merge_page_entries(entries)
     source_ids = [
         source_id for entry in entries
         if (source_id := database_text(entry.candidate.source_id))
