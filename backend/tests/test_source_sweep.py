@@ -359,3 +359,66 @@ async def test_a_source_that_is_down_is_dropped_and_the_others_carry_on(monkeypa
             assert {row.chapter_refresh_error for row in stopped} == {None}
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_the_manual_tick_sweeps_only_the_sources_it_was_given(monkeypatch):
+    """The endpoint exists to measure one source's budget before fixing it.
+
+    Called directly, the way the rest of this suite calls routes. The point of
+    the test is the argument passing: a tick asked about one source must not
+    quietly walk all twenty-five, because that is the difference between a
+    four-minute measurement and an hour of somebody else's traffic.
+    """
+    from app.api.admin import sweep_chapters
+
+    engine, factory = await _factory()
+    fake = _install(monkeypatch)
+    try:
+        async with factory() as db:
+            for n in range(4):
+                await _map(db, "mwx-mangabuff", tag=n)
+            await _map(db, "mwx-mangahere", tag=0)
+            await db.commit()
+
+            monkeypatch.setattr(
+                source_sweep, "chapter_provider_registry",
+                _Registry("mwx-mangabuff", "mwx-mangahere"),
+            )
+            report = await sweep_chapters(
+                budget=3, sources="mwx-mangabuff", min_age_hours=24,
+                retry_after_hours=24 * 7, current_user=None, db=db,
+            )
+
+        assert report["refreshed"] == 3
+        assert report["sources"] == ["mwx-mangabuff"]
+        assert {key for _, key in fake.asked} == {"mwx-mangabuff"}
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_the_manual_tick_refuses_a_source_it_cannot_sweep(monkeypatch):
+    """A typo must not answer "0 refreshed", which reads as a dead source."""
+    from app.api.admin import sweep_chapters
+    from fastapi import HTTPException
+
+    engine, factory = await _factory()
+    _install(monkeypatch)
+    try:
+        async with factory() as db:
+            await _map(db, "mwx-mangabuff", tag=0)
+            await db.commit()
+            monkeypatch.setattr(
+                source_sweep, "chapter_provider_registry", _Registry("mwx-mangabuff"),
+            )
+
+            with pytest.raises(HTTPException) as raised:
+                await sweep_chapters(
+                    budget=3, sources="mwx-mangabuf", min_age_hours=24,
+                    retry_after_hours=24 * 7, current_user=None, db=db,
+                )
+        assert raised.value.status_code == 400
+        assert "mwx-mangabuf" in raised.value.detail
+    finally:
+        await engine.dispose()
