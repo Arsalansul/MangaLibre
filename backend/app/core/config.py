@@ -92,9 +92,6 @@ class Settings(BaseSettings):
     # the sweep and the nyora catalogue script -- and by none of the paths a
     # reader is on: an excluded source still answers when a title is opened.
     BACKGROUND_SYNC_EXCLUDED_KEYS: list[str] = ["nyora-weebcentral"]
-    # Temporary maintenance mode: register no recurring background jobs.
-    # On-demand title/chapter refreshes and manual scripts remain available.
-    PAUSE_BACKGROUND_SYNC: bool = False
 
     # MWX concurrency. Two queues per source, because for 14 of the 17 sources
     # (plus Mangabuff) the chapter HTML and the page images are different

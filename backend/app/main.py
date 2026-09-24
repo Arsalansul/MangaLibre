@@ -387,10 +387,7 @@ async def lifespan(app: FastAPI):
     )
     asyncio.get_running_loop().set_default_executor(blocking_pool)
     scheduler = AsyncIOScheduler(job_defaults={"coalesce": True, "max_instances": 1})
-    if not settings.PAUSE_BACKGROUND_SYNC:
-        register_background_jobs(scheduler)
-    else:
-        logger.info("Background scheduler is paused; no recurring jobs were registered")
+    register_background_jobs(scheduler)
     scheduler.start()
 
     try:

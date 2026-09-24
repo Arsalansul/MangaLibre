@@ -253,9 +253,9 @@ async def test_a_name_a_title_lost_stops_finding_it():
 async def test_a_key_left_over_from_before_a_rename_matches_nothing():
     """Between two drains the table is a guess, and a guess may not decide.
 
-    The keys are only as fresh as the last pass, and the pass that drains them
-    is the one `PAUSE_BACKGROUND_SYNC` turns off -- while the import button
-    behind `import_mwx_title` goes on matching against them all day. So the
+    The keys are only as fresh as the last pass, and that pass runs every five
+    minutes -- while the import button behind `import_mwx_title` goes on
+    matching against them between one drain and the next. So the
     stale key is left in place here deliberately: what it proposes must be put
     to the rows before it is believed.
     """
