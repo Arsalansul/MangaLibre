@@ -12,7 +12,7 @@ spelling of the same loop is how they stop agreeing.
 """
 from __future__ import annotations
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, func, insert, select
 
 from app.models.models import (
     Author, Title, TitleAuthor, TitleNameKey, TitleNameKeyQueue,
@@ -88,6 +88,45 @@ def _chunks(values: list, size: int = WRITE_CHUNK):
         yield values[start:start + size]
 
 
+# The key for the advisory lock below. Any 64-bit number will do and this one
+# means nothing; what matters is that it is the only one. Nothing else in the
+# codebase takes an advisory lock, so a second one has to be given a different
+# number here, where both can be seen at once.
+NAME_KEY_DRAIN_LOCK = 4_815_162_342_000_001
+
+
+async def _claim_the_drain(db) -> bool:
+    """Whether this transaction may rewrite the keys, or somebody else is.
+
+    Three paths start a drain -- `enrich_mwx_metadata`, the scheduled job and
+    `sync_mwx_catalog` run by hand -- in as many processes. Two of them at once
+    means `DELETE ... WHERE title_id IN (...)` racing an `INSERT` over
+    overlapping ids: a deadlock in the ordinary case, and a primary key
+    violation when one of them is a full rebuild, because the loser's `DELETE`
+    ran before the winner's rows existed and its `INSERT` runs after.
+
+    An advisory lock and not a Redis one, although the three jobs beside this
+    one use Redis: a Redis lock hangs on a scheduled job, and would not cover
+    `enrich_mwx_metadata` or a script somebody ran in a shell. The database is
+    the only thing all three paths have in common. `xact` because both branches
+    below commit exactly once at the end, so the lock is dropped by that commit
+    and there is no `finally` to forget.
+
+    `try` rather than blocking, because "somebody else is already draining" is
+    a complete answer and not an error. Blocking would have
+    `enrich_mwx_metadata` spend its deadline waiting for a 414426-row rebuild.
+
+    Taken before `load_name_index`, deliberately: a loser that waited until
+    after it would have spent 291 MB to find out it was not needed.
+    """
+    if db.bind.dialect.name != "postgresql":
+        # No advisory locks, and nothing to protect against either: the test
+        # database has one session in one process.
+        return True
+    return bool(await db.scalar(
+        select(func.pg_try_advisory_xact_lock(NAME_KEY_DRAIN_LOCK))))
+
+
 async def reconcile_name_keys(db, *, full: bool | None = None) -> int:
     """Bring `title_name_keys` up to what the name columns currently say.
 
@@ -103,6 +142,11 @@ async def reconcile_name_keys(db, *, full: bool | None = None) -> int:
     between the read of its columns and the delete of its note loses that
     note -- which only one scheduled job can lose against, and which the next
     edit of that title repairs.
+
+    Both branches commit exactly once, at the end, and that is what releases
+    the lock `_claim_the_drain` took. Committing each chunk instead -- which a
+    budget makes tempting -- would quietly let a second drain in halfway
+    through this one.
     """
     if full is None:
         if db.bind.dialect.name != "postgresql":
@@ -115,6 +159,8 @@ async def reconcile_name_keys(db, *, full: bool | None = None) -> int:
             has_titles = await db.scalar(select(Title.id).limit(1))
             full = has_titles is not None and has_keys is None
     if full:
+        if not await _claim_the_drain(db):
+            return 0
         names, _ = await load_name_index(db)
         await db.execute(delete(TitleNameKey))
         await db.execute(delete(TitleNameKeyQueue))
@@ -127,6 +173,13 @@ async def reconcile_name_keys(db, *, full: bool | None = None) -> int:
 
     queued = (await db.execute(select(TitleNameKeyQueue.title_id))).scalars().all()
     if not queued:
+        return 0
+    # Claimed after the queue is read rather than before, so that the ordinary
+    # tick -- an empty queue, which is most of them -- never takes a lock it
+    # would then hold until its caller's next commit. The list can be stale by
+    # the time the lock is granted; rewriting a key to the value it already has
+    # and deleting a note already deleted both cost nothing.
+    if not await _claim_the_drain(db):
         return 0
     written = 0
     for chunk in _chunks(queued):

@@ -6,6 +6,8 @@ reads four columns and a join instead, which on the development catalogue is
 291 MB against 1238 MB -- but only if it agrees, on every shape of name the
 column actually holds, with the rules in `title_match`.
 """
+from types import SimpleNamespace
+
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -315,3 +317,42 @@ async def test_a_title_answers_to_its_names_before_its_transaction_commits():
             assert await titles_named(db, ["sakamotodays", "サカモトデイズ"]) == {}
     finally:
         await engine.dispose()
+
+
+class _LockedOut:
+    """A session that says it is PostgreSQL and that the lock is already taken.
+
+    The real race needs two processes and a real advisory lock, which no test
+    here can have. What can be pinned is the half that is ours: that a drain
+    which fails to claim writes nothing at all.
+    """
+
+    def __init__(self):
+        self.bind = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+    async def scalar(self, statement):
+        return False
+
+    async def execute(self, statement, *args):
+        raise AssertionError("a drain that lost the claim must not write")
+
+    async def stream(self, statement):
+        raise AssertionError("a drain that lost the claim must not read the catalogue")
+
+    async def commit(self):
+        raise AssertionError("a drain that lost the claim has nothing to commit")
+
+
+@pytest.mark.asyncio
+async def test_a_drain_that_finds_another_one_running_leaves_the_queue_alone():
+    """Two drains over overlapping ids is a deadlock, or worse.
+
+    `enrich_mwx_metadata`, the scheduled job and `sync_mwx_catalog` in a shell
+    all start one, in as many processes. The expensive case is a rebuild racing
+    an incremental drain: the loser deletes rows the winner has not inserted
+    yet and then inserts them itself, on a primary key that now has them twice.
+
+    The loser also has to stop before `load_name_index`, not after -- which is
+    why reading the catalogue is an assertion here and not just the writes.
+    """
+    assert await reconcile_name_keys(_LockedOut(), full=True) == 0
