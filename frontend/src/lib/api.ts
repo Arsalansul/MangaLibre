@@ -263,13 +263,6 @@ export async function fetchNextChapter(titleId: number, chapterId: number): Prom
   return data ?? null;
 }
 
-export async function syncTitleChapters(titleId: number): Promise<{ synced_chapters: number; total_chapters: number }> {
-  const { data } = await api.post<{ synced_chapters: number; total_chapters: number }>(
-    `/api/catalog/${titleId}/chapters/sync`,
-  );
-  return data;
-}
-
 export async function fetchChapterPages(chapterMangadexId: string): Promise<ChapterPages> {
   const { data } = await api.get<ChapterPages>(`/api/catalog/chapter/${chapterMangadexId}/pages`);
   return data;
