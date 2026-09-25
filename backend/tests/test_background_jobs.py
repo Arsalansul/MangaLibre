@@ -418,3 +418,24 @@ async def test_the_heartbeat_takes_no_lock_but_does_open_a_session(monkeypatch):
     await main.heartbeat_job()
 
     assert opened == [True]
+
+
+def test_a_moments_stall_does_not_silently_cost_a_whole_pass():
+    """APScheduler's default grace is one second, and a misfire drops the run.
+
+    Not just reports it -- drops it. Under the default, a garbage collection
+    pause is a pass that did not happen and an alert that says so, and this
+    deployment produced exactly that once, over a stall of 3.99 seconds.
+
+    Asserted rather than left inline at the scheduler because a tolerance
+    nothing checks is one that quietly reverts. `None` is called out by name:
+    it would make every stall forgivable and delete `EVENT_JOB_MISSED` as a
+    signal, which is throwing the alarm away instead of setting it correctly.
+    """
+    assert main.SCHEDULER_JOB_DEFAULTS["misfire_grace_time"] == 60
+    assert main.SCHEDULER_JOB_DEFAULTS["misfire_grace_time"] is not None
+    # Unchanged, and load-bearing for the `overran` signal: a pass that runs
+    # long is skipped rather than queued, which is the silence that
+    # `EVENT_JOB_MAX_INSTANCES` exists to break.
+    assert main.SCHEDULER_JOB_DEFAULTS["coalesce"] is True
+    assert main.SCHEDULER_JOB_DEFAULTS["max_instances"] == 1

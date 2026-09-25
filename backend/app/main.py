@@ -526,6 +526,31 @@ def configure_logging() -> None:
 # queued and not killed -- the tick is dropped. The process stays up, the log
 # stays quiet, and the work simply stops happening at the rate it is supposed
 # to. That silence is the failure this listener exists to break.
+# How the scheduler treats every pass, in one named place.
+#
+# `misfire_grace_time` is the one worth explaining, and it is here because
+# leaving it out was not neutral. APScheduler's default is one second, and a
+# misfire is not merely reported -- the run is **dropped**. So a garbage
+# collection pause, a cold start, a moment of disk contention: any of them
+# turns into a pass that silently did not happen, plus a page. This deployment
+# has already done it once, to `drain_name_keys_job`, over a stall of 3.99
+# seconds.
+#
+# Sixty seconds. Fifteen times that observed stall, and a fifth of the
+# shortest interval here, so a loop genuinely wedged for a minute still drops
+# its run and still says so. Deliberately not `None`, which would silence
+# `EVENT_JOB_MISSED` altogether and throw away the signal instead of fixing
+# its threshold.
+#
+# Named rather than written inline at the `AsyncIOScheduler` call, because
+# inline it is invisible to the test suite, and a tolerance nothing asserts is
+# a tolerance that drifts back to one second on the next edit.
+SCHEDULER_JOB_DEFAULTS = {
+    "coalesce": True,
+    "max_instances": 1,
+    "misfire_grace_time": 60,
+}
+
 _JOB_TROUBLE = {
     EVENT_JOB_ERROR: ("error", "raised"),
     EVENT_JOB_MISSED: ("missed", "was missed"),
@@ -690,7 +715,7 @@ async def lifespan(app: FastAPI):
         max_workers=settings.BLOCKING_THREAD_POOL_SIZE, thread_name_prefix="blocking"
     )
     asyncio.get_running_loop().set_default_executor(blocking_pool)
-    scheduler = AsyncIOScheduler(job_defaults={"coalesce": True, "max_instances": 1})
+    scheduler = AsyncIOScheduler(job_defaults=SCHEDULER_JOB_DEFAULTS)
     register_background_jobs(scheduler)
     scheduler.start()
 
