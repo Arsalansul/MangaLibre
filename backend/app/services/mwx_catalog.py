@@ -170,22 +170,27 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
         # does not cover it. Later fetch waves must not dereference the original
         # objects (that implicit async load raises MissingGreenlet). The fetch
         # stage only needs these scalars.
+        # `catalog_title` is read here for the same reason: the fetch stage
+        # offers it as a fallback name, and by then the row it came from may
+        # have been expired by another candidate's rollback.
         candidates_by_source.append([
-            (row.id, row.source_key, row.source_title_id)
+            (row.id, row.source_key, row.source_title_id, row.catalog_title)
             for row in rows
         ])
     report = {"created": 0, "mapped_existing": 0, "ambiguous": 0, "failed": 0,
               "auto_accepted": 0, "skipped": 0, "unmatched": 0}
 
     async def fetch(candidate):
-        candidate_id, source_key, source_title_id = candidate
+        candidate_id, source_key, source_title_id, catalog_title = candidate
         try:
             provider = chapter_provider_registry.get(source_key)
             if not isinstance(provider, CatalogMetadataProvider):
                 raise UnsupportedSource(
                     f"{source_key} reports chapters but not whole titles"
                 )
-            found = await provider.catalog_metadata(source_title_id)
+            found = await provider.catalog_metadata(
+                source_title_id, fallback_title=catalog_title
+            )
             return (candidate_id, found.snapshot, found.source_title_id,
                     may_create_titles(provider), None)
         except Exception as exc:  # recorded against this candidate below

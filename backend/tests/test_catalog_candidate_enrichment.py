@@ -26,7 +26,7 @@ class _Describing:
         self.snapshot = snapshot
         self.asked = []
 
-    async def catalog_metadata(self, source_title_id):
+    async def catalog_metadata(self, source_title_id, *, fallback_title=None):
         self.asked.append(source_title_id)
         return CatalogMetadata(
             source_title_id=source_title_id, snapshot=self.snapshot, raw={},
@@ -228,7 +228,7 @@ class _Broken(_Describing):
 
     key = "mwx-a-broken"
 
-    async def catalog_metadata(self, source_title_id):
+    async def catalog_metadata(self, source_title_id, *, fallback_title=None):
         raise RuntimeError("the page said something we cannot read")
 
 

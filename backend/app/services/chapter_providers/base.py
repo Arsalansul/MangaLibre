@@ -126,7 +126,15 @@ class CatalogMetadataProvider(Protocol):
     not a question the queue can answer.
     """
 
-    async def catalog_metadata(self, source_title_id: str) -> CatalogMetadata: ...
+    # `fallback_title` is the name the queue already holds for this candidate,
+    # offered for the case where the source answers about the work but never
+    # names it -- a broken upstream parser, not a work without a name. It is a
+    # last resort and never an override: a source that names the work itself
+    # is always right about it, because the queue's name came from a listing
+    # page while this one comes from the work's own page.
+    async def catalog_metadata(
+        self, source_title_id: str, *, fallback_title: str | None = None
+    ) -> CatalogMetadata: ...
 
 
 def may_create_titles(provider: object) -> bool:

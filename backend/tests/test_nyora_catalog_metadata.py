@@ -114,6 +114,70 @@ async def test_a_work_the_bridge_cannot_name_is_not_described_at_all():
         await client.aclose()
 
 
+@pytest.mark.asyncio
+async def test_a_work_the_bridge_leaves_unnamed_borrows_the_name_it_was_filed_under():
+    """MANGAFREAK answers in full and never fills in the title.
+
+    Its parser returns the description, the tags, the cover and the whole
+    chapter list, and an empty string where the name belongs -- for every work,
+    not for a dead entry. Refusing the answer loses the work; the name the feed
+    already filed the candidate under stands in for the one field the source
+    will not give.
+    """
+    details = {"manga": dict(DETAILS["manga"], title=""),
+               "chapters": DETAILS["chapters"]}
+    provider, client = _provider(details)
+    try:
+        found = await provider.catalog_metadata(
+            "01J76XYD4QRG8G6N69W99GE8K0", fallback_title="Beshari Gurashi"
+        )
+    finally:
+        await client.aclose()
+    snapshot = found.snapshot
+    assert snapshot["title"] == "Beshari Gurashi"
+    assert snapshot["localized_titles"] == {"ru": "Beshari Gurashi"}
+    # The names the source did give are still its own, and still come second.
+    assert snapshot["alt_titles"] == ["Beshari Gurashi", "Kaiju No. 8"]
+    # Everything else in that answer was never in doubt.
+    assert snapshot["chapter_count_hint"] == 3
+    assert snapshot["genres"] == ["Action", "Sci-Fi"]
+
+
+@pytest.mark.asyncio
+async def test_the_name_the_source_gives_is_never_overridden_by_the_queued_one():
+    """The fallback is a last resort, not a preference.
+
+    The queue's name came from a listing page; this one comes from the work's
+    own. A source that names the work is always the better authority, and a
+    stale candidate must not be able to rename a title it merely pointed at.
+    """
+    provider, client = _provider()
+    try:
+        found = await provider.catalog_metadata(
+            "01J76XYD4QRG8G6N69W99GE8K0", fallback_title="Wrong Name"
+        )
+    finally:
+        await client.aclose()
+    assert found.snapshot["title"] == "Кайдзю №8"
+    assert "Wrong Name" not in str(found.snapshot)
+
+
+@pytest.mark.asyncio
+async def test_a_work_with_no_name_anywhere_is_still_not_described():
+    """The fallback covers a source that will not name a work it describes.
+
+    It does not cover a work nobody can name: a candidate filed without a name
+    cannot exist (`catalog_title` is NOT NULL), so an empty one here means the
+    caller passed nothing, and the refusal has to stand.
+    """
+    provider, client = _provider({"manga": {}, "chapters": []})
+    try:
+        with pytest.raises(LookupError):
+            await provider.catalog_metadata("gone", fallback_title="   ")
+    finally:
+        await client.aclose()
+
+
 def test_only_a_source_that_can_stand_alone_may_create_titles():
     """Two different heights of bar, asked as two different questions.
 

@@ -128,7 +128,9 @@ class MangaDexChapterProvider:
             for candidate, chapters in works.values()
         )
 
-    async def catalog_metadata(self, source_title_id: str) -> CatalogMetadata:
+    async def catalog_metadata(
+        self, source_title_id: str, *, fallback_title: str | None = None
+    ) -> CatalogMetadata:
         """One work as the candidate queue needs it, for the one source whose
         own identifier is what `titles.mangadex_id` holds.
 

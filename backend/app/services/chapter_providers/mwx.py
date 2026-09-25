@@ -416,7 +416,7 @@ class MwxChapterProvider:
                 timeout=MWX_OPERATION_TIMEOUT_SECONDS,
             )
 
-    async def catalog_metadata(self, source_title_id):
+    async def catalog_metadata(self, source_title_id, *, fallback_title=None):
         # Imported here and not at module scope because `mwx_metadata` imports
         # this class to recognise its own providers, and the snapshot builder
         # reaches into `self.language` and `self.spec`.

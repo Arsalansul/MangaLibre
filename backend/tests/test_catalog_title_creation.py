@@ -22,7 +22,7 @@ class _Describing:
     def __init__(self, snapshot):
         self.snapshot = snapshot
 
-    async def catalog_metadata(self, source_title_id):
+    async def catalog_metadata(self, source_title_id, *, fallback_title=None):
         return CatalogMetadata(source_title_id=source_title_id, snapshot=self.snapshot, raw={})
 
 

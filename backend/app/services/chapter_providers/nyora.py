@@ -243,7 +243,9 @@ class NyoraChapterProvider:
         )
         return ChapterBatch(items=items[offset:offset + limit], total=len(items))
 
-    async def catalog_metadata(self, source_title_id: str) -> CatalogMetadata:
+    async def catalog_metadata(
+        self, source_title_id: str, *, fallback_title: str | None = None
+    ) -> CatalogMetadata:
         """One title as the candidate queue needs to see it.
 
         The same `/details` call `get_chapters` makes, because the bridge
@@ -267,6 +269,14 @@ class NyoraChapterProvider:
         payload = response.json()
         manga = payload.get("manga") or {}
         title = plain(str(manga.get("title") or "")).strip()
+        if not title:
+            # MANGAFREAK answers in full -- description, tags, cover, the whole
+            # chapter list -- and leaves this one field empty for every work.
+            # Refusing the answer costs the work entirely, so the name the
+            # queue filed the candidate under stands in. Raising when there is
+            # no name at all stays: a title imported under "" is worse than a
+            # candidate that failed.
+            title = plain(str(fallback_title or "")).strip()
         if not title:
             raise LookupError(f"{self.key} не описывает тайтл {source_title_id}")
         # Every alternative name the bridge reports, under either spelling of
