@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from app.services.source_failures import (
-    SourceFailure, blames_the_source, classify,
+    SourceFailure, SourceLoginRefused, blames_the_source, classify,
 )
 from app.vendor.mwx.engine import ParserError
 
@@ -119,3 +119,25 @@ def test_an_unrecognised_failure_gets_no_verdict_and_keeps_its_cooldown(exc):
     only a failure we can prove belongs to the site may skip the stamp.
     """
     assert not blames_the_source(classify(exc))
+
+
+def test_a_refused_sign_in_is_about_the_source_and_nothing_else():
+    """The site never got as far as being asked for the drawn mapping.
+
+    It reports UNAVAILABLE rather than earning a sixth verdict because every
+    caller would treat a sixth one identically, and an unread distinction is
+    one that drifts.
+    """
+    refusal = SourceLoginRefused("the sign-in form answered refused")
+    assert classify(refusal) is SourceFailure.UNAVAILABLE
+    assert blames_the_source(classify(refusal))
+
+
+def test_a_login_refusal_is_not_a_parser_error():
+    """chapter_refresh reads a ParserError with a non-network cause as final.
+
+    Were this one, a rotated password would park every mapping the pass drew
+    and send a person a bug report per title, when the one fact to report is
+    that the account is wrong.
+    """
+    assert not isinstance(SourceLoginRefused("no"), ParserError)

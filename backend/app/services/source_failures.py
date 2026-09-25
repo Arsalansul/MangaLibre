@@ -39,11 +39,27 @@ class SourceFailure(Enum):
     # The site answered with a deterministic refusal -- 403, 400. About the
     # row as far as any caller here can tell, and usually a changed contract.
     REFUSED = "refused"
-    # The site did not answer, or answered that it could not. About the site,
-    # by construction: it cannot be evidence against a particular mapping.
+    # The site did not answer, answered that it could not, or refused the
+    # account we sign in with. About the site, by construction: none of those
+    # can be evidence against the particular mapping that happened to ask.
     UNAVAILABLE = "unavailable"
     # The page arrived and we could not read it. About our adapter.
     MALFORMED = "malformed"
+
+
+class SourceLoginRefused(Exception):
+    """The site read our sign-in form and said no.
+
+    Deliberately not a `ParserError`: `chapter_refresh` treats one of those as
+    terminal, so a rotated password would park every mapping it drew and send
+    a person a bug report per title. The account being wrong is one fact about
+    one source, and it is the same fact every time.
+
+    The message must stay free of the response body. `_stop_source` writes
+    `str(exc)` into a database column and into Telegram, and although this
+    exception no longer reaches that path, a cookie put here would only have
+    to be forwarded once.
+    """
 
 
 # Answered, but not with the page: the row is wrong, not the site.
@@ -73,6 +89,12 @@ def classify(exc: BaseException) -> SourceFailure | None:
     into its own exception and the cause is the only thing left that says
     whether the site answered at all.
     """
+    if isinstance(exc, SourceLoginRefused):
+        # Nothing about the drawn mapping: the site never got as far as being
+        # asked for it. Reported as UNAVAILABLE rather than earning a sixth
+        # verdict because every caller would treat a sixth one identically,
+        # and an unread distinction is one that drifts.
+        return SourceFailure.UNAVAILABLE
     if isinstance(exc, LookupError):
         return SourceFailure.GONE
     if isinstance(exc, ParserError):

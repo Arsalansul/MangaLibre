@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import html
 import json
+import logging
 import re
 import time
 from decimal import Decimal
@@ -18,11 +19,17 @@ from app.services.chapter_providers.base import (
     CatalogMetadata, ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter,
     SourceLimits, SourceTitleCandidate, run_blocking,
 )
+from app.services.chapter_providers.mwx_session import (
+    SESSION_TRUST_SECONDS, MwxSession,
+)
 from app.services.mwx_transport import (
     HostAllowList, SourceImageClient, fetch_public, fetch_public_async, normalize_public_url,
     source_headers,
 )
+from app.services.source_failures import SourceLoginRefused
 from app.vendor.mwx.engine import Engine, ParserError, load_source
+
+logger = logging.getLogger(__name__)
 
 PARSER_DIR = Path(__file__).resolve().parents[2] / "vendor" / "mwx" / "parsers"
 MANIFEST = PARSER_DIR.parent / "sources.json"
@@ -168,24 +175,47 @@ def chapter_number(item: dict, *, single: bool = False, parser: str | None = Non
 
 
 class MwxEngine(Engine):
-    def __init__(self, parser: str, *, hosts: frozenset[str] | None, timeout=20):
+    def __init__(self, parser: str, *, hosts: frozenset[str] | None, timeout=20,
+                 session: MwxSession | None = None):
         super().__init__(load_source(parser, PARSER_DIR), timeout=timeout,
                          max_iterator_pages=100, allow_sensitive_headers=False)
         self.parser = parser
         self.hosts = hosts
         self.visited: set[str] = set()
-        self._mangabuff_authenticated = False
+        # Without a session this engine is its own, which is what every caller
+        # outside MwxChapterProvider gets and exactly today's behaviour: one
+        # sign-in per engine, discarded with it.
+        self.session = session or MwxSession()
+        self._generation, jar = self.session.adopt()
+        # Already signed in if somebody else did it: a fresh engine that starts
+        # out believing itself anonymous would sign in again, which is the
+        # whole defect.
+        self._mangabuff_authenticated = self._generation > 0
         # A few image hosts occasionally drop a TLS handshake. Retry connection
         # setup only; application errors and parser failures still surface.
+        # The jar is this engine's own -- see mwx_session on why it may not be
+        # shared -- and httpx keeps a bare CookieJar by reference.
         self.client = httpx.Client(timeout=httpx.Timeout(timeout, connect=30), follow_redirects=False,
-                                   transport=httpx.HTTPTransport(retries=2))
+                                   transport=httpx.HTTPTransport(retries=2),
+                                   cookies=jar)
 
-    def _authenticate_mangabuff(self) -> None:
-        if self._mangabuff_authenticated:
+    def _authenticate_mangabuff(self, *, renew: bool = False) -> None:
+        if self._mangabuff_authenticated and not renew:
             return
         settings = get_settings()
         if not (settings.MANGABUFF_LOGIN and settings.MANGABUFF_PASSWORD):
             return
+        # The generation we hold is what tells the session whether this is a
+        # first sign-in, a renewal of a dead one, or a race another thread has
+        # already won -- in which case it hands back cookies and asks for no
+        # requests at all.
+        self._generation = self.session.sign_in(
+            self._generation, self._perform_mangabuff_login, self.client.cookies.jar
+        )
+        self._mangabuff_authenticated = True
+
+    def _perform_mangabuff_login(self) -> None:
+        settings = get_settings()
         login_page = self.client.get("https://mangabuff.ru/login")
         login_page.raise_for_status()
         token = re.search(
@@ -193,7 +223,9 @@ class MwxEngine(Engine):
             login_page.text,
         )
         if token is None:
-            raise ParserError("mangabuff: форма авторизации не содержит CSRF-токен")
+            raise SourceLoginRefused(
+                "mangabuff: форма авторизации не содержит CSRF-токен"
+            )
         response = self.client.post(
             "https://mangabuff.ru/login",
             data={
@@ -212,15 +244,65 @@ class MwxEngine(Engine):
         except ValueError:
             accepted = False
         if not accepted:
-            raise ParserError("mangabuff: серверная авторизация не удалась")
-        self._mangabuff_authenticated = True
+            # Never the response body: `_stop_source` writes str(exc) into a
+            # database column and into Telegram, and a session cookie would
+            # only have to be forwarded once.
+            raise SourceLoginRefused("mangabuff: серверная авторизация не удалась")
+        logger.info("Signed in to %s", self.parser)
 
     def fetch(self, url, section=None):
+        if self._needs_sign_in(url):
+            self._authenticate_mangabuff()
+        text, final = self._fetch_once(url, section)
+        if self._signed_out(url, final, text):
+            # Renewed here rather than in manga(): this is the only place that
+            # has the body, it costs one request instead of re-walking the
+            # title, and it covers chapter() -- the reader's path -- too.
+            # Exactly once, because a source that answers this way twice is
+            # not a source we are signed out of.
+            self._authenticate_mangabuff(renew=True)
+            text, final = self._fetch_once(url, section)
+        self._keep_page(text, final)
+        return text, final
+
+    def _needs_sign_in(self, url) -> bool:
+        return bool(self.parser == "mangabuff" and re.fullmatch(
+            r"/manga/[^/]+/[0-9]+/[0-9]+/?", urlsplit(url).path
+        ))
+
+    def _signed_out(self, url, final, text) -> bool:
+        """Did the page come back without the block the sign-in exists to open?
+
+        Its absence is precisely what makes manga() raise "главы не найдены",
+        and that verdict is terminal: the mapping is parked and a person gets
+        a bug report per title. An expired session is not a bug, so it must be
+        answered before the parser ever sees the page.
+        """
+        if not self._mangabuff_authenticated or not self._needs_sign_in(url):
+            return False
+        if self.session.minted_within(SESSION_TRUST_SECONDS):
+            # Signed in seconds ago, so the list really is empty. Without this
+            # floor a genuinely chapterless title buys a sign-in every refresh.
+            return False
+        if urlsplit(final).path.rstrip("/") == "/login":
+            return True
+        anchor = self._chapter_list_anchor()
+        return bool(anchor) and anchor not in text
+
+    def _chapter_list_anchor(self) -> str:
+        """The recipe's own marker, so a recipe update carries the detector.
+
+        Spelling it here instead would leave a string that looks like a
+        constant and silently stops matching the day the site is re-scraped.
+        """
+        section = self.source.data.get("manga_complete") or {}
+        chapters = section.get("add_chapter")
+        if isinstance(chapters, list):
+            chapters = chapters[0] if chapters else None
+        return chapters.get("start", "") if isinstance(chapters, dict) else ""
+
+    def _fetch_once(self, url, section=None):
         try:
-            if self.parser == "mangabuff" and re.fullmatch(
-                r"/manga/[^/]+/[0-9]+/[0-9]+/?", urlsplit(url).path
-            ):
-                self._authenticate_mangabuff()
             headers = source_headers(self.source.data, section)
             # MangaHere removes the entire chapter list behind a client-side
             # age confirmation. This fixed, non-secret preference is safe to
@@ -235,7 +317,9 @@ class MwxEngine(Engine):
                     and "/chapters/" in url and re.search(r"[?&]page=(?:[2-9]|[1-9][0-9]+)(?:&|$)", url)):
                 return "", url
             raise
-        text = data.decode(self.source.data.get("encoding") or "utf-8", errors="replace")
+        return data.decode(self.source.data.get("encoding") or "utf-8", errors="replace"), final
+
+    def _keep_page(self, text, final) -> None:
         # Kept from the title page only: the chapter-list pages fetched
         # afterwards would otherwise overwrite it. See manga() below.
         if self.parser in {"mangabuff", "mangahere", "mangatown", "mangarawclub"} and re.fullmatch(
@@ -248,7 +332,6 @@ class MwxEngine(Engine):
             r"/manga/[^/]+/all-chapters/?", urlsplit(final).path
         ):
             self.chapter_list_html = text
-        return text, final
 
     def manga(self, url, *, include_chapters=True):
         try:
@@ -344,6 +427,9 @@ class MwxEngine(Engine):
         return pages
 
     def close(self):
+        # The jar this engine ends with is worth more than the one it started
+        # with: the site pushes the session's expiry forward on every response.
+        self.session.remember(self._generation, self.client.cookies.jar)
         self.client.close()
 
 
@@ -393,6 +479,11 @@ class MwxChapterProvider:
             connections=settings.MWX_SOURCE_IMAGE_CONCURRENCY + 4,
             keepalive=settings.MWX_SOURCE_IMAGE_CONCURRENCY,
         )
+        # One identity per source, outliving the engines. Every provider gets
+        # one so the four construction sites below stay free of per-parser
+        # conditionals; for a source without a login it never signs in and
+        # hands out an empty jar. See mwx_session.MwxSession.
+        self.session = MwxSession()
         self._config: dict | None = None
 
     def _source_config(self) -> dict:
@@ -406,7 +497,8 @@ class MwxChapterProvider:
         return self._config
 
     def _run(self, operation, url, **kwargs):
-        engine = MwxEngine(self.parser, hosts=self.html_hosts)
+        engine = MwxEngine(self.parser, hosts=self.html_hosts,
+                           session=self.session)
         try:
             return getattr(engine, operation)(normalize_public_url(url, self.html_hosts), **kwargs)
         finally:
@@ -435,7 +527,8 @@ class MwxChapterProvider:
         )
 
     def _rating(self, url):
-        engine = MwxEngine(self.parser, hosts=self.html_hosts)
+        engine = MwxEngine(self.parser, hosts=self.html_hosts,
+                           session=self.session)
         try:
             section = engine.source.data.get("manga_complete")
             if isinstance(section, list):
@@ -454,7 +547,8 @@ class MwxChapterProvider:
         )
 
     def _catalog(self, max_pages, start_page):
-        engine = MwxEngine(self.parser, hosts=self.html_hosts)
+        engine = MwxEngine(self.parser, hosts=self.html_hosts,
+                           session=self.session)
         try:
             return engine.catalog(max_pages=max_pages, start_page=start_page)
         finally:
@@ -487,7 +581,8 @@ class MwxChapterProvider:
         ) for item in rows)
 
     def _search(self, query):
-        engine = MwxEngine(self.parser, hosts=self.html_hosts)
+        engine = MwxEngine(self.parser, hosts=self.html_hosts,
+                           session=self.session)
         try:
             return engine.search(query)
         finally:

@@ -13,7 +13,9 @@ from PIL import Image
 from app.api import mwx as api
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.base import SourceLimits
+from app.services.chapter_providers import mwx as mwx_module
 from app.services.chapter_providers.mwx import MwxChapterProvider, MwxEngine, chapter_number, MANIFEST
+from app.services.source_failures import SourceLoginRefused
 from app.services.mwx_transport import (
     HostAllowList, fetch_public, fetch_public_async, normalize_public_url, source_headers,
 )
@@ -385,6 +387,267 @@ def test_mangarawclub_empty_all_chapters_page_is_not_a_parser_failure(monkeypatc
         assert engine.manga("https://example.test/manga/empty/")["chapters"] == []
     finally:
         engine.close()
+
+
+MANGABUFF_SPEC = {
+    "parser": "mangabuff", "name": "MangaBuff", "language": "ru",
+    "html_hosts": ["mangabuff.ru"], "image_hosts": ["mangabuff.ru"],
+    "cover_hosts": ["mangabuff.ru"], "enabled": True,
+}
+
+
+class _MangaBuffSite:
+    """The smallest MangaBuff that can be signed in to and signed out of.
+
+    It counts sign-ins, because the count is the whole defect: the provider
+    builds a new engine per operation, and each one used to buy its own.
+    """
+
+    CHAPTERS = ('<div class="reader-chapters">'
+                '<a href="https://mangabuff.ru/manga/x/1/1">1</a></div>')
+    ANONYMOUS = "<div>Войдите, чтобы читать</div>"
+    COOKIE = "mangabuff_session=abc"
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.logins = 0
+        self.pages = 0
+        # Flipped by a test to act out an identity the site has forgotten
+        # while our process still holds its cookie.
+        self.session_valid = True
+        self.refuse = False
+
+    def handle(self, request):
+        if request.url.path == "/login":
+            if request.method == "GET":
+                return httpx.Response(
+                    200, text='<meta name="csrf-token" content="t">'
+                )
+            with self.lock:
+                self.logins += 1
+                if self.refuse:
+                    return httpx.Response(200, json={"status": False})
+                self.session_valid = True
+            return httpx.Response(
+                200, json={"status": True},
+                headers={"set-cookie": f"{self.COOKIE}; Path=/"},
+            )
+        with self.lock:
+            self.pages += 1
+            valid = self.session_valid
+        if not valid or self.COOKIE not in request.headers.get("cookie", ""):
+            return httpx.Response(200, text=self.ANONYMOUS)
+        return httpx.Response(200, text=self.CHAPTERS)
+
+
+def _install_mangabuff(monkeypatch):
+    """Serve the site over MockTransport and give the engine a credential."""
+    site = _MangaBuffSite()
+    monkeypatch.setattr(
+        httpx, "HTTPTransport", lambda **kwargs: httpx.MockTransport(site.handle)
+    )
+
+    def fetch(client, url, *, hosts=None, headers=None, image=False, visited=None):
+        # Stands in for fetch_public, whose DNS check no fixture host survives.
+        # It goes through the same client, so the cookie is really exercised.
+        response = client.get(url, headers=headers or {})
+        return response.content, str(response.url), "text/html"
+
+    monkeypatch.setattr(mwx_module, "fetch_public", fetch)
+
+    real = mwx_module.get_settings()
+
+    class _WithCredential:
+        MANGABUFF_LOGIN = "reader@example.test"
+        MANGABUFF_PASSWORD = "secret"
+
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+    monkeypatch.setattr(mwx_module, "get_settings", _WithCredential)
+    return site
+
+
+def _chapter_page(session, url):
+    """One operation's worth of engine: built, used, thrown away."""
+    engine = MwxEngine("mangabuff", hosts=frozenset({"mangabuff.ru"}), session=session)
+    try:
+        return engine.fetch(url)[0]
+    finally:
+        engine.close()
+
+
+def test_mangabuff_signs_in_once_across_many_operations(monkeypatch):
+    """The defect itself: one identity per source, not one per operation.
+
+    Every metadata refresh and every chapter a reader opens builds a fresh
+    engine, and each used to POST /login. At the sweep's budget of thirty
+    mappings a pass that is over two thousand sign-ins a day from one address
+    with one account, plus one per chapter read.
+    """
+    site = _install_mangabuff(monkeypatch)
+    provider = MwxChapterProvider(MANGABUFF_SPEC)
+
+    for n in range(5):
+        page = _chapter_page(provider.session, f"https://mangabuff.ru/manga/t{n}/1/1")
+        assert "reader-chapters" in page
+
+    assert site.logins == 1
+    assert site.pages == 5
+
+
+@pytest.mark.asyncio
+async def test_the_provider_gives_every_engine_the_same_identity(monkeypatch):
+    """The wiring, not just the mechanism: four construction sites, one session.
+
+    _run builds a fresh engine per operation and closes it in `finally`, so
+    an engine that owns its own identity throws it away every time. This is
+    the test that fails if any of those sites stops passing the session.
+    """
+    from app.vendor.mwx.engine import Engine
+
+    site = _install_mangabuff(monkeypatch)
+    provider = MwxChapterProvider(MANGABUFF_SPEC)
+
+    def manga(self, url, *, include_chapters=True):
+        # Stands in for the recipe walk. What matters is that the walk ends
+        # on a chapter route, which is where mangabuff wants a signed-in
+        # reader -- the "Читать" link on the title page is one.
+        self.fetch(url.rstrip("/") + "/1/1")
+        return {"link": url, "title": "t", "chapters": []}
+
+    monkeypatch.setattr(Engine, "manga", manga)
+
+    for n in range(4):
+        await provider.get_metadata(f"https://mangabuff.ru/manga/t{n}")
+
+    assert site.logins == 1
+    assert site.pages == 4
+
+
+def test_a_later_engine_carries_the_session_cookie(monkeypatch):
+    """The cookies move, and they move as copies.
+
+    A shared live jar would be the obvious implementation and is the one that
+    breaks: http.cookiejar walks its dict without its own lock while another
+    thread's response inserts into it.
+    """
+    site = _install_mangabuff(monkeypatch)
+    provider = MwxChapterProvider(MANGABUFF_SPEC)
+    _chapter_page(provider.session, "https://mangabuff.ru/manga/a/1/1")
+
+    later = MwxEngine("mangabuff", hosts=frozenset({"mangabuff.ru"}),
+                      session=provider.session)
+    try:
+        assert later._generation == 1
+        # Already believes itself signed in, which is what stops it asking.
+        assert later._mangabuff_authenticated is True
+        assert "reader-chapters" in later.fetch("https://mangabuff.ru/manga/b/1/1")[0]
+    finally:
+        later.close()
+
+    assert site.logins == 1
+    names = {cookie.name for cookie in provider.session._cookies}
+    assert names == {"mangabuff_session"}
+
+
+def test_an_expired_session_is_renewed_instead_of_parking_the_title(monkeypatch):
+    """A page without the chapter block is what raises "главы не найдены".
+
+    That verdict is terminal in chapter_refresh: the mapping is parked and a
+    person gets a bug report per title. An expired cookie is not a bug, so it
+    has to be answered before the parser ever sees the page.
+    """
+    site = _install_mangabuff(monkeypatch)
+    # Otherwise the floor that protects a genuinely chapterless title from
+    # buying a sign-in every refresh suppresses the renewal under test.
+    monkeypatch.setattr(mwx_module, "SESSION_TRUST_SECONDS", 0)
+    provider = MwxChapterProvider(MANGABUFF_SPEC)
+
+    engine = MwxEngine("mangabuff", hosts=frozenset({"mangabuff.ru"}),
+                       session=provider.session)
+    try:
+        engine.fetch("https://mangabuff.ru/manga/a/1/1")
+        site.session_valid = False
+        page = engine.fetch("https://mangabuff.ru/manga/a/1/1")[0]
+    finally:
+        engine.close()
+
+    assert "reader-chapters" in page
+    assert site.logins == 2
+    # Once, not until it works: a site that answers this way twice is not one
+    # we are merely signed out of.
+    assert site.pages == 3
+
+
+def test_two_threads_sign_in_once(monkeypatch):
+    """A lock alone only serialises the stampede; the generation collapses it.
+
+    When an identity goes stale every operation in flight discovers it at the
+    same moment, and each would take the lock in turn and sign in again.
+    """
+    site = _install_mangabuff(monkeypatch)
+    provider = MwxChapterProvider(MANGABUFF_SPEC)
+    ready = threading.Barrier(2)
+    pages: list[str] = []
+
+    def work(n):
+        engine = MwxEngine("mangabuff", hosts=frozenset({"mangabuff.ru"}),
+                           session=provider.session)
+        try:
+            # Both adopt before either signs in, which is the race.
+            ready.wait(5)
+            pages.append(engine.fetch(f"https://mangabuff.ru/manga/t{n}/1/1")[0])
+        finally:
+            engine.close()
+
+    threads = [threading.Thread(target=work, args=(n,)) for n in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(5)
+        assert not thread.is_alive()
+
+    assert site.logins == 1
+    assert [page for page in pages if "reader-chapters" in page] == pages
+    assert len(pages) == 2
+
+
+def test_a_refused_sign_in_is_not_retried_for_an_hour(monkeypatch):
+    """A rotated password is the case that actually gets the account banned.
+
+    Without the cooldown the next mapping retries it immediately, thirty times
+    a pass, which is indistinguishable from credential stuffing.
+    """
+    site = _install_mangabuff(monkeypatch)
+    site.refuse = True
+    provider = MwxChapterProvider(MANGABUFF_SPEC)
+
+    with pytest.raises(SourceLoginRefused):
+        _chapter_page(provider.session, "https://mangabuff.ru/manga/a/1/1")
+    with pytest.raises(SourceLoginRefused):
+        _chapter_page(provider.session, "https://mangabuff.ru/manga/b/1/1")
+
+    assert site.logins == 1
+
+
+def test_a_refusal_carries_no_response_body(monkeypatch):
+    """_stop_source writes str(exc) into a column and into Telegram.
+
+    This exception no longer reaches that path, but a cookie put in the
+    message would only have to be forwarded once.
+    """
+    site = _install_mangabuff(monkeypatch)
+    site.refuse = True
+    provider = MwxChapterProvider(MANGABUFF_SPEC)
+
+    with pytest.raises(SourceLoginRefused) as caught:
+        _chapter_page(provider.session, "https://mangabuff.ru/manga/a/1/1")
+
+    # Not a ParserError, which chapter_refresh reads as terminal.
+    assert not isinstance(caught.value, ParserError)
+    assert _MangaBuffSite.COOKIE not in str(caught.value)
+    assert "secret" not in str(caught.value)
 
 
 def test_mangabuff_authenticates_lazily_for_chapter_routes(monkeypatch):

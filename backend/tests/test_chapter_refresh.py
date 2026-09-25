@@ -10,7 +10,9 @@ from app.services.sync_service import SyncService
 from app.services.chapter_providers import SourceChapter
 from app.services.chapter_providers.base import ChapterBatch, ProviderCapabilities
 from app.vendor.mwx.engine import ParserError
+from app.services import chapter_refresh as chapter_refresh_module
 from app.services.chapter_refresh import refresh_title_sources
+from app.services.source_failures import SourceLoginRefused
 from app.api.catalog import get_title_chapters
 
 
@@ -230,3 +232,43 @@ async def test_get_title_chapters_can_filter_by_translation_language():
 
     assert result == [english]
     assert "chapters.language" in str(db.execute.await_args_list[2].args[0])
+
+
+@pytest.mark.asyncio
+async def test_a_refused_sign_in_does_not_park_the_mapping(monkeypatch):
+    """A wrong password is one fact about one source, not a bug per title.
+
+    Parking writes a verdict a reader can see and sends a person a Telegram
+    bug report. A source whose credential was rotated would produce one of
+    each for every mapping the pass drew -- thirty a pass for mangabuff --
+    while the only thing to say is that the account is wrong.
+    """
+    module = chapter_refresh_module
+
+    class _Db:
+        async def rollback(self):
+            pass
+
+    class _Session:
+        async def __aenter__(self):
+            return _Db()
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class _Sync:
+        def __init__(self, db):
+            pass
+
+        async def sync_title_chapters(self, title_id, source_key=None):
+            raise SourceLoginRefused("the sign-in form answered refused")
+
+    stop = AsyncMock()
+    monkeypatch.setattr(module, "background_session", lambda: _Session())
+    monkeypatch.setattr(module, "SyncService", _Sync)
+    monkeypatch.setattr(module, "_stop_source", stop)
+    monkeypatch.setattr(module.redis_lock_manager, "shorten", AsyncMock())
+
+    await module._refresh_one(1, 2, "mwx-mangabuff", "https://mangabuff.ru/manga/a")
+
+    stop.assert_not_awaited()
