@@ -318,7 +318,7 @@ def _release(chapter, source, *, available, minutes_ago=24 * 60, language="ru"):
 async def a_catalogue(sessions, *releases):
     """Rows that are committed, because the measurement rolls its session back.
 
-    `_measure_orphans` ends its own read transaction on the way out, so
+    `measure_orphans` ends its own read transaction on the way out, so
     anything a test left uncommitted would be discarded before the canary ever
     saw it. The parent rows are here because the diagnostic joins through
     `logical_chapters` to name a title, and a fixture without them would let
@@ -773,13 +773,13 @@ async def test_a_cancelled_measurement_invents_no_baseline(alerts, caplog):
         await db.rollback()
         raise Cancelled()
 
-    original = canaries._measure_orphans
-    canaries._measure_orphans = times_out
+    original = canaries.measure_orphans
+    canaries.measure_orphans = times_out
     try:
         with caplog.at_level("WARNING"):
             await a_pass(sessions)
     finally:
-        canaries._measure_orphans = original
+        canaries.measure_orphans = original
 
     assert alerts == []
     assert "statement timeout" in caplog.text
@@ -795,7 +795,7 @@ async def test_a_canary_that_cannot_measure_does_not_fail_the_job(alerts, monkey
     async def refuses(db, cutoff):
         raise RuntimeError("the index is not there")
 
-    monkeypatch.setattr(canaries, "_measure_orphans", refuses)
+    monkeypatch.setattr(canaries, "measure_orphans", refuses)
     with caplog.at_level("ERROR"):
         await a_pass(sessions)
 
@@ -1290,3 +1290,38 @@ async def test_an_adopted_floor_is_re_paired_with_the_threads_it_was_taken_at(
 
     await passes_at(status, (800, 20), (800, 20))
     assert len(alerts) > settled_alerts, "the doubled allowance swallowed it"
+
+
+def test_the_signals_this_deployment_can_write_are_the_ones_the_runbook_names():
+    """An inventory, guarded the way `WATCHED_PASSES` is guarded.
+
+    A seventh signal is not a defect -- it is a row missing from
+    `docs/deploy.html` §09, which is where a person at three in the morning
+    finds out what the message they just received means. There is no way to
+    notice that omission from the code, so it is noticed here.
+
+    `pass.*` rows are excluded because they are generated, one per entry in
+    `heartbeat.WATCHED_PASSES`, and that set already has a drift guard of its
+    own in `test_background_jobs.py`.
+    """
+    from app import main
+    from app.services import heartbeat
+
+    standing = {
+        canaries.ORPHAN_SIGNAL,
+        canaries.ORPHAN_SLOW_SIGNAL,
+        canaries.RSS_SIGNAL,
+        heartbeat.START_SIGNAL,
+    }
+    assert standing == {
+        "releases.orphaned",
+        "releases.orphaned.slow",
+        "process.rss",
+        "process.started",
+    }
+    # The scheduler's three shapes carry no row at all -- their cooldown lives
+    # in `telegram._alerts_said` -- but they are messages a person receives,
+    # so the runbook owes them a line each just the same.
+    assert {slug for slug, _ in main._JOB_TROUBLE.values()} == {
+        "error", "missed", "overran",
+    }

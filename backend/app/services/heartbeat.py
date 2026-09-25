@@ -49,7 +49,7 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.services import canary_store, telegram
+from app.services import canaries, canary_store, telegram
 
 logger = logging.getLogger(__name__)
 
@@ -412,7 +412,7 @@ async def digest_lines(db: AsyncSession) -> list[str]:
         trouble = f", failing {snapshot.streak} passes running" if snapshot.streak else ""
         lines.append(f"  {job_id}: {when}{trouble}")
 
-    orphans = await canary_store.read(db, "releases.orphaned")
+    orphans = await canary_store.read(db, canaries.ORPHAN_SIGNAL)
     if orphans is not None and isinstance(orphans.observed, dict):
         # The settled counts per source, which is the reading the alert is
         # judged on. Sources at zero are left out: on the live catalogue one

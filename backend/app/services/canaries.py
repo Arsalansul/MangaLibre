@@ -37,12 +37,12 @@ logger = logging.getLogger(__name__)
 
 # One pass in trouble is weather. Two running is a fault.
 #
-# The deploy checklist names both of the conditions below, and names both of
-# them with "two passes in a row" -- for a reason worth keeping. A source that
-# times out once is a source having a bad minute, and the pass twenty minutes
-# later says so by not mentioning it. Alerting on the first occurrence would
-# turn the alert chat into a log of every awkward minute every source has,
-# which is the same as turning it off.
+# The runbook (docs/deploy.html §09) names both of the conditions below, and
+# names both of them with "two passes in a row" -- for a reason worth keeping.
+# A source that times out once is a source having a bad minute, and the pass
+# twenty minutes later says so by not mentioning it. Alerting on the first
+# occurrence would turn the alert chat into a log of every awkward minute
+# every source has, which is the same as turning it off.
 PASSES_BEFORE_ALERTING = 2
 
 # Which line of a pass's report means something is wrong, and what to call it.
@@ -52,7 +52,7 @@ PASSES_BEFORE_ALERTING = 2
 # read delays the discovery of titles nobody has asked for yet; a feed source
 # that cannot be read means chapters are not arriving, and a swept source that
 # was dropped means its markup has changed under us. Those two are what the
-# checklist calls grounds for putting the previous image back, so those two are
+# runbook calls grounds for putting the previous image back, so those two are
 # what is worth a message at three in the morning.
 COMPLAINTS = {
     "source_feed_sync": ("sources_failed", "could not be read"),
@@ -184,9 +184,10 @@ async def _record_pass(db: AsyncSession, job_id: str, report: dict) -> None:
 #
 # MangaDex re-uploads. The old release goes `is_available = false` and the
 # replacement arrives minutes later under the same `source_chapter_id`, so the
-# very same row flips back -- the checklist records one such gap at twenty
-# minutes. In between there is genuinely no available sibling, and a re-upload
-# is indistinguishable from a loss except by waiting.
+# very same row flips back -- the longest such gap measured on this catalogue
+# was twenty minutes, which docs/deploy.html §09 records. In between there is
+# genuinely no available sibling, and a re-upload is indistinguishable from a
+# loss except by waiting.
 #
 # The waiting is therefore done in the query rather than in the alerting rule.
 # A grace counted in passes would make the interval load-bearing -- change the
@@ -249,7 +250,7 @@ ORPHAN_SIGNAL = "releases.orphaned"
 ORPHAN_SLOW_SIGNAL = "releases.orphaned.slow"
 
 
-async def _measure_orphans(db: AsyncSession, cutoff: datetime) -> dict[str, dict[str, int]]:
+async def measure_orphans(db: AsyncSession, cutoff: datetime) -> dict[str, dict[str, int]]:
     """Count, per source, the chapters that retired and were not replaced.
 
     Two counts and not one. `settled` retired before the cutoff and is what
@@ -324,7 +325,7 @@ async def _check_orphaned_releases(db: AsyncSession) -> None:
     # the count that raised the alarm.
     cutoff = _now() - ORPHAN_SETTLE
     try:
-        measured = await _measure_orphans(db, cutoff)
+        measured = await measure_orphans(db, cutoff)
     except DBAPIError as exc:
         if getattr(exc.orig, "sqlstate", None) != QUERY_CANCELED:
             raise

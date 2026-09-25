@@ -207,7 +207,7 @@ class Settings(BaseSettings):
     # two minutes of setup against an SMTP account plus SPF, DKIM and DMARC, and
     # a report that quietly lands in a spam folder is a report nobody reads. The
     # price is one outbound dependency, which some hosts block -- checked before
-    # the server is paid for, see docs/deploy.html 4.4.
+    # the server is paid for, see docs/deploy.html §02.
     #
     # Both empty means the feature is simply off: the endpoint reports itself
     # unavailable and the frontend does not render the button. Deliberately not
