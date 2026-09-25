@@ -120,6 +120,26 @@ NAME_KEY_DRAIN_BUDGET = 20000
 # "optimised" down to match the ordinary tick.
 NAME_KEY_DRAIN_JOB_TIMEOUT_SECONDS = 10 * 60
 
+# Watching for chapters that retired and were not replaced.
+#
+# Fifteen minutes rather than the five this was first drawn at. The feed and
+# the sweep -- the only two passes that move this number -- run every twenty,
+# so at five minutes three of every four readings would be a copy of the one
+# before it, and sampling faster than the thing you are measuring buys nothing
+# but load on the database readers are using.
+#
+# The interval is not what tolerates a MangaDex re-upload; `ORPHAN_SETTLE`
+# does, in minutes, where it can be justified by the observation it came from.
+# Tuning an interval to out-run another site's upload habits would be fitting a
+# schedule to a single measurement. So this is chosen on latency and cost
+# alone: a genuine loss is spoken for within ninety minutes of starting, which
+# is well inside the window in which anyone decides to roll back.
+ORPHAN_CHECK_INTERVAL_MINUTES = 15
+# Seven minutes, into the gap the other five leave. They first run at +1, +2,
+# +3, +5 and +12, and a measurement that reads the whole releases table has no
+# business starting in the same minute as a pass that is writing to it.
+ORPHAN_CHECK_FIRST_RUN_MINUTES = 7
+
 
 async def sync_mwx_catalog_job() -> None:
     """Discover a bounded batch of new titles from each MWX catalogue."""
@@ -294,6 +314,40 @@ async def drain_name_keys_job() -> None:
         )
 
 
+async def check_orphaned_releases_job() -> None:
+    """Ask whether any chapter has gone away and not been replaced.
+
+    The one job here with no `asyncio.timeout` around it, and that is the
+    point rather than an oversight. Everything this does is a single read, and
+    that read is bounded from inside by `SET LOCAL statement_timeout` --
+    server-side, so a query that runs long is cancelled by PostgreSQL and its
+    connection stays healthy. Cancelling the same query from this side would
+    leave a poisoned connection in the pool, which is why the four passes above
+    dispose of the whole background pool when their deadline fires. A canary
+    cannot afford that remedy: it would take the pool out from under the work
+    it exists to watch.
+
+    Locked like the passes it sits beside. `canary_store.write` reads and then
+    writes, and its right to do so rests on each signal having exactly one
+    writer -- which holds cluster-wide only because every job that writes a
+    canary is single-flighted. An unlocked job here would be the first to break
+    that, and two containers would each send their own message besides.
+    """
+    async with redis_lock_manager.lock("orphaned-release-check", ttl=300) as acquired:
+        if not acquired:
+            return
+        try:
+            async with background_session() as db:
+                await canaries.check_orphaned_releases(db)
+                await canaries.record_pass(db, "orphaned_release_check")
+        except SQLAlchemyError:
+            await background_engine.dispose()
+            logger.exception(
+                "Orphaned release check database connection failed; "
+                "the background pool was reset for the next run"
+            )
+
+
 def configure_logging() -> None:
     """Give the application's own loggers somewhere to write.
 
@@ -387,7 +441,7 @@ def report_job_trouble(event) -> None:
 
 
 def register_background_jobs(scheduler, *, now=None) -> None:
-    """Put the five recurring passes on the scheduler.
+    """Put the six recurring jobs on the scheduler.
 
     A function rather than a stretch of `lifespan`, because this is the only
     statement of what this deployment does on its own, and while it lived
@@ -398,7 +452,7 @@ def register_background_jobs(scheduler, *, now=None) -> None:
     `now` is an argument for the same reason. The first runs are staggered
     relative to a single instant -- the feed at +2 minutes, the sweep half an
     interval behind it at +12 -- and a test that has to guess what
-    `datetime.now` returned between five calls cannot check the stagger, which
+    `datetime.now` returned between six calls cannot check the stagger, which
     is the only part of this that is a decision rather than a number.
     """
     now = now or datetime.now(timezone.utc)
@@ -436,6 +490,13 @@ def register_background_jobs(scheduler, *, now=None) -> None:
         minutes=SWEEP_INTERVAL_MINUTES,
         id="source_chapter_sweep",
         next_run_time=now + timedelta(minutes=SWEEP_FIRST_RUN_MINUTES),
+    )
+    scheduler.add_job(
+        check_orphaned_releases_job,
+        "interval",
+        minutes=ORPHAN_CHECK_INTERVAL_MINUTES,
+        id="orphaned_release_check",
+        next_run_time=now + timedelta(minutes=ORPHAN_CHECK_FIRST_RUN_MINUTES),
     )
     # Registered here rather than in `lifespan` for the reason the jobs are:
     # this function is the one statement of what the deployment does on its

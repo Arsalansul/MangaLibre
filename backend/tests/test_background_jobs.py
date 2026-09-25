@@ -62,6 +62,7 @@ def test_every_recurring_pass_is_registered():
         "source_feed_sync",
         "name_key_drain",
         "source_chapter_sweep",
+        "orphaned_release_check",
     }
     assert all(job["trigger"] == "interval" for job in jobs.values())
 
@@ -74,6 +75,8 @@ def test_each_pass_repeats_at_its_own_interval():
     assert jobs["source_feed_sync"]["minutes"] == main.SOURCE_FEED_INTERVAL_MINUTES
     assert jobs["name_key_drain"]["minutes"] == main.NAME_KEY_DRAIN_INTERVAL_MINUTES
     assert jobs["source_chapter_sweep"]["minutes"] == main.SWEEP_INTERVAL_MINUTES
+    assert (jobs["orphaned_release_check"]["minutes"]
+            == main.ORPHAN_CHECK_INTERVAL_MINUTES)
 
 
 def test_each_pass_calls_the_job_it_is_named_after():
@@ -83,14 +86,16 @@ def test_each_pass_calls_the_job_it_is_named_after():
     assert jobs["source_feed_sync"]["func"] is main.sync_source_feeds_job
     assert jobs["name_key_drain"]["func"] is main.drain_name_keys_job
     assert jobs["source_chapter_sweep"]["func"] is main.sweep_source_chapters_job
+    assert (jobs["orphaned_release_check"]["func"]
+            is main.check_orphaned_releases_job)
 
 
 def test_no_two_passes_start_at_the_same_moment():
     """The stagger is the point of the first-run offsets.
 
-    Five passes firing together on a cold start would put every source's
+    Every job firing together on a cold start would put every source's
     politeness budget, the database pool and the blocking thread pool under all
-    five at once, in the same minute the process is also serving its first
+    of them at once, in the same minute the process is also serving its first
     readers.
     """
     starts = [job["next_run_time"] for job in _registered().values()]

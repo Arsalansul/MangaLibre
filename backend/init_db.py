@@ -546,6 +546,34 @@ async def create_tables():
         await conn.execute(text(
             "CREATE INDEX IF NOT EXISTS ix_source_releases_team_id ON source_releases (team_id)"
         ))
+        # The two halves of the orphaned-release canary's question: which
+        # retired chapters are there, and does an available release of the same
+        # chapter in the same language still exist. Without them the query is a
+        # parallel sequential scan of the whole 320 MB table plus a hash of its
+        # available side -- 453 ms and 115000 buffers every pass, which is a
+        # canary that evicts the readers' data to ask whether the readers are
+        # being served. With them it is 37 ms and reads nothing from disk.
+        #
+        # Both are partial, which is what makes them small enough for that to
+        # be true: 1.4 MB and 15 MB against a table where a full index on one
+        # column is 19 MB. They fit in shared_buffers, so the first pass after
+        # a container start is warm on the only pages it needs.
+        #
+        # The predicate spellings are load-bearing and must stay as they are.
+        # PostgreSQL only uses a partial index when it can prove the query's
+        # WHERE implies the index's, and SQLAlchemy renders `~Column` as
+        # `NOT source_releases.is_available`. Writing either predicate as
+        # `is_available = false` here would leave both indexes built, ignored
+        # and undetectable except by reading a plan.
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_source_releases_retired "
+            "ON source_releases (source_key, logical_chapter_id, language, updated_at) "
+            "WHERE NOT is_available"
+        ))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_source_releases_available_logical "
+            "ON source_releases (logical_chapter_id, language) WHERE is_available"
+        ))
         # Searching by name used to expand every title's JSON names row by row,
         # over the whole catalogue, twice per request and once per word typed.
         # `search_text` is those names flattened into one lowercase string that
