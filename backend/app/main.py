@@ -471,6 +471,10 @@ async def health():
     return {
         "status": "ok",
         "version": settings.APP_VERSION,
+        # Whether this deploy can tell anyone when a pass stops working. Read
+        # from outside after a rollout: a server that is healthy and silent
+        # looks exactly like a server that is healthy and cannot speak.
+        "alerts": settings.alerts_enabled,
         "db_pools": {
             "requests": _pool_usage(
                 engine, settings.DB_POOL_SIZE + settings.DB_MAX_OVERFLOW

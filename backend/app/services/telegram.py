@@ -1,20 +1,29 @@
-"""Delivery of bug reports to a Telegram group.
+"""Outbound Telegram: bug reports from readers, alerts from the server.
 
-Chosen over e-mail for one reason: what a reader writes here has to reach a
+Two directions over one bot, into two different chats. A bug report is written
+by a visitor and read by whoever triages; an alert is written by a background
+pass and read by whoever runs the server. They are kept apart because a channel
+mixing the two is a channel where an alert scrolls past unread.
+
+Telegram was chosen over e-mail for one reason: what a reader writes here has to reach a
 person. An SMTP setup that is subtly wrong -- no SPF record, a fresh domain, a
 provider that greylists -- fails by delivering into a spam folder, and nothing
 about that failure is visible from this side. A bot either posts or returns an
 error code.
 
-The whole module is one outbound POST. It holds no state worth persisting, so a
-failure to send is logged and swallowed: the reader has already been told the
-report was accepted, and there is nothing useful to tell them afterwards.
+Every path here is one outbound POST, logged and swallowed on failure. For a
+report the reader has already been told it was accepted and there is nothing
+useful to tell them afterwards; for an alert the caller is a background pass
+whose actual work must not fail because the notification did.
 """
 from __future__ import annotations
 
 import asyncio
+import enum
+import hashlib
 import html
 import logging
+from time import monotonic
 from typing import Optional
 
 import httpx
@@ -33,6 +42,12 @@ USER_AGENT_LIMIT = 256
 
 _client: Optional[httpx.AsyncClient] = None
 _client_lock = asyncio.Lock()
+
+# What has already been said, per alert key: the digest of the text and the
+# moment it went out. In memory on purpose -- a restart is itself news, and the
+# first pass after one should say where things stand rather than stay silent
+# because the process before it had already complained.
+_alerts_said: dict[str, tuple[str, float]] = {}
 
 
 def redact(text: str) -> str:
@@ -117,30 +132,25 @@ def build_message(
     return message
 
 
-async def send_bug_report(message: str) -> bool:
-    """Post one assembled report. Returns whether Telegram accepted it.
+async def _post(chat_id: str, payload: dict, *, what: str) -> bool:
+    """One outbound sendMessage. Returns whether Telegram accepted it.
 
-    Never raises. This runs in a BackgroundTask after the response has gone out,
-    where an exception would only reach the server log as an unhandled error
-    with no request to attach it to.
+    Never raises: both callers run where an exception has no request to attach
+    itself to -- a BackgroundTask after the response has gone, or a scheduler
+    job whose real work is already done.
     """
     settings = get_settings()
-    if not settings.bug_reports_enabled:
-        logger.warning("Bug report dropped: Telegram is not configured")
-        return False
-
     try:
         client = await _get_client()
         response = await client.post(
             f"/bot{settings.TELEGRAM_BOT_TOKEN}/sendMessage",
             json={
-                "chat_id": settings.TELEGRAM_BUG_CHAT_ID,
-                "text": message,
-                "parse_mode": "HTML",
+                "chat_id": chat_id,
                 # A report's page URL is a link into this site, and a preview
-                # card of a manga page under every report makes the group
-                # unreadable. Reports from a spammer would carry their links.
+                # card of a manga page under every message makes the group
+                # unreadable. Messages from a spammer would carry their links.
                 "link_preview_options": {"is_disabled": True},
+                **payload,
             },
         )
     except httpx.HTTPError as exc:
@@ -148,8 +158,8 @@ async def send_bug_report(message: str) -> bool:
         # carries no message at all: a bare ReadTimeout stringifies to "" and
         # wrote a log line with an empty space where the cause belongs.
         logger.warning(
-            "Bug report could not be delivered to Telegram: %s: %s",
-            type(exc).__name__, redact(str(exc)),
+            "%s could not be delivered to Telegram: %s: %s",
+            what, type(exc).__name__, redact(str(exc)),
         )
         return False
 
@@ -158,9 +168,87 @@ async def send_bug_report(message: str) -> bool:
         # chat id, a message Telegram would not parse -- and without it the
         # failure is indistinguishable from an outage.
         logger.warning(
-            "Telegram refused a bug report (HTTP %s): %s",
-            response.status_code,
-            redact(response.text[:500]),
+            "Telegram refused %s (HTTP %s): %s",
+            what.lower(), response.status_code, redact(response.text[:500]),
         )
         return False
     return True
+
+
+async def send_bug_report(message: str) -> bool:
+    """Post one assembled report. Returns whether Telegram accepted it."""
+    settings = get_settings()
+    if not settings.bug_reports_enabled:
+        logger.warning("Bug report dropped: Telegram is not configured")
+        return False
+    return await _post(
+        settings.TELEGRAM_BUG_CHAT_ID,
+        {"text": message, "parse_mode": "HTML"},
+        what="A bug report",
+    )
+
+
+class Alert(enum.StrEnum):
+    """What became of one call to `send_alert`.
+
+    Four outcomes rather than a boolean because the caller that matters --
+    the heartbeat, which withholds its ping when the bot cannot reach anyone --
+    has to tell a message that was suppressed on purpose from one that was
+    swallowed by a network. Only FAILED is a fault.
+    """
+
+    SENT = "sent"
+    REPEATED = "repeated"
+    DISABLED = "disabled"
+    FAILED = "failed"
+
+
+def forget_alerts() -> None:
+    """Drop what has already been said, so the next call says it again."""
+    _alerts_said.clear()
+
+
+async def send_alert(key: str, text: str) -> Alert:
+    """Report one condition to the alert chat, at most once per cooldown.
+
+    `key` names the condition, not the occurrence: `canary.retired_chapters`,
+    not the count it carried. A condition that has gone bad stays bad until
+    someone acts on it, and the same sentence every five minutes is how an
+    alert channel becomes one nobody reads.
+
+    Two things reopen the mouth. The cooldown expiring, which turns the alert
+    into an hourly reminder that nothing has been fixed; and the text changing,
+    which is news -- a count that was 12 and is now 400 says something the
+    first message did not, so it goes out immediately.
+
+    Plain text, no parse_mode: an alert carries counts, SQL fragments and
+    exception messages, and the one thing worse than an ugly alert is one
+    Telegram refused to parse.
+    """
+    settings = get_settings()
+    if not settings.alerts_enabled:
+        # Deliberately not a warning. A deploy that has not configured alerts
+        # has said so, and a log line per canary per five minutes about a
+        # decision already taken is noise of exactly the kind alerts avoid.
+        logger.debug("Alert %s not sent: no alert chat is configured", key)
+        return Alert.DISABLED
+
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    now = monotonic()
+    said = _alerts_said.get(key)
+    if (said is not None and said[0] == digest
+            and now - said[1] < settings.TELEGRAM_ALERT_COOLDOWN_SECONDS):
+        logger.debug("Alert %s repeats what was sent %.0fs ago", key, now - said[1])
+        return Alert.REPEATED
+
+    if not await _post(
+        settings.TELEGRAM_ALERT_CHAT_ID,
+        {"text": f"⚠️ {text}"},
+        what="An alert",
+    ):
+        # Not recorded, so the next pass tries again rather than falling silent
+        # about a condition nobody has actually been told about.
+        return Alert.FAILED
+
+    _alerts_said[key] = (digest, now)
+    return Alert.SENT

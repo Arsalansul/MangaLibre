@@ -205,6 +205,18 @@ class Settings(BaseSettings):
     # reports must still boot.
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_BUG_CHAT_ID: str = ""
+    # The other direction of the same bot: the server reporting that a
+    # background pass has stopped working. A separate chat because the readers
+    # are different people -- whoever triages reader complaints is not
+    # necessarily whoever can restart a container -- and because an alert that
+    # arrives between two bug reports is an alert that gets scrolled past.
+    # Empty means alerts are off; the token alone does not turn them on, and a
+    # deploy that wants none of this still boots.
+    TELEGRAM_ALERT_CHAT_ID: str = ""
+    # How long one unchanged condition stays quiet after being reported. The
+    # canaries run every five minutes and a broken one stays broken, so without
+    # this the channel carries twelve identical messages an hour.
+    TELEGRAM_ALERT_COOLDOWN_SECONDS: float = 3600.0
     TELEGRAM_API_BASE_URL: str = "https://api.telegram.org"
     TELEGRAM_TIMEOUT_SECONDS: float = 10.0
     # Reports accepted from one address per window. Telegram itself throttles a
@@ -241,6 +253,11 @@ class Settings(BaseSettings):
     def bug_reports_enabled(self) -> bool:
         """Both halves or nothing: a token with no chat id has nowhere to send."""
         return bool(self.TELEGRAM_BOT_TOKEN.strip() and self.TELEGRAM_BUG_CHAT_ID.strip())
+
+    @property
+    def alerts_enabled(self) -> bool:
+        """Both halves or nothing, the same way bug reports are."""
+        return bool(self.TELEGRAM_BOT_TOKEN.strip() and self.TELEGRAM_ALERT_CHAT_ID.strip())
 
     @property
     def mail_enabled(self) -> bool:

@@ -108,6 +108,7 @@ services:
       # NEXT_PUBLIC_ name, which would hand it to every browser.
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_BUG_CHAT_ID: ${TELEGRAM_BUG_CHAT_ID:-}
+      TELEGRAM_ALERT_CHAT_ID: ${TELEGRAM_ALERT_CHAT_ID:-}
       BUG_REPORT_RATE_LIMIT: ${BUG_REPORT_RATE_LIMIT:-3}
       BUG_REPORT_RATE_WINDOW_SECONDS: ${BUG_REPORT_RATE_WINDOW_SECONDS:-3600}
       # Transactional mail stays server-side. Never expose the API key through
