@@ -424,6 +424,17 @@ async def import_mwx_title(
         await db.commit()
         return title
 
+    # The lookup above checked a pooled connection out and opened a read
+    # transaction; below is somebody else's website, under forty-five seconds.
+    # Holding one of the thirty request-pool slots for that is the defect
+    # 64ef240 took out of the two reader routes, arriving here through the
+    # import button instead. Rollback rather than commit: the lookup wrote
+    # nothing of its own, and the administrator's caller
+    # (api/admin.py:_apply_resolution) has an uncommitted match_ids = None
+    # pending here -- committing it would erase the collision list its queue
+    # row is drawn from on an import that then fails. The write below opens
+    # its own transaction and is as atomic as it was.
+    await db.rollback()
     metadata = await provider.get_metadata(source_title_id, include_chapters=False)
     snapshot = metadata_snapshot(provider, metadata)
     # The same rules the catalogue pass uses, so a title an administrator
