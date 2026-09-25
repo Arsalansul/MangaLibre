@@ -12,6 +12,10 @@ division is deliberate: `canary_store` remembers, `telegram.send_alert` speaks
 and stays quiet, and this module is the only place that decides what counts as
 wrong.
 
+With one exception, argued where it is made: the memory signal keeps its
+comparison in this process rather than in the database, because a restart
+destroys the thing it is measuring instead of merely interrupting it.
+
 Nothing here may fail a pass. A canary exists to report that the work is in
 trouble; a canary that takes the work down with it has become the outage.
 """
@@ -299,7 +303,7 @@ async def check_orphaned_releases(db: AsyncSession) -> None:
     """Measure the retired chapters and decide whether the level is news.
 
     Never raises, for the reason `record_pass` does not: this runs on a
-    schedule beside five passes that do the actual work, and a watch that can
+    schedule beside the passes that do the actual work, and a watch that can
     take the process down has become the thing worth watching.
     """
     try:
@@ -553,3 +557,413 @@ async def _log_examples(db: AsyncSession, sources: list[str], cutoff: datetime) 
         "Retired chapters with nowhere else to read them (%s of them shown): %s",
         len(examples), "; ".join(examples),
     )
+
+
+# -- How much memory this process is holding ------------------------------
+#
+# The sixth rollback criterion, and the last one a person was still watching
+# by hand with `docker stats` in a terminal.
+#
+# What makes this signal harder than the other five is that this process has
+# two sizes, not one, and both are correct. Measured on the live container:
+# quiet, it holds about 112 MiB of anonymous memory across 7 threads; driven
+# to the end of its blocking pool -- 64 chapters read at once spread over all
+# sixteen registered sources, while the ordinary scheduled passes ran -- it
+# holds 772 MiB across 54 threads, and it stays there. Threads do not expire
+# and glibc frees to its per-thread arenas rather than to the kernel, so the
+# climb is a ratchet, not a spike; four samples fifteen seconds apart read
+# exactly 772 MiB, and a sampler minutes later still did.
+#
+# So the gap between a quiet process and a legitimately saturated one is some
+# 660 MiB, which is larger than any leak worth alerting on. No single number
+# added to a quiet floor can separate the two: pick one small enough to catch
+# a leak and ordinary reading trips it, pick one large enough for ordinary
+# reading and it tolerates a leak bigger than the process. The limit below is
+# therefore in two parts -- an allowance for the threads this process has
+# actually taken, and a separate absolute allowance for everything else --
+# and the reason each is shaped the way it is sits with its constant.
+#
+# This is the one signal here that keeps nothing in `canary_snapshots`, and
+# the deviation is deliberate. Every other signal compares against what was
+# true before a restart, because a restart is exactly when things start going
+# wrong. This one inverts that: a restart destroys the thing being measured.
+# Carry a floor across one and the new process -- cold, a third of its working
+# set, still importing -- reads below the remembered floor, adopts that cold
+# number, then climbs to the size it was always going to be, and the climb
+# reads as a leak. It would alert on every deploy. So the floor lives in this
+# process, for as long as this process does, and a restart starts the
+# judgement over. `telegram._alerts_said` is kept in memory for the same
+# reason and says so in the same words: a restart is itself news.
+#
+# Two consequences fall out, both wanted. There is no row to write, so this
+# job needs no Redis lock and no database session -- which means it can still
+# report while Redis and PostgreSQL are the things in trouble. And if this
+# ever runs in more than one container, each one judges its own memory in its
+# own process, which is the only reading of "how much memory is this using"
+# that means anything.
+#
+# The cost is that nothing about this signal can be read out of the database.
+# The log line below is the whole diagnostic surface, which is why it is
+# written on every pass and not only on the bad ones.
+
+# Where the reading comes from, as a module constant so that the tests can
+# point it somewhere else.
+#
+# Read as a global inside the function rather than bound as a default
+# argument, because a default binds at import and would make the constant
+# unpatchable -- which is the whole reason it is a constant.
+RSS_STATUS_PATH = "/proc/self/status"
+
+# How long after this process started before its size is evidence.
+#
+# The first minutes of a boot are not a measurement of anything: `init_db`
+# runs, the connection pools fill, imports are still landing. But the hour is
+# not sized by that -- measured cold, this process reaches its idle plateau at
+# +4 minutes, sixteen times inside this window, so any value above about ten
+# minutes would do for the boot itself.
+#
+# What the hour actually buys is a window wide enough that the floor is
+# probably taken at a moment of real quiet rather than mid-ramp. That is a
+# probability and not a guarantee, and the failure it does not cover is worth
+# naming: a process that starts during a busy hour and never sees a quiet one
+# takes its floor high, along with the thread count it was taken at. That is
+# the safe direction -- see the pairing argument on `_floor_threads` -- but it
+# is a weaker signal, not an equivalent one.
+#
+# Until this has elapsed, a reading is logged and judged against the hard
+# limit alone, and no floor is taken from it.
+RSS_WARMUP = timedelta(minutes=60)
+
+# How much more than this process is accounted for is a fault rather than
+# weather.
+#
+# An absolute delta and not a ratio, because a leak is an absolute quantity of
+# leaked bytes -- it does not get larger because the process was larger to
+# begin with. A ratio would also need a second constant to stop 1.5x of a
+# small process being a rounding error, and that second constant is the one
+# that would rot.
+#
+# Say plainly what this constant is not for, because the measurements above
+# were first read as an argument to raise it and that reading is wrong. The
+# 660 MiB a saturated pool holds is not weather and not a leak: it is a cost
+# this deployment's configuration buys deliberately, and it is paid for by
+# `RSS_THREAD_COST` below. Folding it in here -- 256 MiB, 512 MiB, any of the
+# numbers that were proposed -- pays for a known baseline out of the leak
+# allowance, and ends either alerting on ordinary reading or tolerating a leak
+# larger than the whole process. Separating the two terms is what lets this
+# one stay small, and 192 MiB is small on purpose.
+#
+# It also absorbs what the thread term cannot. The ramp is not a clean line:
+# the step from 26 to 27 threads cost 215 MiB on its own, a bulk allocation
+# retained the way everything here is retained, and the last thread cost 124.
+# Across every measured point the reading stays between 192 and 252 MiB under
+# the limit, so that is the size of leak this tolerates anywhere on the curve
+# -- not the 680 MiB a single-constant design would have had to allow.
+RSS_GROWTH_LIMIT = 192 * 1024 * 1024
+
+# What one more thread is allowed to cost before it is a leak.
+#
+# A glibc arena, which is a thing with a name and a mechanism rather than a
+# fitted coefficient: freed memory goes back to the allocating thread's arena
+# and not to the kernel, so each thread this process takes ratchets its
+# anonymous footprint up by roughly an arena's worth and never gives it back.
+# The blocking pool is 48 workers (`BLOCKING_THREAD_POOL_SIZE`), so this term
+# is the difference between a canary that understands its own deployment and
+# one that alerts every time the pool fills.
+#
+# Sixteen and not the 14.04 MiB/thread the full ramp actually measured, and
+# the margin is the point. The measured slope is the slope of one ramp taken
+# from one floor; this constant has to survive a floor taken at an
+# unrepresentative moment. The case that decides it is a floor taken mid-ramp
+# -- 164 MiB at 24 threads, which a process that never sees a quiet hour
+# would take. At 16 that floor permits 836 MiB at full saturation against the
+# 772 observed, and stays quiet. At 14 it permits 776 against 772, and the
+# next ordinary burst is an alert.
+#
+# Multiplied by threads taken *since* the floor, so that at the floor itself
+# the limit is exactly `_floor + RSS_GROWTH_LIMIT` and this constant changes
+# nothing about the quiet case. Affine and not a ratio: `RssAnon / Threads` is
+# 16.0 quiet, 6.8 at 24 threads and 14.3 at 54, because a fixed interpreter
+# baseline divided by 7 idle threads makes idleness look like the worst case.
+# A ratio is this model with the baseline forced to zero, and the baseline is
+# the larger term.
+RSS_THREAD_COST = 16 * 1024 * 1024
+
+# The level that is wrong whatever anything else says, and the only judgement
+# made during the warm-up.
+#
+# It has two jobs. The first is the case the warm-up would otherwise hide: a
+# process leaking fast enough to die before it ever settles, restarting, and
+# leaking again. Without this, a crash loop every forty minutes is never
+# judged at all.
+#
+# The second is new, and it is what makes `RSS_THREAD_COST` safe to add at
+# all. A term that grows with threads is a term a thread leak can buy
+# tolerance with, so it needs a ceiling: this is the most that any thread
+# count may ever excuse. From a quiet floor the thread term reaches this at
+# about 52 threads, which is the right handover point -- it is where the
+# allowance has accounted for the whole configured pool and anything past it
+# is not explained by threads any more. Raise `BLOCKING_THREAD_POOL_SIZE` and
+# that handover moves; the two constants are coupled, and this is the comment
+# that should be read before either moves.
+#
+# One GiB, which is deliberately below the worst case the image path can
+# construct -- 32 concurrent images at `MAX_IMAGE_BYTES` of 20 MiB, doubled
+# while `fetch_public` copies its `bytearray` into `bytes`, is about 1.28 GiB.
+# If that burst ever actually happens, it is a thing the operator wants to
+# hear about rather than a level to be tolerated. Note that it is only 1.33x
+# the 772 MiB a saturated pool legitimately holds, which is a far thinner
+# margin than it looks like it should be, and the reason is the pool and not
+# this constant. There is no cgroup limit behind it to make it true, so
+# raising it would buy nothing but a wider window to leak inside.
+#
+# It is not adoptable. A floor that has climbed far enough to make the hard
+# limit unreachable is a dead end on purpose, and wants a person to look at
+# this constant rather than a canary that quietly agreed with the leak.
+RSS_HARD_LIMIT = 1024 * 1024 * 1024
+
+# When a level nobody has explained becomes the level we live with. Eight
+# passes is two hours at this job's interval -- the same bargain, for the same
+# reason, as `ORPHAN_ADOPT_AFTER_PASSES`.
+RSS_ADOPT_AFTER_PASSES = 8
+
+RSS_SIGNAL = "process.rss"
+
+# No numbers, for the reason none of the others carry any: `send_alert` knows
+# it has already reported a condition by the text being identical, and this
+# reading is different on every single pass by construction. A count of
+# sources can at least repeat; a byte count never will.
+RSS_ALERT_TEXT = (
+    "the backend process is using more memory than this deployment has been "
+    "seen to need"
+)
+
+# The judgement, for the life of this process and no longer. The floor and
+# the thread count it was taken at are one fact in two variables and must be
+# written together -- see the pairing argument where the floor is taken.
+_floor: int | None = None
+_floor_threads: int | None = None
+_peak_threads = 0
+_streak = 0
+_started = time.monotonic()
+
+
+def forget_readings() -> None:
+    """Start the judgement over, as a restart would.
+
+    Named for `telegram.forget_alerts`, and needed for the same reason: this
+    is module state, so without it one test leaks its floor into the next.
+    """
+    global _floor, _floor_threads, _peak_threads, _streak, _started
+    _floor = None
+    _floor_threads = None
+    _peak_threads = 0
+    _streak = 0
+    _started = time.monotonic()
+
+
+def _status_fields() -> dict[str, int]:
+    """The numeric lines of `/proc/self/status`, or nothing at all.
+
+    One empty answer for three causes -- the file is not there, it cannot be
+    read, or it has no line we understand -- and that is the point. The
+    alternative shape, a branch on whether this is Linux, would be a code path
+    that production never takes and the suite therefore never exercises;
+    pointing `RSS_STATUS_PATH` at a written file tests all three on any
+    platform, the same trick `ORPHAN_QUERY_PRELUDE` plays with dialects.
+
+    Values are returned as `/proc` writes them: kB for the memory fields, a
+    plain count for `Threads`.
+    """
+    try:
+        with open(RSS_STATUS_PATH, "r", encoding="ascii", errors="replace") as handle:
+            # Bounded, because this is an unconditional read of a file named
+            # by a constant, and a constant can be repointed.
+            raw = handle.read(65536)
+    except OSError:
+        return {}
+
+    fields: dict[str, int] = {}
+    for line in raw.splitlines():
+        name, separator, rest = line.partition(":")
+        if not separator:
+            continue
+        head = rest.strip().split(" ")[0]
+        try:
+            fields[name.strip()] = int(head)
+        except ValueError:
+            # `Name: python3.12` and friends. Not an error -- most of this
+            # file is not numbers.
+            continue
+    return fields
+
+
+def _mib(value: int | None) -> str:
+    return "unknown" if value is None else f"{value // (1024 * 1024)} MiB"
+
+
+async def check_process_memory() -> None:
+    """Look at how much memory this process is holding, and judge it.
+
+    Takes no session, and that is the decision rather than an omission: see
+    the note above. Never raises, for the reason `record_pass` does not.
+    """
+    try:
+        await _check_process_memory()
+    except Exception:
+        logger.exception("The memory canary could not be recorded")
+
+
+async def _check_process_memory() -> None:
+    global _floor, _floor_threads, _peak_threads, _streak
+
+    fields = _status_fields()
+    anon = fields.get("RssAnon")
+    if anon is None:
+        # WARNING, every pass, on purpose. In this deployment the file is
+        # always there and always has this line -- it was read off the live
+        # container to write these constants -- so if this line ever appears
+        # in production, the line is itself the news. Letting the blanket
+        # `except` above catch it instead would print a traceback every
+        # fifteen minutes and read as a bug in this module.
+        logger.warning(
+            "No RssAnon in %s, so the memory canary is watching nothing",
+            RSS_STATUS_PATH,
+        )
+        return
+
+    # `RssAnon` and not `VmRSS`, and this is the substance of the signal.
+    #
+    # Everything in this process that can leak is anonymous: Python objects,
+    # asyncpg buffers, thread stacks, the image bytes on their way through.
+    # `VmRSS` adds `RssFile` on top -- the interpreter, libc, the Pillow
+    # shared objects, any mapped file -- which moves with page-cache pressure
+    # from work that has nothing to do with this process. That is measurable
+    # rather than theoretical: over twelve quiet minutes on the live container
+    # `RssAnon` held at exactly 99.1 MiB while `VmRSS` wandered from 129.3
+    # down to 123.1, six MiB of movement in the term that cannot leak. That
+    # file term is also the whole of the disagreement between `VmRSS` and what
+    # `docker stats` prints, since Docker subtracts the inactive file pages
+    # and `/proc` does not. Judging `VmRSS` means judging the leak plus a
+    # number that drifts on its own.
+    #
+    # The cgroup figure was the other candidate and is worse here for a
+    # reason particular to this application: uploads are written through the
+    # page cache, up to `MAX_UPLOAD_ARCHIVE_BYTES` at a time, so one team
+    # uploading a chapter moves `memory.current` by hundreds of reclaimable
+    # MiB that have nothing to do with anything.
+    reading = anon * 1024
+    resident = fields.get("VmRSS", 0) * 1024
+    # Recorded, never judged. It only goes up, so a single burst would pin it
+    # for the life of the process and this signal could fire exactly once.
+    # What it is worth is the sampling blind spot: it says whether a spike
+    # happened between two of these passes, which nothing else here can.
+    peak = fields.get("VmHWM", 0) * 1024
+    # This one is judged, and it is the change measurement 5 forced. Threads
+    # were written down here as a curiosity on the theory that memory tracked
+    # traffic; it does not. The identical 376-page round that cost 54 MiB on a
+    # cold process cost 1 MiB on a warm one, because what had changed in
+    # between was the thread high-water mark and not the reading. At an arena
+    # apiece, threads are the dominant term in this process's footprint -- 660
+    # of the 772 MiB it holds saturated -- so a signal that recorded them and
+    # judged only the total was judging the sum of a leak and a number it
+    # could have explained.
+    #
+    # A thread *leak* remains a separate failure mode wanting its own floor
+    # and its own argument. What is used here is a thread *count*, as an input
+    # to explaining this reading, and `RSS_HARD_LIMIT` is what stops a runaway
+    # count explaining an unbounded amount of it.
+    threads = fields.get("Threads", 0)
+    # The high-water mark and not the count now running, because the memory is
+    # retained on the mark: arenas belong to threads that have existed, not to
+    # threads that are busy. This also disarms the failure the instantaneous
+    # count would have: anyio's limiter is unused today, but one `def`
+    # endpoint or `StaticFiles` mount revives it, and its workers *do* expire
+    # on idle -- threads would fall while the reading stayed up, and a model
+    # reading the current count would call that a leak on the quietest pass of
+    # the day.
+    _peak_threads = max(_peak_threads, threads)
+
+    settled = time.monotonic() - _started >= RSS_WARMUP.total_seconds()
+    # The floor is the least this process has been seen holding since it
+    # settled. It follows a reading down at once -- good news is adopted on
+    # the pass that sees it, as it is for retired chapters -- and it only ever
+    # moves up through the adoption below.
+    #
+    # The thread count is taken with it, and the two are only ever written
+    # together, because the allowance below is counted from the floor and a
+    # floor paired with someone else's thread count would count some threads
+    # twice or not at all. Taking them together is sound here because both
+    # series only rise: the least reading and the least thread count occur at
+    # the same moment. And it fails safe -- a floor taken high, by a process
+    # that never saw a quiet hour, carries the high thread count with it, so
+    # the allowance is counted from further along and the guard is tighter.
+    # It says "I never saw this process quiet", which is the truth.
+    if settled and (_floor is None or reading < _floor):
+        _floor = reading
+        _floor_threads = threads
+    if _floor is None or _floor_threads is None:
+        allowance = 0
+        limit = RSS_HARD_LIMIT
+    else:
+        allowance = RSS_THREAD_COST * max(0, _peak_threads - _floor_threads)
+        limit = min(_floor + allowance + RSS_GROWTH_LIMIT, RSS_HARD_LIMIT)
+
+    # Every pass, including the quiet ones. There is no row for this signal,
+    # so a log nobody wrote is a signal nobody can check. Both terms of the
+    # limit are printed separately, because a limit given as one number leaves
+    # an operator unable to tell which of the two produced it -- and "the pool
+    # filled" and "something is leaking" want different people woken up.
+    logger.info(
+        "Memory: %s anonymous, %s resident, %s at its peak, %s threads "
+        "(%s at their most); floor %s at %s threads, allowed %s for threads "
+        "plus %s spare, limit %s%s",
+        _mib(reading), _mib(resident), _mib(peak), threads, _peak_threads,
+        _mib(_floor), "unknown" if _floor_threads is None else _floor_threads,
+        _mib(allowance), _mib(RSS_GROWTH_LIMIT),
+        _mib(limit), "" if settled else " (still settling)",
+    )
+
+    if reading <= limit:
+        if _streak >= PASSES_BEFORE_ALERTING:
+            logger.info("Memory is back inside the level this deployment needs")
+        _streak = 0
+        return
+
+    _streak += 1
+    if _floor is not None and reading <= RSS_HARD_LIMIT and _streak >= RSS_ADOPT_AFTER_PASSES:
+        logger.warning(
+            "The memory floor was raised to %s at %s threads after %s passes "
+            "without anyone saying why",
+            _mib(reading), _peak_threads, RSS_ADOPT_AFTER_PASSES,
+        )
+        # Both, always. An adopted floor that kept the old thread count would
+        # go on paying for threads the new floor already includes, and the
+        # allowance would silently widen by an arena for every thread taken
+        # before the adoption -- the one way this model can drift without
+        # anything looking wrong in the log.
+        _floor = reading
+        _floor_threads = _peak_threads
+        _streak = 0
+        return
+
+    if _streak < PASSES_BEFORE_ALERTING:
+        # Not because one high reading is a chapter being read -- measurement
+        # 5 showed the first reading after a ramp is a step and not a spike,
+        # and it would still be there on the second pass. Two running is the
+        # same rule every other signal here uses, and what it buys is a pass
+        # in which the thread term can catch up with a ramp that happened
+        # between two samples.
+        #
+        # It is also what stands in for the up-and-down threshold this was
+        # first drawn with. That one would have latched: glibc hands freed
+        # memory back to its per-thread arenas rather than to the kernel, so a
+        # process that has once reached a level does not come back down below
+        # it without restarting. That is measured rather than assumed -- four
+        # samples fifteen seconds apart after a saturating load read the same
+        # 772 MiB to the megabyte, and a sampler minutes later had it drifting
+        # up rather than down.
+        logger.info("Memory is above its limit; one more pass like this and it is an alert")
+        return
+
+    await telegram.send_alert(f"canary.{RSS_SIGNAL}", RSS_ALERT_TEXT)

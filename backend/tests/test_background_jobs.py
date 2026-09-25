@@ -63,6 +63,7 @@ def test_every_recurring_pass_is_registered():
         "name_key_drain",
         "source_chapter_sweep",
         "orphaned_release_check",
+        "process_memory_check",
     }
     assert all(job["trigger"] == "interval" for job in jobs.values())
 
@@ -77,6 +78,8 @@ def test_each_pass_repeats_at_its_own_interval():
     assert jobs["source_chapter_sweep"]["minutes"] == main.SWEEP_INTERVAL_MINUTES
     assert (jobs["orphaned_release_check"]["minutes"]
             == main.ORPHAN_CHECK_INTERVAL_MINUTES)
+    assert (jobs["process_memory_check"]["minutes"]
+            == main.MEMORY_CHECK_INTERVAL_MINUTES)
 
 
 def test_each_pass_calls_the_job_it_is_named_after():
@@ -88,6 +91,7 @@ def test_each_pass_calls_the_job_it_is_named_after():
     assert jobs["source_chapter_sweep"]["func"] is main.sweep_source_chapters_job
     assert (jobs["orphaned_release_check"]["func"]
             is main.check_orphaned_releases_job)
+    assert jobs["process_memory_check"]["func"] is main.check_process_memory_job
 
 
 def test_no_two_passes_start_at_the_same_moment():
@@ -274,3 +278,29 @@ async def test_a_send_in_flight_is_held_until_it_finishes(monkeypatch):
     # And released again once it is done, so a long-lived process does not
     # accumulate one entry per failure it ever reported.
     assert main._alert_tasks == set()
+
+
+@pytest.mark.asyncio
+async def test_the_memory_check_takes_no_lock_and_opens_no_session(monkeypatch):
+    """The one pass that can still report while the infrastructure is down.
+
+    Every other job here needs Redis, because `canary_store.write` reads
+    before it writes and that is only safe with one writer per signal. The
+    memory canary writes no row -- what it measures does not survive a restart
+    and so neither does its memory of it -- and this test is what keeps
+    somebody from quietly giving it a row, and with it a dependency on the
+    two things it is most useful for reporting about.
+    """
+
+    def unavailable(*args, **kwargs):
+        raise AssertionError("the memory check must not reach for this")
+
+    monkeypatch.setattr(main.redis_lock_manager, "lock", unavailable)
+    monkeypatch.setattr(main, "background_session", unavailable)
+    monkeypatch.setattr(main.canaries, "check_process_memory", _noop)
+
+    await main.check_process_memory_job()
+
+
+async def _noop():
+    return None

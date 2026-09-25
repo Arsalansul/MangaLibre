@@ -135,10 +135,22 @@ NAME_KEY_DRAIN_JOB_TIMEOUT_SECONDS = 10 * 60
 # alone: a genuine loss is spoken for within ninety minutes of starting, which
 # is well inside the window in which anyone decides to roll back.
 ORPHAN_CHECK_INTERVAL_MINUTES = 15
-# Seven minutes, into the gap the other five leave. They first run at +1, +2,
-# +3, +5 and +12, and a measurement that reads the whole releases table has no
+# Seven minutes, into a gap the others leave. They first run at +1, +2, +3, +4,
+# +5 and +12, and a measurement that reads the whole releases table has no
 # business starting in the same minute as a pass that is writing to it.
 ORPHAN_CHECK_FIRST_RUN_MINUTES = 7
+
+# Fifteen minutes, matching the orphan check, and for one reason only: eight
+# passes has to keep meaning two hours. `RSS_ADOPT_AFTER_PASSES` is counted in
+# passes, so the interval is what gives it a duration, and a second interval
+# here would mean the same constant meant two different lengths of patience in
+# the same module.
+MEMORY_CHECK_INTERVAL_MINUTES = 15
+# Four minutes, into the one gap left between +3 and +5. This job reads a file
+# in /proc and compares two integers -- it takes no lock, opens no session and
+# touches no network -- so the stagger buys nothing here except log lines that
+# can be read without being interleaved with a pass doing real work.
+MEMORY_CHECK_FIRST_RUN_MINUTES = 4
 
 
 async def sync_mwx_catalog_job() -> None:
@@ -314,6 +326,23 @@ async def drain_name_keys_job() -> None:
         )
 
 
+async def check_process_memory_job() -> None:
+    """Ask how much memory this process is holding, and whether that is news.
+
+    The only job here that takes no lock and opens no session, and both
+    absences are the design rather than an oversight. The lock exists
+    everywhere else because `canary_store.write` reads before it writes and
+    needs exactly one writer per signal; this signal writes no row, because
+    what it measures does not survive a restart and so neither should its
+    memory of it. Nothing to write means nothing to serialise.
+
+    What that buys is the property worth having in a canary: this one can
+    still report while Redis and PostgreSQL are the things in trouble. Every
+    other pass here goes quiet in exactly that case.
+    """
+    await canaries.check_process_memory()
+
+
 async def check_orphaned_releases_job() -> None:
     """Ask whether any chapter has gone away and not been replaced.
 
@@ -441,7 +470,7 @@ def report_job_trouble(event) -> None:
 
 
 def register_background_jobs(scheduler, *, now=None) -> None:
-    """Put the six recurring jobs on the scheduler.
+    """Put the seven recurring jobs on the scheduler.
 
     A function rather than a stretch of `lifespan`, because this is the only
     statement of what this deployment does on its own, and while it lived
@@ -452,7 +481,7 @@ def register_background_jobs(scheduler, *, now=None) -> None:
     `now` is an argument for the same reason. The first runs are staggered
     relative to a single instant -- the feed at +2 minutes, the sweep half an
     interval behind it at +12 -- and a test that has to guess what
-    `datetime.now` returned between six calls cannot check the stagger, which
+    `datetime.now` returned between seven calls cannot check the stagger, which
     is the only part of this that is a decision rather than a number.
     """
     now = now or datetime.now(timezone.utc)
@@ -498,6 +527,13 @@ def register_background_jobs(scheduler, *, now=None) -> None:
         id="orphaned_release_check",
         next_run_time=now + timedelta(minutes=ORPHAN_CHECK_FIRST_RUN_MINUTES),
     )
+    scheduler.add_job(
+        check_process_memory_job,
+        "interval",
+        minutes=MEMORY_CHECK_INTERVAL_MINUTES,
+        id="process_memory_check",
+        next_run_time=now + timedelta(minutes=MEMORY_CHECK_FIRST_RUN_MINUTES),
+    )
     # Registered here rather than in `lifespan` for the reason the jobs are:
     # this function is the one statement of what the deployment does on its
     # own, and a watch that lives somewhere else is a watch nothing reads back.
@@ -516,7 +552,14 @@ async def lifespan(app: FastAPI):
     # all queued behind those six, so the semaphores were measuring a queue
     # they did not control. Sized above MWX_IMAGE_CONCURRENCY (enforced in
     # Settings) so the semaphore is the real limit and the rest still runs.
-    # Starlette's own `def` endpoints use anyio's separate limiter, not this.
+    # Starlette's own `def` endpoints use anyio's separate limiter, not this
+    # -- and today nothing uses it, since every API endpoint is `async def`,
+    # so this pool is the whole of this process's thread ramp.
+    #
+    # That ramp is the dominant term in how much memory this process holds:
+    # about 14 MiB of glibc arena per worker, kept for the life of the
+    # process. `canaries.check_process_memory` knows this and prices it in;
+    # `BLOCKING_THREAD_POOL_SIZE` carries the numbers.
     blocking_pool = ThreadPoolExecutor(
         max_workers=settings.BLOCKING_THREAD_POOL_SIZE, thread_name_prefix="blocking"
     )

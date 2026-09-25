@@ -801,3 +801,492 @@ async def test_a_canary_that_cannot_measure_does_not_fail_the_job(alerts, monkey
 
     assert alerts == []
     assert "orphaned-release canary" in caplog.text
+
+
+# -- How much memory this process is holding ------------------------------
+#
+# The one signal that keeps nothing in the database, so the thing these tests
+# have to pin hardest is the judgement itself -- there is no row to read back
+# afterwards and check. What is pinned: that the first hour after a restart is
+# not evidence, that the floor is the least this process has been seen
+# holding, that the reading is the anonymous pages and not the mapped ones,
+# and that every way the reading can be missing ends in silence rather than in
+# a floor of zero.
+
+MIB = 1024 * 1024
+
+
+@pytest.fixture
+def status(monkeypatch, tmp_path):
+    """A status file this test writes, so there is no branch on the platform.
+
+    `RSS_STATUS_PATH` is a module constant read inside the function precisely
+    so this works: the suite exercises the same code production does, on any
+    operating system, including the paths where the file is missing or says
+    nothing we understand.
+    """
+    path = tmp_path / "status"
+    monkeypatch.setattr(canaries, "RSS_STATUS_PATH", str(path))
+    canaries.forget_readings()
+
+    def write(anon, *, resident=None, peak=None, threads=7):
+        resident = anon if resident is None else resident
+        peak = max(anon, resident) if peak is None else peak
+        path.write_text(
+            "Name:\tpython3.12\n"
+            f"Threads:\t{threads}\n"
+            f"VmHWM:\t{peak * 1024} kB\n"
+            f"VmRSS:\t{resident * 1024} kB\n"
+            f"RssAnon:\t{anon * 1024} kB\n"
+            f"RssFile:\t{29312} kB\n"
+        )
+
+    write.path = path
+    yield write
+    canaries.forget_readings()
+
+
+@pytest.fixture
+def settled(monkeypatch):
+    """Past the warm-up, which is where all but two of these tests live."""
+    monkeypatch.setattr(canaries, "RSS_WARMUP", timedelta(0))
+
+
+async def passes(write, *readings):
+    """One pass per reading, in order."""
+    for reading in readings:
+        write(reading)
+        await canaries.check_process_memory()
+
+
+@pytest.mark.asyncio
+async def test_a_reading_inside_the_warm_up_is_not_judged(alerts, status):
+    """The first hour after a restart is not a measurement of anything.
+
+    `drain_name_keys_job` first runs at +3 minutes and rebuilds every name key
+    on a boot that bumped the version. Judge that against a floor taken from
+    the reading before it and this signal fires on the deploys somebody is
+    actually watching.
+    """
+    await passes(status, 500, 500, 500, 500)
+
+    assert alerts == []
+    assert canaries._floor is None
+
+
+@pytest.mark.asyncio
+async def test_a_reading_inside_the_warm_up_is_still_judged_against_the_hard_limit(
+    alerts, status
+):
+    """Otherwise a process that dies before it settles is never judged at all.
+
+    A leak fast enough to crash the container every forty minutes would spend
+    its whole life inside the warm-up, and the warm-up would excuse it every
+    time.
+    """
+    await passes(status, 2000, 2000)
+
+    assert [key for key, _ in alerts] == [f"canary.{canaries.RSS_SIGNAL}"]
+    # Still no floor: the hard limit is judged without one, and a reading that
+    # large is not a level to start measuring from.
+    assert canaries._floor is None
+
+
+@pytest.mark.asyncio
+async def test_the_floor_is_taken_after_the_warm_up_and_not_before(
+    alerts, status, monkeypatch
+):
+    """A cold reading must never become the level we defend."""
+    await passes(status, 50)
+    assert canaries._floor is None
+
+    monkeypatch.setattr(canaries, "RSS_WARMUP", timedelta(0))
+    await passes(status, 300)
+
+    assert canaries._floor == 300 * MIB
+    assert alerts == []
+
+
+@pytest.mark.asyncio
+async def test_a_rise_speaks_on_the_second_pass_and_not_the_first(
+    alerts, status, settled
+):
+    """The rule every other signal here uses, for the same reason."""
+    await passes(status, 100, 400)
+    assert alerts == []
+
+    await passes(status, 400)
+    assert [key for key, _ in alerts] == [f"canary.{canaries.RSS_SIGNAL}"]
+
+
+@pytest.mark.asyncio
+async def test_a_burst_between_two_ordinary_readings_says_nothing(
+    alerts, status, settled
+):
+    """This is what stands in for the up-and-down threshold not built here.
+
+    The first draft of this signal had a second mechanism: alert above one
+    level, rearm only after dropping below a lower one. It would have latched
+    for ever, because glibc returns freed memory to its per-thread arenas
+    rather than to the kernel and a process that has once reached a level does
+    not come back under it without restarting. Two passes running does the
+    same job and is already proven on four other signals.
+    """
+    await passes(status, 100, 400, 100, 400)
+
+    assert alerts == []
+
+
+@pytest.mark.asyncio
+async def test_the_floor_follows_a_reading_down_and_never_up(status, settled):
+    """The least this process has been seen holding, not the first reading.
+
+    Good news is adopted on the pass that sees it, as it is for retired
+    chapters. Bad news moves the floor only through adoption, below.
+    """
+    await passes(status, 100)
+    assert canaries._floor == 100 * MIB
+
+    await passes(status, 80)
+    assert canaries._floor == 80 * MIB
+
+    # Inside 80 + 192, so this is weather and the floor is not touched.
+    await passes(status, 150)
+    assert canaries._floor == 80 * MIB
+
+
+@pytest.mark.asyncio
+async def test_a_level_that_rose_and_stayed_is_eventually_adopted(
+    alerts, status, settled, caplog
+):
+    """An alert that cannot be turned off is one that gets the channel muted.
+
+    The same bargain as `ORPHAN_ADOPT_AFTER_PASSES`: a level nobody has
+    explained in two hours is the level we live with, adopted loudly enough to
+    leave a trace. A leak that is still growing says so again two passes later.
+    """
+    await passes(status, 100)
+    with caplog.at_level("WARNING"):
+        await passes(status, *[400] * canaries.RSS_ADOPT_AFTER_PASSES)
+
+    assert alerts, "it should have spoken before it gave up"
+    assert "floor was raised" in caplog.text
+    assert canaries._floor == 400 * MIB
+
+    spoken = len(alerts)
+    await passes(status, 400, 400)
+    assert len(alerts) == spoken, "the adopted level is the level we live with"
+
+
+@pytest.mark.asyncio
+async def test_the_reading_is_the_anonymous_pages_and_not_the_mapped_file_pages(
+    alerts, status, settled
+):
+    """`VmRSS` carries a term that drifts on its own.
+
+    `RssFile` is the interpreter, libc and the Pillow shared objects, and it
+    moves with page-cache pressure from work this process did not do. It is
+    also the whole of the disagreement between `VmRSS` and what `docker stats`
+    prints. Nothing in this process can leak into it.
+    """
+    status(100, resident=2000)
+    await canaries.check_process_memory()
+    status(100, resident=2000)
+    await canaries.check_process_memory()
+
+    assert alerts == []
+    assert canaries._floor == 100 * MIB
+
+
+@pytest.mark.asyncio
+async def test_the_text_names_the_condition_and_carries_no_numbers(
+    alerts, status, settled
+):
+    """Every pass reads a different number, so the text cannot carry one.
+
+    `send_alert` knows it has already reported a condition by the text being
+    identical. A byte count changes on every single pass by construction --
+    this is a stronger constraint here than anywhere else in the module.
+    """
+    await passes(status, 100, 400, 401, 402, 403)
+
+    said = {text for _, text in alerts}
+    assert len(said) == 1, said
+    text = said.pop()
+    assert not any(character.isdigit() for character in text), text
+
+
+@pytest.mark.asyncio
+async def test_the_numbers_go_to_the_log_because_there_is_no_row_to_read(
+    alerts, status, settled, caplog
+):
+    """This log line is the entire diagnostic surface for this signal.
+
+    There is no `canary_snapshots` row to look at, so a quiet pass that wrote
+    nothing would leave no way to tell a healthy process from a canary that
+    has silently stopped running.
+    """
+    with caplog.at_level("INFO"):
+        status(100, resident=130, peak=140, threads=11)
+        await canaries.check_process_memory()
+
+    assert "100 MiB anonymous" in caplog.text
+    assert "130 MiB resident" in caplog.text
+    assert "140 MiB at its peak" in caplog.text
+    assert "11 threads" in caplog.text
+    assert alerts == []
+
+
+@pytest.mark.asyncio
+async def test_the_memory_canary_needs_no_database(alerts, status, settled):
+    """The signature is the decision.
+
+    No session means no Redis lock, which means this is the one canary that
+    can still report while Redis and PostgreSQL are the things in trouble.
+    Nothing may quietly add a row back and take that away.
+    """
+    await passes(status, 100, 400, 400)
+    assert alerts, "the judgement still happened"
+
+    sessions = await a_database()
+    async with sessions() as db:
+        assert await canary_store.read(db, canaries.RSS_SIGNAL) is None
+
+
+@pytest.mark.asyncio
+async def test_a_status_file_that_is_not_there_is_reported_and_does_not_raise(
+    alerts, status, settled, caplog
+):
+    """Not silently silent. In this deployment the file is always there."""
+    with caplog.at_level("WARNING"):
+        await canaries.check_process_memory()
+
+    assert alerts == []
+    assert canaries._floor is None
+    assert "watching nothing" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_status_file_without_the_field_is_not_a_reading_of_zero(
+    alerts, status, settled, caplog
+):
+    """The nastiest bug available to this parser.
+
+    A missing `RssAnon` read as zero becomes a floor of zero, and then every
+    reading for the rest of the process's life is a rise of its whole size.
+    """
+    status.path.write_text("Name:\tpython3.12\nThreads:\t7\nVmRSS:\t148212 kB\n")
+    with caplog.at_level("WARNING"):
+        await canaries.check_process_memory()
+        await canaries.check_process_memory()
+
+    assert alerts == []
+    assert canaries._floor is None
+    assert "watching nothing" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_restart_starts_the_judgement_over(status, settled):
+    """The per-process lifetime is the decision, not an accident of storage.
+
+    A floor carried across a restart is a number about a process that no
+    longer exists, and the cold process underneath it would adopt its own
+    startup reading and then alert on its way up to normal.
+    """
+    await passes(status, 100)
+    assert canaries._floor == 100 * MIB
+
+    canaries.forget_readings()
+
+    assert canaries._floor is None
+    assert canaries._streak == 0
+
+
+@pytest.mark.asyncio
+async def test_the_memory_canary_never_fails_the_job(
+    alerts, status, monkeypatch, caplog
+):
+    """A canary that takes the process down has become the outage."""
+
+    def boom():
+        raise RuntimeError("no")
+
+    monkeypatch.setattr(canaries, "_status_fields", boom)
+    with caplog.at_level("ERROR"):
+        await canaries.check_process_memory()
+
+    assert alerts == []
+    assert "memory canary" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_hard_limit_still_applies_once_the_floor_has_grown(
+    alerts, status, settled
+):
+    """Adoption must not be able to raise the guard past the hard limit.
+
+    A floor of 950 MiB plus the growth allowance is 1142 MiB, which would put
+    a reading of 1100 MiB inside the accepted level -- above the one number in
+    this module that is wrong whatever the floor says.
+    """
+    await passes(status, 950, 1100, 1100)
+
+    assert [key for key, _ in alerts] == [f"canary.{canaries.RSS_SIGNAL}"]
+
+
+@pytest.mark.asyncio
+async def test_a_level_above_the_hard_limit_is_never_adopted(
+    alerts, status, settled, caplog
+):
+    """A dead end on purpose.
+
+    Everywhere else, eight passes nobody explained means the level is the one
+    we live with. Above the hard limit that bargain is off: the canary must
+    not quietly agree with a process that is holding a gigabyte, and the way
+    out is a person looking at the constant rather than the alert stopping.
+    """
+    await passes(status, 950)
+    with caplog.at_level("WARNING"):
+        await passes(status, *[1100] * (canaries.RSS_ADOPT_AFTER_PASSES + 3))
+
+    assert "floor was raised" not in caplog.text
+    assert canaries._floor == 950 * MIB
+
+
+async def passes_at(write, *readings):
+    """One pass per `(anonymous MiB, thread count)` pair, in order."""
+    for reading, threads in readings:
+        write(reading, threads=threads)
+        await canaries.check_process_memory()
+
+
+@pytest.mark.asyncio
+async def test_the_measured_ramp_to_a_full_pool_is_not_an_alert(
+    alerts, status, settled
+):
+    """Measurement 5, written down so that it cannot be un-learned.
+
+    These are the readings taken off the live container while 64 chapters
+    spread over all sixteen registered sources were read at once and the
+    ordinary scheduled passes ran alongside. The process went from 112 MiB at
+    7 threads to 772 MiB at 54 -- the end of the blocking pool -- and stayed
+    there. Every one of those points is a healthy process doing what this
+    deployment is configured to let it do.
+
+    This is the test that pins `RSS_THREAD_COST`. Without it, nothing here
+    would notice someone folding the thread allowance back into
+    `RSS_GROWTH_LIMIT`, which is the shape this signal was first written with
+    and which alerts on every one of these readings.
+    """
+    await passes_at(
+        status,
+        (112, 7), (146, 20), (164, 24), (167, 25), (386, 27), (389, 30),
+        (458, 32), (478, 33), (525, 40), (562, 41), (588, 42), (604, 45),
+        (637, 50), (648, 53), (772, 54),
+    )
+
+    assert alerts == []
+    assert canaries._floor == 112 * MIB
+    assert canaries._floor_threads == 7
+
+
+@pytest.mark.asyncio
+async def test_the_same_rise_without_the_threads_to_explain_it_is_an_alert(
+    alerts, status, settled
+):
+    """The other half of the test above, and the reason it proves anything.
+
+    The same 112 MiB to 772 MiB climb, with the thread count never moving. No
+    pool filled, so nothing paid for those bytes, so something is holding them
+    that should not be. If this passed silently the thread term would not be a
+    term -- it would be a blanket.
+    """
+    await passes(status, 112, 772, 772)
+
+    assert [key for key, _ in alerts] == [f"canary.{canaries.RSS_SIGNAL}"]
+
+
+@pytest.mark.asyncio
+async def test_the_thread_allowance_cannot_buy_past_the_hard_limit(
+    alerts, status, settled
+):
+    """What makes a growing allowance safe to have at all.
+
+    A term that grows with threads is a term a thread leak can spend. Two
+    hundred threads would buy three gigabytes of tolerance if nothing stopped
+    it, and then a memory leak alongside a thread leak -- the likely pairing,
+    since each thread costs an arena -- would be the one case this signal
+    never reported.
+    """
+    await passes_at(status, (112, 7), (1100, 200), (1100, 200))
+
+    assert [key for key, _ in alerts] == [f"canary.{canaries.RSS_SIGNAL}"]
+
+
+@pytest.mark.asyncio
+async def test_the_allowance_follows_the_threads_ever_taken_not_those_running(
+    alerts, status, settled
+):
+    """Memory is retained on the high-water mark, so the allowance must be too.
+
+    An arena belongs to a thread that has existed, not to one that is busy.
+    Judging the instantaneous count would also be three lines from a false
+    alert: one `def` endpoint revives anyio's limiter, whose workers do expire
+    on idle, and the reading would stay up while the count fell away beneath
+    it -- an alert on the quietest pass of the day.
+    """
+    await passes_at(status, (112, 7), (772, 54), (772, 7), (772, 7))
+
+    assert alerts == []
+    assert canaries._peak_threads == 54
+
+
+@pytest.mark.asyncio
+async def test_the_log_says_which_of_the_two_terms_produced_the_limit(
+    alerts, status, settled, caplog
+):
+    """One number for the limit would leave an operator unable to act on it.
+
+    "The pool filled" and "something is leaking" arrive at the same limit by
+    different routes and want different people woken up, so both terms are
+    printed and the floor carries the thread count it was paired with.
+    """
+    await passes_at(status, (112, 7))
+    with caplog.at_level("INFO"):
+        await passes_at(status, (386, 27))
+
+    assert "112 MiB at 7 threads" in caplog.text
+    assert "allowed 320 MiB for threads" in caplog.text
+    assert "plus 192 MiB spare" in caplog.text
+    assert "27 threads (27 at their most)" in caplog.text
+    assert alerts == []
+
+
+@pytest.mark.asyncio
+async def test_an_adopted_floor_is_re_paired_with_the_threads_it_was_taken_at(
+    alerts, status, settled
+):
+    """The one way this model can drift without anything looking wrong.
+
+    When a level nobody explained is finally adopted, the thread count has to
+    be adopted with it. Keep the old one and the allowance goes on paying for
+    threads the new floor already contains -- every arena counted twice, the
+    guard quietly widening by hundreds of MiB, and a log line that reads
+    exactly as it should throughout.
+
+    Here: a floor of 100 MiB at 7 threads, then 550 MiB at 20 threads held
+    until it is adopted -- reported along the way, as an unexplained level is
+    meant to be, which is why what follows counts alerts rather than listing
+    them. Afterwards 800 MiB at that same 20 threads is 58 MiB past what the
+    new floor allows and must speak again. Double-count the thirteen threads
+    and it is 150 MiB inside the limit and says nothing at all.
+    """
+    await passes_at(status, (100, 7))
+    await passes_at(status, *[(550, 20)] * canaries.RSS_ADOPT_AFTER_PASSES)
+
+    assert canaries._floor == 550 * MIB
+    assert canaries._floor_threads == 20, "the pair was written apart"
+    settled_alerts = len(alerts)
+
+    await passes_at(status, (800, 20), (800, 20))
+    assert len(alerts) > settled_alerts, "the doubled allowance swallowed it"

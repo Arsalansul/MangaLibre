@@ -116,6 +116,16 @@ class Settings(BaseSettings):
     # semaphore above was measuring a queue it did not control. Must stay
     # comfortably above MWX_IMAGE_CONCURRENCY: source HTML fetches and chapter
     # uploads share this pool, and at parity a busy reader starves both.
+    #
+    # Its price is memory, measured: each worker this pool ever starts adds
+    # roughly a glibc arena -- about 14 MiB -- to the process's anonymous
+    # footprint permanently, because arenas are freed to the thread and not to
+    # the kernel. Saturated, that is 772 MiB against 112 MiB idle. Raising
+    # this number raises that ceiling in step, and `RSS_HARD_LIMIT` in
+    # `services/canaries.py` is the constant that has to be read first: above
+    # about 52 threads the memory canary's thread allowance clamps and stops
+    # explaining the growth. Lowering it is not the way to reclaim the memory
+    # -- capping the arenas is, and it costs no queueing.
     BLOCKING_THREAD_POOL_SIZE: int = 48
     # MangaDex had no ceiling of any kind: only a retry with backoff once the
     # API had already answered 429. Every background pass that touches it asks
