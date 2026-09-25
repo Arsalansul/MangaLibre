@@ -1,8 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import functools
+import logging
 from dataclasses import dataclass, field
-from typing import Protocol, runtime_checkable
+from typing import Any, Callable, Protocol, TypeVar, runtime_checkable
+
+logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +44,69 @@ class SourceLimits:
     @classmethod
     def create(cls, *, html: int, image: int) -> "SourceLimits":
         return cls(asyncio.Semaphore(html), asyncio.Semaphore(image))
+
+
+def _release_when_the_thread_ends(
+    slot: asyncio.Semaphore,
+) -> Callable[[asyncio.Future], None]:
+    """Give the slot back when the worker stops, not when the caller gives up.
+
+    Retrieving the exception is not bookkeeping: nobody awaits this future once
+    the caller has timed out, and an unretrieved one is reported by the loop's
+    exception handler as an error with no request behind it.
+    """
+
+    def released(future: asyncio.Future) -> None:
+        if not future.cancelled():
+            exc = future.exception()
+            if exc is not None:
+                logger.debug("Blocking call finished after its caller left: %r", exc)
+        slot.release()
+
+    return released
+
+
+async def run_blocking(
+    fn: Callable[..., T],
+    /,
+    *args: Any,
+    slot: asyncio.Semaphore,
+    timeout: float | None = None,
+    **kwargs: Any,
+) -> T:
+    """`asyncio.to_thread` under a slot the thread holds, not the caller.
+
+    A thread cannot be cancelled. `async with slot:` around `await to_thread(...)`
+    therefore hands the slot back the moment the caller is cancelled -- a
+    `wait_for` above it, or a reader closing the tab -- while the thread keeps
+    the socket open for as long as its own timeouts allow. The ceiling then
+    counts coroutines while the source counts connections, so a source that has
+    stopped answering gets a fresh thread from every caller that gives up on the
+    last one, and the 48-worker pool that also serves `storage` writes and every
+    other source fills with work nobody is waiting for.
+
+    Shielding is what separates the two: the caller's `timeout` cancels the
+    shield, the future runs on, and the callback returns the slot when the
+    thread really ends. Slower for one caller, bounded for the process.
+
+    `slot` and `timeout` are keyword-only, so a callee may not name them.
+    """
+    await slot.acquire()
+    try:
+        # `to_thread` copies the context and this has to match it: without the
+        # copy a contextvar set in a worker outlives the job in that thread and
+        # is read by the next, unrelated one.
+        context = contextvars.copy_context()
+        future = asyncio.get_running_loop().run_in_executor(
+            None, functools.partial(context.run, fn, *args, **kwargs)
+        )
+        # Registered before anything can await it, so there is no window where
+        # the future is already done and nothing is going to release the slot.
+        future.add_done_callback(_release_when_the_thread_ends(slot))
+    except BaseException:
+        slot.release()
+        raise
+    return await asyncio.wait_for(asyncio.shield(future), timeout)
 
 
 @dataclass(frozen=True, slots=True)

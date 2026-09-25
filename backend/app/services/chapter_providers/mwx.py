@@ -14,7 +14,10 @@ import httpx
 from jose import jwt
 
 from app.core.config import get_settings
-from app.services.chapter_providers.base import CatalogMetadata, ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter, SourceLimits, SourceTitleCandidate
+from app.services.chapter_providers.base import (
+    CatalogMetadata, ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter,
+    SourceLimits, SourceTitleCandidate, run_blocking,
+)
 from app.services.mwx_transport import (
     HostAllowList, SourceImageClient, fetch_public, fetch_public_async, normalize_public_url,
     source_headers,
@@ -410,11 +413,10 @@ class MwxChapterProvider:
             engine.close()
 
     async def get_metadata(self, url, *, include_chapters=True):
-        async with self.limits.html_slots:
-            return await asyncio.wait_for(
-                asyncio.to_thread(self._run, "manga", url, include_chapters=include_chapters),
-                timeout=MWX_OPERATION_TIMEOUT_SECONDS,
-            )
+        return await run_blocking(
+            self._run, "manga", url, include_chapters=include_chapters,
+            slot=self.limits.html_slots, timeout=MWX_OPERATION_TIMEOUT_SECONDS,
+        )
 
     async def catalog_metadata(self, source_title_id, *, fallback_title=None):
         # Imported here and not at module scope because `mwx_metadata` imports
@@ -446,11 +448,10 @@ class MwxChapterProvider:
             engine.close()
 
     async def get_rating(self, url):
-        async with self.limits.html_slots:
-            return await asyncio.wait_for(
-                asyncio.to_thread(self._rating, url),
-                timeout=MWX_OPERATION_TIMEOUT_SECONDS,
-            )
+        return await run_blocking(
+            self._rating, url,
+            slot=self.limits.html_slots, timeout=MWX_OPERATION_TIMEOUT_SECONDS,
+        )
 
     def _catalog(self, max_pages, start_page):
         engine = MwxEngine(self.parser, hosts=self.html_hosts)
@@ -460,8 +461,11 @@ class MwxChapterProvider:
             engine.close()
 
     async def get_catalog(self, max_pages=1, start_page=1):
-        async with self.limits.html_slots:
-            return await asyncio.to_thread(self._catalog, max_pages, start_page)
+        # No timeout of its own: mwx_catalog bounds this at 90s, and a second
+        # ceiling here would only decide which of the two reports the failure.
+        return await run_blocking(
+            self._catalog, max_pages, start_page, slot=self.limits.html_slots
+        )
 
     @property
     def supports_title_search(self):
@@ -476,8 +480,8 @@ class MwxChapterProvider:
     async def search_titles(self, query: str, *, page: int = 1):
         if not self.supports_title_search:
             raise ParserError(f"{self.name}: поиск тайтлов не поддерживается")
-        async with self.limits.html_slots:
-            rows = await asyncio.to_thread(self._search, query)
+        # Bounded by api/search.py at 12s; see get_catalog.
+        rows = await run_blocking(self._search, query, slot=self.limits.html_slots)
         return tuple(SourceTitleCandidate(
             source_id=item["link"], title=plain(item["title"]), cover_url=item.get("cover") or None,
         ) for item in rows)
@@ -620,8 +624,10 @@ class MwxChapterProvider:
         return ChapterBatch(items[offset:offset + limit], len(items))
 
     async def get_pages(self, source_chapter_id):
-        async with self.limits.html_slots:
-            pages = await asyncio.to_thread(self._run, "chapter", source_chapter_id)
+        # Bounded by catalog.get_source_release_pages at 12s; see get_catalog.
+        pages = await run_blocking(
+            self._run, "chapter", source_chapter_id, slot=self.limits.html_slots
+        )
         return ChapterPages(source_chapter_id, tuple(self.image_url(url, source_chapter_id) for url in pages))
 
     def image_url(self, url, chapter_url):

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import threading
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -692,6 +693,95 @@ def token_for(provider, url, chapter):
 # module: asyncio.Semaphore binds to a loop lazily and only once contended,
 # which is exactly what these tests do, so a contended module global would bind
 # to this test's function-scoped loop and poison every async test after it.
+
+# Every test below blocks a pool worker deliberately, which nothing else in the
+# suite does. Its threading.Event has to be set on every path out, including a
+# failing assert: the runner closes each loop with `shutdown_default_executor`,
+# and one worker still waiting holds the whole suite for THREAD_JOIN_TIMEOUT --
+# five minutes. Hence the `finally` in each of them.
+
+CHAPTER_URL = "https://read.yagami.me/chapter"
+
+
+def _blocking_run(release: threading.Event, entered: list, lock: threading.Lock):
+    """Stands in for `_run`: synchronous, and it runs off the loop."""
+
+    def run(*args, **kwargs):
+        with lock:
+            entered.append(1)
+        release.wait(5)
+        return []
+
+    return run
+
+
+@pytest.mark.asyncio
+async def test_a_slot_is_not_returned_while_its_thread_still_runs(monkeypatch):
+    """The whole point: a caller giving up does not make the source free.
+
+    `asyncio.to_thread` cannot be cancelled, so the `wait_for` below ends the
+    coroutine and nothing else. If the slot went back with it, the next reader
+    would open a second connection to a source that has not answered the first.
+    """
+    provider = MwxChapterProvider(SPEC)
+    provider.limits = SourceLimits.create(html=1, image=1)
+    release, entered, lock = threading.Event(), [], threading.Lock()
+    monkeypatch.setattr(provider, "_run", _blocking_run(release, entered, lock))
+    try:
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(provider.get_pages(CHAPTER_URL), 0.3)
+        second = asyncio.create_task(provider.get_pages(CHAPTER_URL))
+        await asyncio.sleep(0.3)
+        with lock:
+            assert entered == [1]
+        assert not second.done()
+        release.set()
+        assert (await asyncio.wait_for(second, 5)).pages == ()
+    finally:
+        release.set()
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_source_cannot_fill_the_thread_pool(monkeypatch):
+    """Readers arriving one after another must not each add a worker.
+
+    Sequential on purpose. Ten simultaneous callers all time out at the same
+    instant and none of them gets to reuse a freed slot, so the arrival pattern
+    that actually costs anything is this one: somebody gives up, somebody else
+    arrives, and the source is handed a fresh thread every time.
+    """
+    provider = MwxChapterProvider(SPEC)
+    provider.limits = SourceLimits.create(html=2, image=1)
+    release, entered, lock = threading.Event(), [], threading.Lock()
+    monkeypatch.setattr(provider, "_run", _blocking_run(release, entered, lock))
+    try:
+        for _ in range(10):
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(provider.get_pages(CHAPTER_URL), 0.05)
+        with lock:
+            assert len(entered) == 2
+    finally:
+        release.set()
+
+
+@pytest.mark.asyncio
+async def test_the_slot_comes_back_after_success_and_after_failure(monkeypatch):
+    """A release that only happens on one path is a source that stops for good."""
+    provider = MwxChapterProvider(SPEC)
+    provider.limits = SourceLimits.create(html=1, image=1)
+    monkeypatch.setattr(provider, "_run", lambda *args, **kwargs: [])
+    for _ in range(3):
+        assert (await asyncio.wait_for(provider.get_pages(CHAPTER_URL), 5)).pages == ()
+
+    def failing(*args, **kwargs):
+        raise ParserError("source is unreadable")
+
+    monkeypatch.setattr(provider, "_run", failing)
+    with pytest.raises(ParserError):
+        await asyncio.wait_for(provider.get_pages(CHAPTER_URL), 5)
+
+    monkeypatch.setattr(provider, "_run", lambda *args, **kwargs: [])
+    assert (await asyncio.wait_for(provider.get_pages(CHAPTER_URL), 5)).pages == ()
 
 
 @pytest.mark.asyncio
