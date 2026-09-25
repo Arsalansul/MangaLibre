@@ -68,6 +68,32 @@ _alerts_said: dict[str, tuple[str, float]] = {}
 # cannot be mistaken for the alert channel going down.
 _alert_delivery_failed_at: float | None = None
 
+# How long one refusal stands as evidence that the channel is down.
+#
+# Without this the mark is permanent in practice, and the reason is that a
+# healthy deployment says nothing. Only a fault produces an alert, so after one
+# 500 from `api.telegram.org` the next request this process makes is the daily
+# digest -- and `heartbeat.check` would withhold its ping for the whole of the
+# intervening day. A momentary network blip would read, to an external switch,
+# as a site that had been down since breakfast.
+#
+# Thirty minutes. Above one heartbeat interval by a wide margin, so a real
+# outage is withheld for long enough to be seen rather than blinking past
+# between two ticks; and far below the twenty-four hours to the next digest,
+# which is the gap that made the old behaviour indefensible. While an outage
+# lasts, every alert that fails pushes the mark forward, so it only lapses
+# once nothing has tried and failed for half an hour.
+#
+# What this deliberately does not do is prove the channel came back. Nothing
+# here re-tests it -- a healthy system has no reason to speak -- so after the
+# window the ping resumes on the absence of evidence rather than on evidence
+# of health, and a channel that is still down is caught by the next digest.
+# The honest alternative is an active `getMe` probe on each heartbeat tick;
+# that is a network call in a path whose whole point is to be cheap and
+# silent, and it verifies the token rather than the chat, so it is a separate
+# decision and not a line in this constant.
+DELIVERY_FAILURE_TTL_SECONDS = 30 * 60
+
 
 def redact(text: str) -> str:
     """Take the bot token out of anything on its way to the log.
@@ -232,14 +258,18 @@ def forget_alerts() -> None:
 
 
 def delivery_is_failing() -> bool:
-    """Whether the last thing this channel actually attempted was refused.
+    """Whether this channel refused something recently enough to still count.
 
     A function rather than the variable, because the heartbeat is in another
     module and the one thing worse than a global is a global read from across
-    a module boundary -- the accessor is what lets this become a timestamp
-    comparison later without touching the caller.
+    a module boundary. That indirection is what lets this be the timestamp
+    comparison it now is, with no caller changed.
+
+    Recently, and not ever: see `DELIVERY_FAILURE_TTL_SECONDS`.
     """
-    return _alert_delivery_failed_at is not None
+    if _alert_delivery_failed_at is None:
+        return False
+    return monotonic() - _alert_delivery_failed_at < DELIVERY_FAILURE_TTL_SECONDS
 
 
 async def send_alert(key: str, text: str) -> Alert:

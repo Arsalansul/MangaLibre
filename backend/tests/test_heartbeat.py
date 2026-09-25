@@ -19,6 +19,8 @@ import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 
+from time import monotonic
+
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -250,15 +252,42 @@ async def test_a_clock_that_cannot_be_read_is_not_evidence_of_health(settled, ob
 async def test_a_channel_that_refused_its_last_message_withholds_the_ping(
     settled, monkeypatch
 ):
-    """Every pass can be perfect and this deployment still unable to say so."""
+    """Every pass can be perfect and this deployment still unable to say so.
+
+    The mark has to be a recent one. It is a `monotonic()` reading, and since
+    that failure now expires, a refusal far enough in the past is no longer
+    evidence of anything -- which is the second half of this test.
+    """
     sessions = await a_database()
     await a_healthy_deployment(sessions)
-    monkeypatch.setattr(telegram, "_alert_delivery_failed_at", 1.0)
+    monkeypatch.setattr(telegram, "_alert_delivery_failed_at", monotonic())
     async with sessions() as db:
         reasons = await heartbeat.check(db)
 
     assert len(reasons) == 1
     assert "alert channel" in reasons[0]
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_long_past_does_not_hold_the_ping_for_the_rest_of_the_day(
+    settled, monkeypatch
+):
+    """The other half, and the one that used to be wrong.
+
+    A healthy deployment sends nothing, so nothing clears the mark, so a
+    single 500 from Telegram's edge withheld the ping until the next daily
+    digest -- up to twenty-four hours of an external switch reporting a site
+    that was never down. Stale evidence is not evidence.
+    """
+    sessions = await a_database()
+    await a_healthy_deployment(sessions)
+    monkeypatch.setattr(
+        telegram,
+        "_alert_delivery_failed_at",
+        monotonic() - telegram.DELIVERY_FAILURE_TTL_SECONDS - 1,
+    )
+    async with sessions() as db:
+        assert await heartbeat.check(db) == []
 
 
 @pytest.mark.asyncio

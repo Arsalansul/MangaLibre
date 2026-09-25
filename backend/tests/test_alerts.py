@@ -343,3 +343,74 @@ async def test_a_bug_report_telegram_refused_is_not_the_alert_channel_going_down
 
     assert await telegram.send_bug_report("a reader's report") is False
     assert telegram.delivery_is_failing() is False
+
+
+@pytest.mark.asyncio
+async def test_one_refusal_does_not_stand_as_evidence_for_the_rest_of_the_day(
+    monkeypatch, telegram_transport
+):
+    """The flaw a permanent mark hides: a healthy deployment never speaks.
+
+    Only a fault produces an alert, so the next request after a refused one is
+    the daily digest -- and until then `heartbeat.check` would withhold its
+    ping. One 500 from Telegram's edge would read, to an external switch, as a
+    site that had been down since breakfast.
+    """
+    monkeypatch.setattr(telegram, "get_settings", _configured)
+    telegram_transport(lambda request: httpx.Response(500, text="edge said no"))
+    clock = [1000.0]
+    monkeypatch.setattr(telegram, "monotonic", lambda: clock[0])
+
+    assert await telegram.send_alert("canary.example", "nobody heard this") is Alert.FAILED
+    assert telegram.delivery_is_failing() is True
+
+    # Still inside the window: the outage may well be going on.
+    clock[0] += telegram.DELIVERY_FAILURE_TTL_SECONDS - 1
+    assert telegram.delivery_is_failing() is True
+
+    clock[0] += 2
+    assert telegram.delivery_is_failing() is False
+
+
+@pytest.mark.asyncio
+async def test_a_second_refusal_pushes_the_window_forward(
+    monkeypatch, telegram_transport
+):
+    """An outage that lasts keeps the mark alive on its own.
+
+    The window lapses only when nothing has tried and failed for its whole
+    length, so a channel that is genuinely down and being spoken to stays
+    flagged for as long as that is true.
+    """
+    monkeypatch.setattr(telegram, "get_settings", _configured)
+    telegram_transport(lambda request: httpx.Response(500, text="still no"))
+    clock = [1000.0]
+    monkeypatch.setattr(telegram, "monotonic", lambda: clock[0])
+
+    assert await telegram.send_alert("canary.one", "first") is Alert.FAILED
+
+    clock[0] += telegram.DELIVERY_FAILURE_TTL_SECONDS - 60
+    assert await telegram.send_alert("canary.two", "second") is Alert.FAILED
+
+    # Past the first mark's expiry, well inside the second's.
+    clock[0] += 120
+    assert telegram.delivery_is_failing() is True
+
+
+@pytest.mark.asyncio
+async def test_a_message_that_got_through_clears_the_mark_without_waiting(
+    monkeypatch, telegram_transport
+):
+    """Evidence of health beats the expiry, which is only absence of evidence."""
+    monkeypatch.setattr(telegram, "get_settings", _configured)
+    answers = iter([httpx.Response(500, text="no"), httpx.Response(200, json={"ok": True})])
+    telegram_transport(lambda request: next(answers))
+    clock = [1000.0]
+    monkeypatch.setattr(telegram, "monotonic", lambda: clock[0])
+
+    assert await telegram.send_alert("canary.one", "lost") is Alert.FAILED
+    assert telegram.delivery_is_failing() is True
+
+    clock[0] += 5
+    assert await telegram.send_notice("the digest") is Alert.SENT
+    assert telegram.delivery_is_failing() is False
