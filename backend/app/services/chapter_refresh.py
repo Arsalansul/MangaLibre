@@ -36,6 +36,7 @@ from app.database.session import background_session
 from app.models.models import SourceTitleMapping
 from app.services.chapter_listing import registered_provider
 from app.services.redis_lock import redis_lock_manager
+from app.services.source_failures import SourceFailure, classify
 from app.services.source_sweep import NEVER_SWEPT
 from app.services.sync_service import SyncService
 from app.services.telegram import build_message, send_bug_report
@@ -229,6 +230,9 @@ async def _refresh_one(
                 await db.rollback()
                 # The MWX engine wraps HTTP/network failures in ParserError.
                 # Those are transient; malformed or ambiguous source data is not.
+                # Deliberately not `classify`, which reads the wrapped status:
+                # parking here sends a person a bug report, so this path stays
+                # more cautious about our own parser than about plain HTTP.
                 if not isinstance(
                     exc.__cause__, (urllib.error.HTTPError, urllib.error.URLError)
                 ):
@@ -244,7 +248,7 @@ async def _refresh_one(
                 # usually means the source contract changed. Retrying it every
                 # minute only hammers the site. Timeouts and rate limiting
                 # remain transient.
-                if 400 <= status < 500 and status not in {408, 425, 429}:
+                if classify(exc) in (SourceFailure.MISSING, SourceFailure.REFUSED):
                     terminal = exc
                 logger.warning(
                     "Chapter refresh HTTP failure for title_id=%s source=%s "

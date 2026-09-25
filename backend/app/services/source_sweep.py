@@ -25,6 +25,9 @@ from sqlalchemy import select, update
 
 from app.core.config import get_settings
 from app.models.models import SourceTitleMapping
+from app.services.source_failures import (
+    SourceFailure, blames_the_source, classify,
+)
 from app.services.chapter_providers import chapter_provider_registry
 
 logger = logging.getLogger(__name__)
@@ -137,11 +140,21 @@ async def record_failure(db, mapping_id: int, now=None) -> None:
     await db.commit()
 
 
-# Consecutive failures after which a source is left alone until the next tick.
-# The same number and the same reasoning as `source_feeds`, spelled again
-# rather than imported: a site that has failed three titles in a row is down
+# Consecutive failures we cannot pin on the site after which a source is left
+# alone until the next tick. The same number as `source_feeds`, spelled again
+# rather than imported: three titles failing in a row is a site that is down
 # rather than unlucky, and the two passes are free to disagree about it later.
+# Unreachable on its own, which is the point of the second threshold below:
+# every source outside SWEEP_BUDGET_OVERRIDES is drawn two mappings per pass,
+# and `failures` starts at zero on each one.
 FAILURES_BEFORE_DROPPING_SOURCE = 3
+
+# The same, for failures the site itself owns -- a 5xx, a refused connection.
+# Two, because it has to be reachable at the default budget of two and because
+# one is too few: a single bad response would then cost a thirty-budget source
+# its entire tick. Asking a second title is what separates "this site is down"
+# from "that one row is unlucky", and it is the smallest question that can.
+OUTAGES_BEFORE_DROPPING_SOURCE = 2
 
 
 async def sweep_sources(db, *, budget_per_source: int, budget_overrides=None,
@@ -178,32 +191,57 @@ async def sweep_sources(db, *, budget_per_source: int, budget_overrides=None,
 
     sync = SyncService(db)
     failures = dict.fromkeys(queues, 0)
+    outages = dict.fromkeys(queues, 0)
     for wave in range(max((len(queue) for queue in queues.values()), default=0)):
         for source_key, queue in queues.items():
-            if wave >= len(queue) or failures[source_key] >= FAILURES_BEFORE_DROPPING_SOURCE:
+            if (
+                wave >= len(queue)
+                or failures[source_key] >= FAILURES_BEFORE_DROPPING_SOURCE
+                or outages[source_key] >= OUTAGES_BEFORE_DROPPING_SOURCE
+            ):
                 continue
             mapping_id, title_id = queue[wave]
             try:
                 await sync.sync_title_chapters(title_id, source_key)
-            except Exception:
+            except Exception as exc:
                 await db.rollback()
+                verdict = classify(exc)
+                if verdict is SourceFailure.GONE:
+                    # Drawn and then deleted. Nobody failed, so it is neither
+                    # counted against the source nor held against the mapping
+                    # -- which no longer exists to be held against.
+                    continue
                 report["failed"] += 1
-                failures[source_key] += 1
-                # The stamp went back with that rollback, so this is the only
-                # record that the mapping was reached at all -- and the only
-                # thing keeping it out of the very next tick.
-                await record_failure(db, mapping_id, now=now)
                 logger.warning(
-                    "Sweep refresh failed for title_id=%s source=%s",
-                    title_id, source_key, exc_info=True,
+                    "Sweep refresh failed for title_id=%s source=%s verdict=%s",
+                    title_id, source_key, verdict and verdict.value,
+                    exc_info=True,
                 )
-                if failures[source_key] == FAILURES_BEFORE_DROPPING_SOURCE:
+                if blames_the_source(verdict):
+                    # No `record_failure`: the site refused everyone, so this
+                    # mapping did nothing to earn a week out of the rotation.
+                    # It is simply drawn again next pass, which costs nothing
+                    # -- asking a different one of this source's titles would
+                    # have failed in exactly the same way.
+                    outages[source_key] += 1
+                    failures[source_key] = 0
+                    reached = outages[source_key], OUTAGES_BEFORE_DROPPING_SOURCE
+                else:
+                    failures[source_key] += 1
+                    outages[source_key] = 0
+                    # The stamp went back with that rollback, so this is the
+                    # only record that the mapping was reached at all -- and
+                    # the only thing keeping it out of the very next tick.
+                    await record_failure(db, mapping_id, now=now)
+                    reached = failures[source_key], FAILURES_BEFORE_DROPPING_SOURCE
+                if reached[0] == reached[1]:
                     report["sources_dropped"].append(source_key)
                     logger.warning(
                         "Leaving %s alone until the next tick: %s failures in a row",
-                        source_key, FAILURES_BEFORE_DROPPING_SOURCE,
+                        source_key, reached[1],
                     )
             else:
                 report["refreshed"] += 1
                 failures[source_key] = 0
+                outages[source_key] = 0
     return report

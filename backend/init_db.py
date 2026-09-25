@@ -153,6 +153,25 @@ async def create_tables():
               AND lower(chapter_refresh_error) ~
                   '^cannot determine actual chapter number: chapters https?:'
         """))
+        # Until 2026-09-26 the sweep gave every failure alike a seven-day
+        # cooldown on the mapping it happened to draw, including a source
+        # answering 5xx to everything it was asked. MangaPDF's origin went
+        # down behind Cloudflare and that cost a hundred and forty-four
+        # blameless mappings a day; the source would have gone invisible in
+        # nine. `source_failures` now decides which failures a mapping can
+        # answer for, so release the ones stamped for the site's sake.
+        #
+        # The date is what makes this run once. Without it the statement
+        # matches forever and every container restart would quietly void
+        # SWEEP_RETRY_AFTER for the whole table. Never a parked mapping
+        # either: that timestamp travels with a verdict a person can see.
+        await conn.execute(text("""
+            UPDATE source_title_mappings
+            SET chapter_refresh_failed_at = NULL
+            WHERE chapter_refresh_error IS NULL
+              AND chapter_refresh_failed_at IS NOT NULL
+              AND chapter_refresh_failed_at < TIMESTAMPTZ '2026-09-27'
+        """))
         # Give every MangaDex-sourced title the mapping row it never got.
         # `sync_manga` imported most of this catalogue and wrote the source's
         # id into `titles.mangadex_id`, but never into `source_title_mappings`:

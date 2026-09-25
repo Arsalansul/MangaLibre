@@ -7,6 +7,7 @@ anything looking wrong.
 
 from datetime import datetime, timedelta, timezone
 
+import httpx
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -253,6 +254,10 @@ class _FakeSync:
 
     asked: list[tuple[int, str]] = []
     fails_for: set[str] = set()
+    # source_key -> what the n-th request to it raises, None for a success.
+    # The last entry stands for every request after it, so a site that is
+    # simply down is one item and "one bad row, then fine" is two.
+    script: dict[str, list] = {}
 
     def __init__(self, db):
         self.db = db
@@ -261,12 +266,34 @@ class _FakeSync:
         _FakeSync.asked.append((title_id, source_key))
         if source_key in _FakeSync.fails_for:
             raise RuntimeError(f"{source_key} is down")
+        plan = _FakeSync.script.get(source_key)
+        if plan:
+            nth = sum(1 for _, key in _FakeSync.asked if key == source_key) - 1
+            failure = plan[min(nth, len(plan) - 1)]
+            if failure is not None:
+                raise failure
         return 1
 
 
-def _install(monkeypatch, *, fails_for=()):
+def _status(code):
+    """What a source answering `code` looks like by the time a sweep sees it."""
+    request = httpx.Request("GET", "https://example.test/x")
+    return httpx.HTTPStatusError(
+        str(code), request=request, response=httpx.Response(code, request=request)
+    )
+
+
+async def _stamped(db, source_key):
+    return (await db.scalars(select(SourceTitleMapping).where(
+        SourceTitleMapping.source_key == source_key,
+        SourceTitleMapping.chapter_refresh_failed_at.is_not(None),
+    ))).all()
+
+
+def _install(monkeypatch, *, fails_for=(), script=None):
     _FakeSync.asked = []
     _FakeSync.fails_for = set(fails_for)
+    _FakeSync.script = dict(script or {})
     import app.services.sync_service as sync_service
     monkeypatch.setattr(sync_service, "SyncService", _FakeSync)
     return _FakeSync
@@ -365,6 +392,144 @@ async def test_a_source_that_is_down_is_dropped_and_the_others_carry_on(monkeypa
             ))).all()
             assert len(stopped) == 3
             assert {row.chapter_refresh_error for row in stopped} == {None}
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_site_that_is_down_costs_its_mappings_nothing(monkeypatch):
+    """A 522 is produced before the requested page is ever consulted.
+
+    MangaPDF's origin went down behind Cloudflare and the sweep read every
+    refusal as a fact about whichever mapping it happened to draw, putting it
+    out of rotation for a week. Two a pass, seventy-two passes a day: the
+    source would have gone invisible in nine days without one broken mapping
+    anywhere in it.
+    """
+    engine, factory = await _factory()
+    _install(monkeypatch, script={"mwx-dead": [_status(522)]})
+    try:
+        async with factory() as db:
+            for n in range(6):
+                await _map(db, "mwx-dead", tag=n)
+            await db.commit()
+
+            before = await _due(db, "mwx-dead")
+            report = await _sweep(db, source_keys=["mwx-dead"], budget_per_source=6)
+
+            assert report["failed"] == 2
+            assert await _stamped(db, "mwx-dead") == []
+            # And so the very same mappings are drawn next pass, which costs
+            # nothing: any other title of this source would have failed the
+            # same way, and the moment it answers these two succeed.
+            assert await _due(db, "mwx-dead") == before
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_page_the_site_says_is_gone_still_earns_the_week(monkeypatch):
+    """The opposite half, and the proof the cooldown was not simply deleted.
+
+    A 404 arrives only after the site has looked the page up, so it is the
+    one answer that really is about this mapping and no other.
+    """
+    engine, factory = await _factory()
+    _install(monkeypatch, script={"mwx-moved": [_status(404)]})
+    try:
+        async with factory() as db:
+            for n in range(6):
+                await _map(db, "mwx-moved", tag=n)
+            await db.commit()
+
+            report = await _sweep(db, source_keys=["mwx-moved"], budget_per_source=6)
+
+            assert report == {"refreshed": 0, "failed": 3,
+                              "sources_dropped": ["mwx-moved"]}
+            stamped = await _stamped(db, "mwx-moved")
+            assert len(stamped) == 3
+            assert {row.chapter_refresh_error for row in stamped} == {None}
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_two_outages_in_a_row_stop_the_pass_for_that_source(monkeypatch):
+    """Two: at three the guard was unreachable, at one it would be too eager.
+
+    Three in a row can never be met by a source drawn two mappings a pass,
+    which is every source outside SWEEP_BUDGET_OVERRIDES -- the guard against
+    exactly this outage was dead code. Asking a second title is the smallest
+    question that separates a site being down from one unlucky row.
+    """
+    engine, factory = await _factory()
+    fake = _install(monkeypatch, script={"mwx-dead": [_status(503)]})
+    try:
+        async with factory() as db:
+            for n in range(6):
+                await _map(db, "mwx-dead", tag=n)
+            for n in range(6):
+                await _map(db, "mwx-live", tag=n)
+            await db.commit()
+
+            report = await _sweep(db, source_keys=["mwx-dead", "mwx-live"],
+                                  budget_per_source=6)
+
+            assert report == {"refreshed": 6, "failed": 2,
+                              "sources_dropped": ["mwx-dead"]}
+            assert sum(1 for _, key in fake.asked if key == "mwx-dead") == 2
+            assert sum(1 for _, key in fake.asked if key == "mwx-live") == 6
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_one_bad_row_does_not_cost_a_large_source_its_tick(monkeypatch):
+    """Consecutive, not cumulative -- and the counter resets on an answer.
+
+    Dropping a source on its first outage would be cheap to write and wrong:
+    mwx-mangabuff is drawn thirty mappings a pass, and one title the site
+    stumbles over would take the other twenty-nine with it every pass, for as
+    long as that title sat at the head of the queue.
+    """
+    engine, factory = await _factory()
+    fake = _install(monkeypatch, script={"mwx-busy": [_status(503), None]})
+    try:
+        async with factory() as db:
+            for n in range(6):
+                await _map(db, "mwx-busy", tag=n)
+            await db.commit()
+
+            report = await _sweep(db, source_keys=["mwx-busy"], budget_per_source=6)
+
+            assert report == {"refreshed": 5, "failed": 1, "sources_dropped": []}
+            assert len(fake.asked) == 6
+            assert await _stamped(db, "mwx-busy") == []
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_mapping_that_vanished_mid_pass_is_not_held_against_anyone(
+    monkeypatch,
+):
+    """It was drawn and then deleted, so there is nothing left to punish.
+
+    Counting it would let unrelated housekeeping drop a healthy source.
+    """
+    engine, factory = await _factory()
+    fake = _install(monkeypatch, script={"mwx-a": [LookupError("mapping is gone")]})
+    try:
+        async with factory() as db:
+            for n in range(4):
+                await _map(db, "mwx-a", tag=n)
+            await db.commit()
+
+            report = await _sweep(db, source_keys=["mwx-a"], budget_per_source=4)
+
+            assert report == {"refreshed": 0, "failed": 0, "sources_dropped": []}
+            assert len(fake.asked) == 4
+            assert await _stamped(db, "mwx-a") == []
     finally:
         await engine.dispose()
 
