@@ -10,6 +10,7 @@ from tenacity import RetryError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.models.models import (
     Author,
@@ -39,6 +40,57 @@ settings = get_settings()
 # No title has ten thousand chapters, and a source that claims otherwise is
 # describing a bug rather than a manga.
 WHOLE_FEED = 10_000
+
+# ON CONFLICT is spelled per dialect, and both spellings have to be here: the
+# tests run on SQLite and production runs on PostgreSQL, so a branch that only
+# knew one of them would leave the other unexercised until it failed live.
+_INSERT_BY_DIALECT = {"postgresql": pg_insert, "sqlite": sqlite_insert}
+
+# Rows per INSERT. A title can carry a few thousand chapters and a release row
+# spends eleven columns on each, which overruns the 65535 bind parameters
+# PostgreSQL accepts in one statement.
+INSERT_CHUNK = 500
+
+
+def _chunks(values: list, size: int = INSERT_CHUNK):
+    for start in range(0, len(values), size):
+        yield values[start:start + size]
+
+
+async def _insert_ignoring_duplicates(db, model, rows: list[dict]) -> int:
+    """Write what is not there yet, and report how much somebody else wrote.
+
+    Between reading a table and writing what it lacks, another sync of the same
+    title inserts the same key, and the unique constraint fails the whole
+    statement -- taking every correct row in it down too, and in PostgreSQL the
+    transaction with them. DO NOTHING makes the loser's write a no-op instead.
+
+    The conflict target is deliberately unnamed: source_releases carries two
+    unique indexes (uq_source_release_identity and the implicit one on
+    legacy_chapter_id), and naming only the first would leave the second free to
+    fail the statement -- exactly the failure being fixed here.
+
+    Correct only under READ COMMITTED, which is what session.py leaves in place:
+    at REPEATABLE READ or above PostgreSQL answers DO NOTHING with a
+    serialization error rather than skipping the row.
+
+    Callers that need ids must re-select. A skipped row returns nothing, and a
+    row written this way never enters the session's identity map.
+    """
+    if not rows:
+        return 0
+    dialect = db.bind.dialect.name
+    if dialect not in _INSERT_BY_DIALECT:
+        raise RuntimeError(f"No ON CONFLICT spelling for dialect {dialect!r}")
+    statement = _INSERT_BY_DIALECT[dialect]
+    written = 0
+    for chunk in _chunks(rows):
+        result = await db.execute(
+            statement(model).values(chunk).on_conflict_do_nothing()
+        )
+        written += result.rowcount
+    return len(rows) - written
+
 
 RELATED_TYPE_ALIASES = {"adapted_from": "based_on"}
 RELATED_TYPES = {"prequel", "sequel", "spin_off", "side_story", "adaptation", "based_on", "doujinshi", "main_story"}
@@ -473,46 +525,88 @@ class SyncService:
         logical_rows = (await self.db.execute(
             select(LogicalChapter).where(LogicalChapter.title_id == title_id)
         )).scalars().all()
-        logical_by_key = {row.chapter_number: row for row in logical_rows}
+        known_numbers = {row.chapter_number for row in logical_rows}
 
         accepted = [
             chapter for chapter in chapters
             if chapter.pages_count or chapter.external_url
         ]
+        missing: dict[str, dict] = {}
         for chapter in accepted:
-            key = chapter.chapter_number
-            logical = logical_by_key.get(key)
-            if logical is None:
-                logical = LogicalChapter(
-                    title_id=title_id,
-                    volume_number=chapter.volume_number or "",
-                    chapter_number=key,
-                )
-                self.db.add(logical)
-                logical_by_key[key] = logical
-            elif not logical.volume_number and chapter.volume_number:
+            if chapter.chapter_number in known_numbers:
+                continue
+            missing.setdefault(chapter.chapter_number, {
+                "title_id": title_id,
+                "chapter_number": chapter.chapter_number,
+                "volume_number": chapter.volume_number or "",
+            })
+        lost = await _insert_ignoring_duplicates(
+            self.db, LogicalChapter, list(missing.values())
+        )
+        if lost:
+            # Not a failure -- the re-select below picks the rows up. It is the
+            # only place the race is visible from outside.
+            logger.info(
+                "title_id=%s: %s logical chapters were written by a "
+                "concurrent sync", title_id, lost,
+            )
+
+        # A re-select rather than the dict above: every release below needs an
+        # id, ON CONFLICT does not hand one back, and a row written by a Core
+        # insert never enters the session's identity map at all.
+        logical_by_key = {row.chapter_number: row for row in (await self.db.execute(
+            select(LogicalChapter).where(LogicalChapter.title_id == title_id)
+        )).scalars()}
+
+        for chapter in accepted:
+            logical = logical_by_key[chapter.chapter_number]
+            if not logical.volume_number and chapter.volume_number:
                 # Volume is an attribute now, so the first source that reports
                 # one wins; a source that omits it never blanks it back out.
+                # Unconditional, so that a volume dropped by DO NOTHING -- the
+                # row went to a sync that did not know it -- lands on the retry.
                 logical.volume_number = chapter.volume_number
-
-        await self.db.flush()
 
         legacy_rows = (await self.db.execute(
             select(Chapter).where(Chapter.title_id == title_id)
         )).scalars().all()
         legacy_by_source_id = {row.mangadex_id: row for row in legacy_rows}
+        # Every release this source holds under this title, whichever of its
+        # logical chapters it hangs from: those are the rows the unpublish pass
+        # at the bottom answers for. A join rather than a list of ids -- the
+        # same rows without an IN over several thousand values.
         release_rows = (await self.db.execute(
-            select(SourceRelease).where(
-                SourceRelease.source_key == source_key,
-                SourceRelease.logical_chapter_id.in_([
-                    row.id for row in logical_by_key.values()
-                ]),
-            )
-        )).scalars().all() if logical_by_key else []
+            select(SourceRelease)
+            .join(LogicalChapter,
+                  LogicalChapter.id == SourceRelease.logical_chapter_id)
+            .where(SourceRelease.source_key == source_key,
+                   LogicalChapter.title_id == title_id)
+        )).scalars().all()
         releases_by_source_id = {
             row.source_chapter_id: row for row in release_rows
         }
+        # Rows this source already holds under a different title. The read above
+        # cannot see them, so they get inserted again and
+        # uq_source_release_identity refuses -- refusing for the whole statement.
+        strays = [
+            chapter.source_id for chapter in accepted
+            if chapter.source_id not in releases_by_source_id
+        ]
+        for chunk in _chunks(strays):
+            for row in (await self.db.execute(
+                select(SourceRelease).where(
+                    SourceRelease.source_key == source_key,
+                    SourceRelease.source_chapter_id.in_(chunk),
+                )
+            )).scalars():
+                logger.warning(
+                    "release %s/%s moves to title_id=%s off logical chapter %s",
+                    source_key, row.source_chapter_id, title_id,
+                    row.logical_chapter_id,
+                )
+                releases_by_source_id[row.source_chapter_id] = row
         seen_source_ids: set[str] = set()
+        new_releases: dict[str, dict] = {}
 
         for chapter in accepted:
             seen_source_ids.add(chapter.source_id)
@@ -523,19 +617,22 @@ class SyncService:
 
             release = releases_by_source_id.get(chapter.source_id)
             if release is None:
-                self.db.add(SourceRelease(
-                    logical_chapter_id=logical.id,
-                    source_key=source_key,
-                    source_chapter_id=chapter.source_id,
-                    language=chapter.language,
-                    translator=chapter.translator,
-                    name=chapter.title,
-                    pages_count=chapter.pages_count,
-                    content_hash=chapter.content_hash,
-                    external_url=chapter.external_url,
-                    is_available=True,
-                    legacy_chapter_id=legacy.id if legacy is not None else None,
-                ))
+                # Every key on every row: values() takes its column list from
+                # the first dict, so a key missing from one of them is silent
+                # corruption rather than an error.
+                new_releases[chapter.source_id] = {
+                    "logical_chapter_id": logical.id,
+                    "source_key": source_key,
+                    "source_chapter_id": chapter.source_id,
+                    "language": chapter.language,
+                    "translator": chapter.translator,
+                    "name": chapter.title,
+                    "pages_count": chapter.pages_count,
+                    "content_hash": chapter.content_hash,
+                    "external_url": chapter.external_url,
+                    "is_available": True,
+                    "legacy_chapter_id": legacy.id if legacy is not None else None,
+                }
                 continue
 
             release.logical_chapter_id = logical.id
@@ -548,6 +645,15 @@ class SyncService:
             release.is_available = True
             if legacy is not None:
                 release.legacy_chapter_id = legacy.id
+
+        lost_releases = await _insert_ignoring_duplicates(
+            self.db, SourceRelease, list(new_releases.values())
+        )
+        if lost_releases:
+            logger.info(
+                "title_id=%s source=%s: %s releases were written by a "
+                "concurrent sync", title_id, source_key, lost_releases,
+            )
 
         for release in release_rows:
             if (

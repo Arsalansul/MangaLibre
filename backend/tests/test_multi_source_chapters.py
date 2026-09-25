@@ -19,7 +19,8 @@ from app.services.chapter_providers import (
     ProviderCapabilities,
     SourceChapter,
 )
-from app.services.sync_service import SyncService
+from app.services import sync_service
+from app.services.sync_service import SyncService, _insert_ignoring_duplicates
 
 
 def test_chapter_sort_uses_dotted_sequence_components():
@@ -318,3 +319,272 @@ async def test_a_source_that_did_not_answer_is_not_recorded_as_having_answered()
         raise RuntimeError("source is down")
 
     assert (await _mapping_after(refused)).chapters_refreshed_at is None
+
+
+async def _sqlite_factory():
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    return engine, async_sessionmaker(engine, expire_on_commit=False)
+
+
+def _race(monkeypatch, competitor):
+    """Put the state a concurrent sync leaves behind in front of the insert.
+
+    StaticPool hands every session the one connection, so a second transaction
+    cannot exist here and a real overlap cannot be staged -- two sessions under
+    asyncio.gather raise MissingGreenlet, and a file database turns the race
+    into "database is locked" rather than a unique violation. What the race
+    actually produces is a state: the row is there and our read did not see it.
+    `competitor` writes that row from inside the helper, after the caller has
+    already decided what to insert. One connection, no threads, no flake.
+    """
+    real = sync_service._insert_ignoring_duplicates
+
+    async def racing(db, model, rows):
+        await competitor(db, model, rows)
+        return await real(db, model, rows)
+
+    monkeypatch.setattr(sync_service, "_insert_ignoring_duplicates", racing)
+
+
+@pytest.mark.asyncio
+async def test_a_chapter_another_sync_inserted_first_does_not_lose_the_batch(monkeypatch):
+    """One collision used to roll back every correct row flushed with it.
+
+    SQLAlchemy batches the new chapters into one insertmany, so the duplicate
+    took the whole statement down -- and on PostgreSQL the transaction, which
+    carries the legacy chapter rows and the mapping's refresh stamp too. A
+    popular title simply stopped gaining chapters while looking unvisited.
+    """
+    engine, factory = await _sqlite_factory()
+    async with factory() as db:
+        title = Title(mangadex_id="legacy-title", title="Title")
+        db.add(title)
+        await db.flush()
+
+        async def inserts_chapter_twelve(session, model, rows):
+            if model is LogicalChapter and rows:
+                session.add(LogicalChapter(
+                    title_id=title.id, chapter_number="12", volume_number="",
+                ))
+                await session.flush()
+
+        _race(monkeypatch, inserts_chapter_twelve)
+
+        service = SyncService(db, chapter_provider=_Provider())
+        await service._sync_provider_records(
+            "provider-title",
+            title.id,
+            [
+                SourceChapter("release-12", "12", "ru", pages_count=5),
+                SourceChapter("release-13", "13", "ru", pages_count=5),
+                SourceChapter("release-14", "14", "ru", pages_count=5),
+            ],
+            ("ru", "en"),
+        )
+        await db.commit()
+
+        logical = (await db.execute(select(LogicalChapter))).scalars().all()
+        releases = (await db.execute(select(SourceRelease))).scalars().all()
+        by_number = {row.id: row.chapter_number for row in logical}
+
+        assert sorted(by_number.values()) == ["12", "13", "14"]
+        assert {
+            (by_number[row.logical_chapter_id], row.source_chapter_id)
+            for row in releases
+        } == {("12", "release-12"), ("13", "release-13"), ("14", "release-14")}
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_release_another_sync_inserted_first_does_not_lose_the_batch(monkeypatch):
+    """Same failure one table down, behind uq_source_release_identity."""
+    engine, factory = await _sqlite_factory()
+    async with factory() as db:
+        title = Title(mangadex_id="legacy-title", title="Title")
+        db.add(title)
+        await db.flush()
+
+        async def inserts_the_russian_release(session, model, rows):
+            if model is not SourceRelease or not rows:
+                return
+            logical = await session.scalar(
+                select(LogicalChapter).where(LogicalChapter.chapter_number == "12")
+            )
+            session.add(SourceRelease(
+                logical_chapter_id=logical.id,
+                source_key="test-source",
+                source_chapter_id="release-ru",
+                language="ru",
+                pages_count=5,
+            ))
+            await session.flush()
+
+        _race(monkeypatch, inserts_the_russian_release)
+
+        service = SyncService(db, chapter_provider=_Provider())
+        await service._sync_provider_records(
+            "provider-title",
+            title.id,
+            [
+                SourceChapter("release-ru", "12", "ru", pages_count=5),
+                SourceChapter("release-en", "12", "en", pages_count=6),
+            ],
+            ("ru", "en"),
+        )
+        await db.commit()
+
+        releases = (await db.execute(select(SourceRelease))).scalars().all()
+        assert {row.source_chapter_id for row in releases} == {
+            "release-ru", "release-en",
+        }
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_release_held_by_another_title_moves_instead_of_being_inserted_again():
+    """A duplicated title, a redirected mapping or a merge produces this.
+
+    The old read filtered releases by the logical chapters of the title being
+    synced, so a row the same source already held under a different title was
+    invisible, was inserted a second time, and refused -- for the whole
+    statement. Single-threaded, and nothing to do with concurrency.
+    """
+    engine, factory = await _sqlite_factory()
+    async with factory() as db:
+        first = Title(mangadex_id="legacy-first", title="First")
+        second = Title(mangadex_id="legacy-second", title="Second")
+        db.add_all([first, second])
+        await db.flush()
+        stray_chapter = LogicalChapter(
+            title_id=first.id, chapter_number="12", volume_number="",
+        )
+        db.add(stray_chapter)
+        await db.flush()
+        db.add(SourceRelease(
+            logical_chapter_id=stray_chapter.id,
+            source_key="test-source",
+            source_chapter_id="release-ru",
+            language="ru",
+            pages_count=5,
+        ))
+        await db.flush()
+
+        service = SyncService(db, chapter_provider=_Provider())
+        await service._sync_provider_records(
+            "provider-second",
+            second.id,
+            [SourceChapter("release-ru", "12", "ru", pages_count=5)],
+            ("ru", "en"),
+        )
+        await db.commit()
+
+        releases = (await db.execute(select(SourceRelease))).scalars().all()
+        moved_to = await db.scalar(
+            select(LogicalChapter.title_id).where(
+                LogicalChapter.id == releases[0].logical_chapter_id
+            )
+        )
+        assert len(releases) == 1
+        assert moved_to == second.id
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_the_volume_still_lands_when_the_chapter_row_was_not_ours(monkeypatch):
+    """DO NOTHING drops the losing row's volume, so the pass runs regardless.
+
+    The competitor writes the chapter knowing no volume. Ours knows one, and
+    its insert becomes a no-op, so the only place the volume can still be
+    written is the pass that follows the re-select.
+    """
+    engine, factory = await _sqlite_factory()
+    async with factory() as db:
+        title = Title(mangadex_id="legacy-title", title="Title")
+        db.add(title)
+        await db.flush()
+
+        async def inserts_chapter_twelve_without_a_volume(session, model, rows):
+            if model is LogicalChapter and rows:
+                session.add(LogicalChapter(
+                    title_id=title.id, chapter_number="12", volume_number="",
+                ))
+                await session.flush()
+
+        _race(monkeypatch, inserts_chapter_twelve_without_a_volume)
+
+        service = SyncService(db, chapter_provider=_Provider())
+        await service._sync_provider_records(
+            "provider-title",
+            title.id,
+            [SourceChapter("release-ru", "12", "ru", volume_number="3", pages_count=5)],
+            ("ru", "en"),
+        )
+        await db.commit()
+
+        logical = (await db.execute(select(LogicalChapter))).scalars().all()
+        assert [(row.chapter_number, row.volume_number) for row in logical] == [("12", "3")]
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_duplicate_rows_are_ignored_rather_than_raising_on_this_database():
+    """Pins the SQLite spelling and the count of rows somebody else wrote."""
+    engine, factory = await _sqlite_factory()
+    async with factory() as db:
+        title = Title(mangadex_id="legacy-title", title="Title")
+        db.add(title)
+        await db.flush()
+        row = {"title_id": title.id, "chapter_number": "12", "volume_number": ""}
+
+        assert await _insert_ignoring_duplicates(db, LogicalChapter, [row]) == 0
+        assert await _insert_ignoring_duplicates(db, LogicalChapter, [row]) == 1
+
+        logical = (await db.execute(select(LogicalChapter))).scalars().all()
+        assert len(logical) == 1
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_the_postgresql_statement_says_on_conflict_do_nothing():
+    """The branch production runs is the one the tests never execute."""
+    from sqlalchemy.dialects import postgresql
+
+    recorded = []
+
+    class _Db:
+        bind = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+        async def execute(self, statement):
+            recorded.append(statement)
+            return SimpleNamespace(rowcount=1)
+
+    await _insert_ignoring_duplicates(
+        _Db(), LogicalChapter,
+        [{"title_id": 1, "chapter_number": "12", "volume_number": ""}],
+    )
+    compiled = str(recorded[0].compile(dialect=postgresql.dialect()))
+    assert "ON CONFLICT DO NOTHING" in compiled
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_dialect_is_refused_rather_than_written_unguarded():
+    """Otherwise a future engine silently gets the plain INSERT back."""
+    class _Db:
+        bind = SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+
+    with pytest.raises(RuntimeError):
+        await _insert_ignoring_duplicates(
+            _Db(), LogicalChapter,
+            [{"title_id": 1, "chapter_number": "12", "volume_number": ""}],
+        )
