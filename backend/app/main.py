@@ -20,7 +20,7 @@ from app.services.chapter_providers import chapter_provider_registry
 from app.services.catalog_cache import catalog_cache
 from app.services.page_cache import page_list_cache
 from app.services.rate_limit import rate_limiter
-from app.services import telegram
+from app.services import canaries, telegram
 from app.services.transactional_email import close_email_sender
 from app.services.redis_lock import redis_lock_manager
 from app.services.mwx_catalog import discover_mwx_catalog, enrich_mwx_metadata
@@ -133,6 +133,7 @@ async def sync_mwx_catalog_job() -> None:
                         db, pages_per_source=MWX_CATALOG_PAGES_PER_SOURCE
                     )
                     logger.info("MWX catalogue discovery finished: %s", report)
+                    await canaries.record_pass(db, "mwx_catalog_sync", report)
         except TimeoutError:
             logger.warning(
                 "MWX catalogue iteration reached its %s-second deadline; "
@@ -151,6 +152,7 @@ async def sync_mwx_catalog_metadata_job() -> None:
                 async with background_session() as db:
                     report = await enrich_mwx_metadata(db, budget_per_source=200)
                     logger.info("MWX catalogue metadata finished: %s", report)
+                    await canaries.record_pass(db, "mwx_catalog_metadata_sync", report)
         except TimeoutError:
             # Cancelling a long asyncpg operation can leave its pooled
             # connection unusable. Drop the background pool so the next pass
@@ -192,6 +194,7 @@ async def sync_source_feeds_job() -> None:
                     # a source that quietly stopped answering looks exactly like
                     # one with nothing new to report.
                     logger.info("Source feed pass finished: %s", report)
+                    await canaries.record_pass(db, "source_feed_sync", report)
         except TimeoutError:
             # Cancelling a long asyncpg operation can leave its pooled
             # connection unusable, so the next pass would fail on pool_pre_ping
@@ -238,6 +241,7 @@ async def sweep_source_chapters_job() -> None:
                     # that appears in it every tick has changed its markup,
                     # and nothing else in the system will say so.
                     logger.info("Source chapter sweep finished: %s", report)
+                    await canaries.record_pass(db, "source_chapter_sweep", report)
         except TimeoutError:
             await background_engine.dispose()
             logger.warning(
@@ -274,6 +278,7 @@ async def drain_name_keys_job() -> None:
                 written = await reconcile_name_keys(db, budget=NAME_KEY_DRAIN_BUDGET)
                 if written:
                     logger.info("Name key drain wrote %s keys", written)
+                await canaries.record_pass(db, "name_key_drain")
     except TimeoutError:
         await background_engine.dispose()
         logger.warning(
