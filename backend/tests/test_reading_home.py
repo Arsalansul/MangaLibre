@@ -5,6 +5,7 @@ from fastapi import BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
+from app.api import library
 from app.api.library import get_reading_home, mark_chapter_read
 from app.models.models import (
     Base,
@@ -212,6 +213,95 @@ async def test_reading_shelf_falls_back_to_the_language_the_title_has() -> None:
         # Recorded, so marking a chapter read measures the frontier against the
         # same list the reader was given.
         assert entry.reading_language == "en"
+    finally:
+        await db.close()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_the_shelf_hands_its_own_policy_to_the_refresh(monkeypatch) -> None:
+    """The refresh queued here is a background pass, not a reader's request.
+
+    Its volume follows the number of logged-in readers, so an operator who took
+    a source out of BACKGROUND_SYNC_EXCLUDED_KEYS' way has to have taken it out
+    of this one's too -- otherwise switching a failing source off does nothing
+    about the eight requests a second every home page load was making to it.
+    """
+    engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    db = async_sessionmaker(engine, expire_on_commit=False)()
+    calls = []
+
+    async def record(title_ids, **kwargs):
+        calls.append((list(title_ids), kwargs))
+
+    monkeypatch.setattr(library, "refresh_title_sources", record)
+    monkeypatch.setattr(
+        library.get_settings(), "BACKGROUND_SYNC_EXCLUDED_KEYS", ["mwx-mangabuff"],
+        raising=False,
+    )
+    try:
+        user = User(username="reader", email="policy@example.com", hashed_password="x")
+        title = Title(mangadex_id="manga", title="Manga")
+        db.add_all([user, title])
+        await db.flush()
+        db.add(UserLibrary(user_id=user.id, title_id=title.id, status="reading"))
+        await add_chapter(db, title, "1")
+        await db.commit()
+
+        tasks = BackgroundTasks()
+        await get_reading_home(tasks, user, db)
+        for task in tasks.tasks:
+            await task()
+
+        assert calls == [([title.id], {
+            "skip_keys": ["mwx-mangabuff"],
+            "max_sources": library.SHELF_REFRESH_MAX_SOURCES,
+            "budget_seconds": library.SHELF_REFRESH_BUDGET_SECONDS,
+        })]
+    finally:
+        await db.close()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_the_shelf_queues_its_refresh_in_shelf_order(monkeypatch) -> None:
+    """The budget is spent from the front, so the front has to be the shelf's.
+
+    The list used to be built from the query's own order, which is the order
+    rows came back in and has nothing to do with what the reader is looking at.
+    """
+    engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    db = async_sessionmaker(engine, expire_on_commit=False)()
+    calls = []
+
+    async def record(title_ids, **kwargs):
+        calls.append(list(title_ids))
+
+    monkeypatch.setattr(library, "refresh_title_sources", record)
+    try:
+        user = User(username="reader", email="order@example.com", hashed_password="x")
+        first = Title(mangadex_id="a", title="A")
+        second = Title(mangadex_id="b", title="B")
+        db.add_all([user, first, second])
+        await db.flush()
+        db.add_all([
+            UserLibrary(user_id=user.id, title_id=first.id, status="reading"),
+            UserLibrary(user_id=user.id, title_id=second.id, status="reading"),
+        ])
+        for title in (first, second):
+            await add_chapter(db, title, "1")
+        await db.commit()
+
+        tasks = BackgroundTasks()
+        shelf = await get_reading_home(tasks, user, db)
+        for task in tasks.tasks:
+            await task()
+
+        assert calls == [[item.title.id for item in shelf]]
     finally:
         await db.close()
         await engine.dispose()

@@ -2,7 +2,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import urllib.error
 from datetime import datetime, timezone
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -25,6 +24,10 @@ from app.services.chapter_listing import (
     translation_key,
 )
 from app.services.chapter_providers import chapter_provider_registry
+from app.services.chapter_refresh import (
+    refresh_title_sources,
+    upstream_source_family,
+)
 from app.services.catalog_cache import catalog_cache
 from app.services.cover_urls import public_cover_url, upstream_cover_url
 from app.services.genres import resolve_filter_slugs
@@ -33,8 +36,6 @@ from app.core.config import get_settings
 from app.services.page_cache import page_list_cache
 from app.services.redis_lock import redis_lock_manager
 from app.services.sync_service import SyncService
-from app.services.telegram import build_message, send_bug_report
-from app.vendor.mwx.engine import ParserError
 
 router = APIRouter()
 settings = get_settings()
@@ -46,14 +47,6 @@ RELATED_PRIORITY = {name: index for index, name in enumerate((
     "sequel", "prequel", "main_story", "spin_off", "side_story",
     "adaptation", "based_on", "doujinshi",
 ))}
-
-
-def upstream_source_family(source_key: str) -> str | None:
-    """Identify the same public site reached through Nyora and MWX."""
-    for prefix in ("mwx-", "nyora-"):
-        if source_key.startswith(prefix):
-            return source_key.removeprefix(prefix)
-    return None
 
 
 async def _refresh_and_import_relations(title_id: int, mangadex_id: str) -> None:
@@ -109,149 +102,6 @@ async def _refresh_and_import_relations(title_id: int, mangadex_id: str) -> None
                         logger.warning("Related title import failed for mangadex_id=%s", related_id, exc_info=True)
     except Exception:
         logger.warning("Relation refresh failed for title_id=%s", title_id, exc_info=True)
-
-
-# How long a chapter list may be served without asking the provider for more.
-# MangaDex chapter lists are refreshed fairly often when a title is viewed.
-CHAPTER_REFRESH_INTERVAL = 600
-# MWX sites are slower and their chapter lists can be much larger. They are
-# refreshed only for a title a reader actually opens, once per 30 minutes.
-MWX_CHAPTER_REFRESH_INTERVAL = 30 * 60
-# How long a pass in which every source failed keeps the title quiet before the
-# next visit may try again. Long enough that a title being polled cannot turn a
-# failing source into a request per visitor, short enough that a reader who
-# reloads the page gets a second attempt rather than half an hour of silence.
-# A source that simply had no new chapters succeeded, and keeps the full interval.
-MWX_CHAPTER_RETRY_INTERVAL = 60
-
-
-async def _refresh_chapters(title_id: int, db: AsyncSession) -> None:
-    """Ask the active provider for new chapters, at most once per interval."""
-    if not await redis_lock_manager.claim(f"chapter-refresh:{title_id}", ttl=CHAPTER_REFRESH_INTERVAL):
-        return
-    try:
-        await SyncService(db).sync_title_chapters(title_id)
-    except LookupError:
-        # Not mapped to the active provider -- a team's own title, or one that
-        # another provider's sync job owns. Nothing to refresh, and not an error.
-        await db.rollback()
-    except Exception:
-        # A failed flush or request can leave the session unusable until rollback.
-        await db.rollback()
-        logger.warning("Chapter refresh failed for title_id=%s", title_id, exc_info=True)
-
-
-async def _refresh_chapters_in_background(title_id: int) -> None:
-    """The same refresh, after the response, on a session of its own."""
-    async with background_session() as db:
-        await _refresh_chapters(title_id, db)
-
-
-async def _refresh_mwx_chapters(title_id: int, db: AsyncSession) -> None:
-    loaded_mappings = (await db.execute(
-        select(SourceTitleMapping).where(
-            SourceTitleMapping.title_id == title_id,
-            SourceTitleMapping.source_key.like("mwx-%"),
-        )
-    )).scalars().all()
-    # A successful source sync commits the shared session, expiring every ORM
-    # object loaded above. Snapshot the scalar values before the first commit;
-    # otherwise reading the next mapping attempts an implicit async lazy load
-    # and raises MissingGreenlet.
-    mappings = [
-        (mapping.id, mapping.source_key, mapping.source_title_id, mapping.chapter_refresh_error)
-        for mapping in loaded_mappings
-    ]
-    if not mappings:
-        return
-
-    async def stop_source(mapping_id: int, source_key: str, source_title_id: str, exc: Exception) -> None:
-        failed_mapping = await db.get(SourceTitleMapping, mapping_id)
-        failed_mapping.chapter_refresh_error = str(exc)[:2000]
-        failed_mapping.chapter_refresh_failed_at = datetime.now(timezone.utc)
-        await db.commit()
-        provider = registered_provider(source_key)
-        source_name = provider.name if provider is not None else source_key
-        await send_bug_report(build_message(
-            category="Ошибка парсера глав",
-            context=f"Тайтл #{title_id} · {source_name}",
-            description=(
-                f"Автоматическое обновление остановлено для {source_key} / "
-                f"{source_title_id}.\n{type(exc).__name__}: {exc}"
-            ),
-            page_url=f"/title/{title_id}?tab=chapters",
-            username="system",
-        ))
-
-    for mapping_id, source_key, source_title_id, refresh_error in mappings:
-        # Parser errors are persistent by design. A parser fix or an operator
-        # action must clear this state before automatic refreshes resume.
-        if refresh_error:
-            continue
-        if registered_provider(source_key) is None:
-            # A source this build no longer registers. There is nothing to
-            # refresh from it, and the generic handler below would answer the
-            # LookupError with a warning and a one-minute retry claim -- on
-            # every page view of every title the dropped source was mapped to.
-            continue
-        claim_key = f"mwx-chapter-refresh:{title_id}:{source_key}"
-        if not await redis_lock_manager.claim(claim_key, ttl=MWX_CHAPTER_REFRESH_INTERVAL):
-            continue
-        succeeded = False
-        terminal_failure = False
-        try:
-            await SyncService(db).sync_title_chapters(title_id, source_key)
-        except ParserError as exc:
-            await db.rollback()
-            # The MWX engine wraps HTTP/network failures in ParserError. Those
-            # are transient; malformed or ambiguous source data is not.
-            terminal_failure = not isinstance(
-                exc.__cause__, (urllib.error.HTTPError, urllib.error.URLError)
-            )
-            if terminal_failure:
-                await stop_source(mapping_id, source_key, source_title_id, exc)
-            logger.warning(
-                "MWX chapter refresh failed for title_id=%s source=%s terminal=%s",
-                title_id, source_key, terminal_failure, exc_info=True,
-            )
-        except httpx.HTTPStatusError as exc:
-            await db.rollback()
-            status = exc.response.status_code
-            # A missing/forbidden chapter endpoint is deterministic and usually
-            # means the source contract changed. Retrying it every minute only
-            # hammers the site. Timeouts and rate limiting remain transient.
-            terminal_failure = 400 <= status < 500 and status not in {408, 425, 429}
-            if terminal_failure:
-                await stop_source(mapping_id, source_key, source_title_id, exc)
-            logger.warning(
-                "MWX chapter refresh HTTP failure for title_id=%s source=%s status=%s terminal=%s",
-                title_id, source_key, status, terminal_failure, exc_info=True,
-            )
-        except Exception:
-            await db.rollback()
-            logger.warning(
-                "MWX chapter refresh failed for title_id=%s source=%s",
-                title_id, source_key, exc_info=True,
-            )
-        else:
-            # The stamp and the commit are `sync_title_chapters`'s own now, so
-            # that a title refreshed by the feed or by the sweep is marked the
-            # same way a viewed one is.
-            succeeded = True
-        finally:
-            # A working source keeps its own thirty-minute interval. A failed
-            # one keeps only a minute-long claim. Persistent parser failures
-            # are still blocked by their database flag, while clearing that
-            # flag after an adapter fix no longer leaves a stale 30-minute
-            # Redis claim that looks like an endless refresh. Cancellation
-            # follows the same path.
-            if not succeeded:
-                await redis_lock_manager.shorten(claim_key, MWX_CHAPTER_RETRY_INTERVAL)
-
-
-async def _refresh_mwx_chapters_in_background(title_id: int) -> None:
-    async with background_session() as db:
-        await _refresh_mwx_chapters(title_id, db)
 
 
 @router.get("/", response_model=TitleListResponse)
@@ -827,8 +677,9 @@ async def get_title_chapters(
     # External providers never belong on the page-rendering path, including the
     # first visit when nothing is stored yet. The client polls source state and
     # refetches this list as soon as the background import changes its counts.
-    background_tasks.add_task(_refresh_chapters_in_background, title_id)
-    background_tasks.add_task(_refresh_mwx_chapters_in_background, title_id)
+    # Every source this title is mapped to, not just the default provider, and
+    # with no exclusion list: a reader asked for this title by opening it.
+    background_tasks.add_task(refresh_title_sources, [title_id])
     return chapters
 
 

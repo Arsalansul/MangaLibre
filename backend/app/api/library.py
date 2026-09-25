@@ -7,8 +7,9 @@ from sqlalchemy import select, and_
 from sqlalchemy.orm import selectinload
 from typing import List
 
-from app.database.session import background_session, get_db
+from app.database.session import get_db
 from app.core.auth import get_current_user
+from app.core.config import get_settings
 from app.models.models import (
     LogicalChapter,
     Title,
@@ -19,8 +20,11 @@ from app.models.models import (
 )
 from app.schemas.schemas import LibraryCreate, LibraryUpdate, LibraryResponse, ReadingHomeItem, TitleResponse
 from app.services.chapter_listing import stored_title_chapters
-from app.services.redis_lock import redis_lock_manager
-from app.services.sync_service import SyncService
+from app.services.chapter_refresh import (
+    SHELF_REFRESH_BUDGET_SECONDS,
+    SHELF_REFRESH_MAX_SOURCES,
+    refresh_title_sources,
+)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -75,16 +79,24 @@ def _widest_language(chapters):
 
 
 async def _refresh_reading_titles(title_ids: list[int]) -> None:
-    """Best-effort refresh after the home response, deduplicated per title."""
-    for title_id in title_ids:
-        try:
-            async with redis_lock_manager.lock(f"reading-title:{title_id}", ttl=300) as acquired:
-                if not acquired:
-                    continue
-                async with background_session() as db:
-                    await SyncService(db).sync_title_chapters(title_id)
-        except Exception:
-            logger.warning("Reading shelf refresh failed for title_id=%s", title_id, exc_info=True)
+    """Best-effort refresh of the shelf's cards, after the home response.
+
+    Every source each title is mapped to, because this used to pass no source at
+    all: `sync_title_chapters` then fell through to the default provider, so a
+    title carrying five MWX sources had one of them refreshed and a title with
+    no MangaDex mapping raised LookupError on every load, forever.
+
+    The exclusion list is honoured here and not on the title page. Nothing this
+    fetches reaches the response that triggered it, and its volume follows the
+    number of logged-in readers rather than the number of titles anybody opened
+    -- so an operator who switches a source off has switched this off too.
+    """
+    await refresh_title_sources(
+        title_ids,
+        skip_keys=get_settings().BACKGROUND_SYNC_EXCLUDED_KEYS,
+        max_sources=SHELF_REFRESH_MAX_SOURCES,
+        budget_seconds=SHELF_REFRESH_BUDGET_SECONDS,
+    )
 
 
 @router.get("/reading-home", response_model=List[ReadingHomeItem])
@@ -174,10 +186,10 @@ async def get_reading_home(
         item.last_read_at or next(e.created_at for e in entries if e.id == item.library_id),
     ), reverse=True)
     selected = items[:8]
-    selected_ids = {item.title.id for item in selected}
+    # Shelf order, not query order: the budget below is spent from the front,
+    # so the card the reader is most likely to open has to be at the front.
     background_tasks.add_task(
-        _refresh_reading_titles,
-        [entry.title_id for entry in entries if entry.title_id in selected_ids],
+        _refresh_reading_titles, [item.title.id for item in selected]
     )
     return selected
 

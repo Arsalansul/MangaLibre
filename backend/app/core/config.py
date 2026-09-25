@@ -89,8 +89,13 @@ class Settings(BaseSettings):
     # Keep legacy providers registered so their saved releases remain readable,
     # while avoiding duplicate upstream traffic when MWX owns the same site.
     # Read by every background pass that contacts a source -- the feed walk,
-    # the sweep and the nyora catalogue script -- and by none of the paths a
-    # reader is on: an excluded source still answers when a title is opened.
+    # the sweep, the nyora catalogue script and the reading shelf's refresh --
+    # and by none of the paths a reader is waiting on: an excluded source still
+    # answers when a title is opened. The shelf is on this side of the line
+    # although a page load starts it, and the criterion is what puts it there:
+    # nothing it fetches reaches the response that triggered it, and its volume
+    # follows the number of logged-in readers rather than the number of titles
+    # anybody opened.
     BACKGROUND_SYNC_EXCLUDED_KEYS: list[str] = ["nyora-weebcentral"]
 
     # MWX concurrency. Two queues per source, because for 14 of the 17 sources
