@@ -13,22 +13,39 @@ jobs are registered and when they first run, and a real scheduler would need a
 running event loop to say the same thing.
 """
 
+import asyncio
 from datetime import datetime, timedelta, timezone
+
+import pytest
+from apscheduler import events
 
 from app import main
 
 
 class _Scheduler:
-    """Records `add_job` and nothing else."""
+    """Records `add_job` and `add_listener`, and nothing else."""
 
     def __init__(self):
         self.jobs = []
+        self.listeners = []
 
     def add_job(self, func, trigger, *, id, minutes, next_run_time):
         self.jobs.append({
             "func": func, "trigger": trigger, "id": id,
             "minutes": minutes, "next_run_time": next_run_time,
         })
+
+    def add_listener(self, callback, mask):
+        self.listeners.append((callback, mask))
+
+
+class _Event:
+    """One APScheduler job event, as the scheduler hands it to a listener."""
+
+    def __init__(self, code, job_id, exception=None):
+        self.code = code
+        self.job_id = job_id
+        self.exception = exception
 
 
 def _registered(now=None):
@@ -140,3 +157,115 @@ def test_the_httpx_logger_stays_above_info_because_its_lines_carry_the_bot_token
 
     main.configure_logging()
     assert logging.getLogger("httpx").level > logging.INFO
+
+
+# --- Being told when a pass stops working ---
+
+
+def test_the_scheduler_is_watched_for_all_three_ways_a_pass_can_fail():
+    """Each of the three is silent on its own, and means something different.
+
+    A job that raised has a traceback in the log and nothing else; a missed run
+    means the loop was blocked past the grace time; and a skipped run means the
+    previous pass is still going, which under `max_instances=1` is invisible
+    everywhere -- the process is up, the log is quiet, the work is not being
+    done at the rate it is supposed to be.
+    """
+    scheduler = _Scheduler()
+    main.register_background_jobs(scheduler, now=datetime(2026, 1, 1, tzinfo=timezone.utc))
+
+    assert len(scheduler.listeners) == 1
+    callback, mask = scheduler.listeners[0]
+    assert callback is main.report_job_trouble
+    for code in (events.EVENT_JOB_ERROR, events.EVENT_JOB_MISSED,
+                 events.EVENT_JOB_MAX_INSTANCES):
+        assert mask & code, code
+    # Nothing else: a listener woken by every successful run would send one
+    # alert every five minutes, which is the same as sending none.
+    assert not mask & events.EVENT_JOB_EXECUTED
+
+
+def test_a_pass_that_raised_names_its_job_and_its_cause(caplog):
+    with caplog.at_level("ERROR"):
+        main.report_job_trouble(
+            _Event(events.EVENT_JOB_ERROR, "source_feed_sync", RuntimeError("no route"))
+        )
+    assert "source_feed_sync" in caplog.text
+    # The class as well as the message: a mapped transport error often
+    # stringifies to nothing at all, and then the class is all there is.
+    assert "RuntimeError" in caplog.text
+    assert "no route" in caplog.text
+
+
+def test_a_skipped_run_is_reported_although_nothing_raised(caplog):
+    """The event carries no exception, and it is the most invisible of the three."""
+    with caplog.at_level("ERROR"):
+        main.report_job_trouble(_Event(events.EVENT_JOB_MAX_INSTANCES, "source_chapter_sweep"))
+    assert "source_chapter_sweep" in caplog.text
+    assert "overran" in caplog.text
+    # No exception on the event, so nothing may be invented about a cause.
+    assert "None" not in caplog.text
+
+
+def test_a_listener_that_cannot_send_still_writes_the_log_line(caplog):
+    """Called with no running loop, which is what a synchronous caller is.
+
+    APScheduler catches what a listener raises and then drops the event, so a
+    listener that throws loses the report of the very failure it was woken for.
+    """
+    with caplog.at_level("ERROR"):
+        main.report_job_trouble(_Event(events.EVENT_JOB_MISSED, "name_key_drain"))
+    assert "name_key_drain" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_alert_names_the_condition_rather_than_the_occurrence(monkeypatch):
+    """Two identical failures are one condition, and one alert an hour.
+
+    The key is what the cooldown is measured against, so a run time or an
+    attempt number in it would defeat the cooldown entirely.
+    """
+    sent = []
+
+    async def record(key, text):
+        sent.append((key, text))
+
+    monkeypatch.setattr(main.telegram, "send_alert", record)
+    main.report_job_trouble(
+        _Event(events.EVENT_JOB_ERROR, "source_feed_sync", RuntimeError("no route"))
+    )
+    main.report_job_trouble(_Event(events.EVENT_JOB_MAX_INSTANCES, "source_feed_sync"))
+    await asyncio.sleep(0)
+
+    keys = [key for key, _ in sent]
+    assert keys == ["job.source_feed_sync.error", "job.source_feed_sync.overran"]
+    # The two ways one job can fail are two conditions: a pass that is
+    # overrunning must not be silenced by an earlier pass that raised.
+    assert len(set(keys)) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_send_in_flight_is_held_until_it_finishes(monkeypatch):
+    """`create_task` keeps only a weak reference to what it returns.
+
+    Without somewhere to hold the task, a send can be collected mid-flight and
+    the alert never arrives -- the one failure an alerting system cannot have.
+    """
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow(key, text):
+        started.set()
+        await release.wait()
+
+    monkeypatch.setattr(main.telegram, "send_alert", slow)
+    main.report_job_trouble(_Event(events.EVENT_JOB_MISSED, "name_key_drain"))
+    await started.wait()
+
+    assert len(main._alert_tasks) == 1
+    release.set()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    # And released again once it is done, so a long-lived process does not
+    # accumulate one entry per failure it ever reported.
+    assert main._alert_tasks == set()

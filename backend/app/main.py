@@ -4,6 +4,9 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
+from apscheduler.events import (
+    EVENT_JOB_ERROR, EVENT_JOB_MAX_INSTANCES, EVENT_JOB_MISSED,
+)
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -325,6 +328,59 @@ def configure_logging() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
+# What APScheduler itself has to say about a pass that did not work, in the
+# three shapes that matter here. The slug names the condition for the alert's
+# cooldown; the phrase is what a person reads.
+#
+# `max_instances` is the one worth explaining. The scheduler runs with
+# `coalesce=True, max_instances=1`, so a pass that overruns its interval is not
+# queued and not killed -- the tick is dropped. The process stays up, the log
+# stays quiet, and the work simply stops happening at the rate it is supposed
+# to. That silence is the failure this listener exists to break.
+_JOB_TROUBLE = {
+    EVENT_JOB_ERROR: ("error", "raised"),
+    EVENT_JOB_MISSED: ("missed", "was missed"),
+    EVENT_JOB_MAX_INSTANCES: ("overran", "overran its window and was skipped"),
+}
+# `asyncio.create_task` keeps only a weak reference to what it returns. Without
+# somewhere to hold it, a send can be collected mid-flight and the alert simply
+# never arrives -- the one failure mode an alerting system cannot have.
+_alert_tasks: set[asyncio.Task] = set()
+
+
+def report_job_trouble(event) -> None:
+    """Turn one scheduler event into a log line and an alert.
+
+    A plain `def` rather than a coroutine: APScheduler calls its listeners
+    synchronously, on the loop thread, and never awaits what they return. The
+    send is handed to a task so that a Telegram POST -- ten seconds in the
+    worst case -- can never sit between the scheduler and its next tick.
+
+    Nothing here is allowed to raise. A listener that throws loses the event it
+    was handling, and losing the report of a failure is worse than the failure.
+    """
+    slug, phrase = _JOB_TROUBLE.get(event.code, ("unknown", "reported something"))
+    exception = getattr(event, "exception", None)
+    detail = ""
+    if exception is not None:
+        # The class first: a mapped transport error often stringifies to
+        # nothing at all, and then the class is the only thing left saying
+        # what went wrong.
+        detail = f": {type(exception).__name__}: {str(exception)[:300]}"
+    message = f"Job {event.job_id} {phrase}{detail}"
+    logger.error(message)
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        # A scheduler driven from outside an event loop, which is every test
+        # that fires an event by hand. The log line has already gone out.
+        return
+    task = asyncio.create_task(telegram.send_alert(f"job.{event.job_id}.{slug}", message))
+    _alert_tasks.add(task)
+    task.add_done_callback(_alert_tasks.discard)
+
+
 def register_background_jobs(scheduler, *, now=None) -> None:
     """Put the five recurring passes on the scheduler.
 
@@ -375,6 +431,13 @@ def register_background_jobs(scheduler, *, now=None) -> None:
         minutes=SWEEP_INTERVAL_MINUTES,
         id="source_chapter_sweep",
         next_run_time=now + timedelta(minutes=SWEEP_FIRST_RUN_MINUTES),
+    )
+    # Registered here rather than in `lifespan` for the reason the jobs are:
+    # this function is the one statement of what the deployment does on its
+    # own, and a watch that lives somewhere else is a watch nothing reads back.
+    scheduler.add_listener(
+        report_job_trouble,
+        EVENT_JOB_ERROR | EVENT_JOB_MISSED | EVENT_JOB_MAX_INSTANCES,
     )
 
 
