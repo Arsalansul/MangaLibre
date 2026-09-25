@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import logging
@@ -11,7 +12,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import selectinload
 from typing import Annotated, Optional, List
 
-from app.database.session import background_session, get_db
+from app.database.session import async_session, background_session, get_db
 from app.models.models import Title, Genre, TitleGenre, Author, Chapter, LogicalChapter, SourceRelease, SourceTitleMapping, Team, TitleRelation, is_local_title
 from app.schemas.schemas import ChapterSourceResponse, RelatedTitleListResponse, TitleResponse, TitleListResponse, TitleSourceResponse, TitleTeamResponse, ChapterResponse, TitleUpdate
 from app.services.mangadex_service import mangadex_service
@@ -671,34 +672,53 @@ async def get_chapter_pages(chapter_mangadex_id: str):
 
 
 @router.get("/release/{release_id}/pages")
-async def get_source_release_pages(release_id: int, db: AsyncSession = Depends(get_db)):
-    """Get pages through the provider that owns this stored source release."""
-    release = await db.scalar(
-        select(SourceRelease).where(
-            SourceRelease.id == release_id,
-            SourceRelease.is_available.is_(True),
-        )
-    )
-    if release is None:
+async def get_source_release_pages(release_id: int):
+    """Get pages through the provider that owns this stored source release.
+
+    No `Depends(get_db)` on purpose. The database answers one question here and
+    is then done, while the rest of the request is spent waiting on somebody
+    else's website -- and a request-scoped session holds its pooled connection
+    until the handler returns. That is the very thing app/database/session.py
+    splits the pools to prevent, except the request pool has no smaller half to
+    absorb it: readers on a source that had stopped answering emptied all
+    thirty slots, and the readers behind them were handed a pool timeout
+    instead of a chapter. Read, close, then go out to the network.
+    """
+    async with async_session() as db:
+        row = (await db.execute(
+            select(SourceRelease.source_key, SourceRelease.source_chapter_id).where(
+                SourceRelease.id == release_id,
+                SourceRelease.is_available.is_(True),
+            )
+        )).first()
+    if row is None:
         raise HTTPException(status_code=404, detail="Глава не найдена")
+    source_key, source_chapter_id = row
 
     try:
-        provider = chapter_provider_registry.get(release.source_key)
+        provider = chapter_provider_registry.get(source_key)
     except LookupError as exc:
         # Stored by a source this build no longer registers: nothing can read it.
         raise HTTPException(status_code=404, detail="Глава не найдена") from exc
     try:
-        chapter_pages = await page_list_cache.get_or_fetch(
-            release.source_key,
-            release.source_chapter_id,
-            lambda: provider.get_pages(release.source_chapter_id),
+        # Without a bound, a source that has stopped answering keeps the reader
+        # on a blank page for as long as its own client allows -- thirty seconds
+        # per upstream request, and a page list costs more than one. Twelve is
+        # what app/api/search.py already gives an external call.
+        chapter_pages = await asyncio.wait_for(
+            page_list_cache.get_or_fetch(
+                source_key,
+                source_chapter_id,
+                lambda: provider.get_pages(source_chapter_id),
+            ),
+            timeout=12,
         )
-    except (httpx.HTTPError, ValueError, OSError) as exc:
+    except (httpx.HTTPError, ValueError, OSError, asyncio.TimeoutError) as exc:
         logger.warning("Chapter page provider failed for release_id=%s source=%s",
-                       release.id, release.source_key, exc_info=True)
+                       release_id, source_key, exc_info=True)
         raise HTTPException(status_code=502, detail="Источник страниц временно недоступен") from exc
     pages = list(chapter_pages.pages)
-    return {"pages": pages, "total": len(pages), "chapter_id": str(release.id)}
+    return {"pages": pages, "total": len(pages), "chapter_id": str(release_id)}
 
 
 @router.get("/{title_id}/related", response_model=RelatedTitleListResponse)
