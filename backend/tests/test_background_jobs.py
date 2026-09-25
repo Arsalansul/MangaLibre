@@ -125,3 +125,18 @@ def test_no_pass_fires_the_moment_the_process_comes_up():
     """
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     assert all(job["next_run_time"] > now for job in _registered(now=now).values())
+
+
+def test_the_httpx_logger_stays_above_info_because_its_lines_carry_the_bot_token():
+    """Pinned for tidiness once; load-bearing for a secret now.
+
+    httpx logs the whole request line at INFO, and the Telegram bot carries its
+    token in the path, so an unpinned httpx writes `POST /bot<token>/sendMessage`
+    on every send. The docstring of `configure_logging` explains the pin by
+    noise, and noise is a reason somebody eventually decides to accept -- this
+    is what makes that decision fail loudly instead.
+    """
+    import logging
+
+    main.configure_logging()
+    assert logging.getLogger("httpx").level > logging.INFO

@@ -35,6 +35,19 @@ _client: Optional[httpx.AsyncClient] = None
 _client_lock = asyncio.Lock()
 
 
+def redact(text: str) -> str:
+    """Take the bot token out of anything on its way to the log.
+
+    The token is part of the path of every request this module makes, so any
+    string httpx hands back -- an exception message, a response body, a URL an
+    intermediary echoed -- is a candidate to carry it out. Stripping it once on
+    the way out is cheaper than auditing each producer, and it holds when a
+    later httpx starts putting the request line in places it does not today.
+    """
+    token = get_settings().TELEGRAM_BOT_TOKEN.strip()
+    return text.replace(token, "<token>") if token else text
+
+
 async def _get_client() -> httpx.AsyncClient:
     global _client
     if _client is None:
@@ -131,7 +144,13 @@ async def send_bug_report(message: str) -> bool:
             },
         )
     except httpx.HTTPError as exc:
-        logger.warning("Bug report could not be delivered to Telegram: %s", exc)
+        # The class is named separately because a mapped transport error often
+        # carries no message at all: a bare ReadTimeout stringifies to "" and
+        # wrote a log line with an empty space where the cause belongs.
+        logger.warning(
+            "Bug report could not be delivered to Telegram: %s: %s",
+            type(exc).__name__, redact(str(exc)),
+        )
         return False
 
     if response.status_code != 200:
@@ -141,7 +160,7 @@ async def send_bug_report(message: str) -> bool:
         logger.warning(
             "Telegram refused a bug report (HTTP %s): %s",
             response.status_code,
-            response.text[:500],
+            redact(response.text[:500]),
         )
         return False
     return True

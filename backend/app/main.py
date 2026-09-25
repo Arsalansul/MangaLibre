@@ -307,6 +307,12 @@ def configure_logging() -> None:
     it: a sweep tick is a hundred outbound requests, and one line each would
     bury the five reports this exists to show. SQLAlchemy needs no pin --
     `echo=False` holds its loggers at WARNING regardless of the root.
+
+    The second reason is why the pin is not merely tidy: httpx logs the whole
+    request line, and the Telegram bot carries its token in the path, so one
+    INFO line reads `POST /bot<token>/sendMessage`. Lifting this pin to debug
+    something else would put the token in the log as a side effect nobody
+    asked for, which is why a test holds it.
     """
     root = logging.getLogger()
     if not root.handlers:

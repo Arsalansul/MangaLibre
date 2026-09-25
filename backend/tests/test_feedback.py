@@ -189,6 +189,64 @@ async def test_telegram_being_unreachable_is_not_an_exception(monkeypatch, teleg
 
 
 @pytest.mark.asyncio
+async def test_a_failure_to_deliver_never_writes_the_bot_token_to_the_log(
+    monkeypatch, telegram_transport, caplog
+):
+    """The token is in the path of every request, so it can ride out on anything.
+
+    httpx today builds transport errors from a message that holds no URL, so
+    this is not a live leak -- it is the guard that keeps one from appearing.
+    A later httpx putting the request line into the message, or an intermediary
+    echoing the URL back, would otherwise reach the log unnoticed.
+    """
+    monkeypatch.setattr(telegram, "get_settings", _configured)
+
+    def echoes_the_url(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError(f"cannot connect to {request.url}", request=request)
+
+    telegram_transport(echoes_the_url)
+    with caplog.at_level("WARNING"):
+        assert await telegram.send_bug_report("отчёт") is False
+
+    assert "424242:test-token" not in caplog.text
+    assert "<token>" in caplog.text
+    # The class is the only thing left saying what went wrong.
+    assert "ConnectError" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_timeout_with_no_message_still_names_its_cause(
+    monkeypatch, telegram_transport, caplog
+):
+    # httpx maps a read timeout to an exception whose str() is empty, which
+    # used to log a line with a blank where the reason belongs.
+    monkeypatch.setattr(telegram, "get_settings", _configured)
+
+    def times_out(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("", request=request)
+
+    telegram_transport(times_out)
+    with caplog.at_level("WARNING"):
+        assert await telegram.send_bug_report("отчёт") is False
+    assert "ReadTimeout" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_quoting_the_url_back_is_redacted_too(
+    monkeypatch, telegram_transport, caplog
+):
+    # Telegram answers 401 with its own body, and a proxy in front of it may
+    # answer with the request line instead. Both go through the same door.
+    monkeypatch.setattr(telegram, "get_settings", _configured)
+    telegram_transport(lambda request: httpx.Response(
+        401, text=f"no such bot: {request.url}"))
+    with caplog.at_level("WARNING"):
+        assert await telegram.send_bug_report("отчёт") is False
+    assert "424242:test-token" not in caplog.text
+    assert "<token>" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_nothing_is_sent_when_telegram_is_not_configured(monkeypatch, telegram_transport):
     monkeypatch.setattr(telegram, "get_settings", Settings)
     seen = telegram_transport(lambda request: httpx.Response(200, json={"ok": True}))
