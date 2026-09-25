@@ -144,6 +144,25 @@ async def test_a_work_the_bridge_leaves_unnamed_borrows_the_name_it_was_filed_un
 
 
 @pytest.mark.asyncio
+async def test_the_status_a_source_puts_in_the_author_field_is_not_a_person():
+    """The same source answers `This is ON-GOING series` where authors belong.
+
+    Stored, it would become one author credited with every work MANGAFREAK
+    describes, and the catalogue matcher treats a shared author as evidence
+    that two titles are the same one.
+    """
+    details = {"manga": dict(DETAILS["manga"],
+                             authors=["This is ON-GOING series"]),
+               "chapters": DETAILS["chapters"]}
+    provider, client = _provider(details)
+    try:
+        found = await provider.catalog_metadata("01J76XYD4QRG8G6N69W99GE8K0")
+    finally:
+        await client.aclose()
+    assert found.snapshot["authors"] == []
+
+
+@pytest.mark.asyncio
 async def test_the_name_the_source_gives_is_never_overridden_by_the_queued_one():
     """The fallback is a last resort, not a preference.
 

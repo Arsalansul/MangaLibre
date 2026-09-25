@@ -39,10 +39,45 @@ _PLACEHOLDERS = {
     "mangaka", "автор", "художник", "сценарий", "рисунок",
     "неизвестно", "неизвестен", "нет данных", "не указан", "не указано",
 }
+# A site with no author to report often prints what it does have in that
+# field: the publication status, or a whole sentence about the work.
+# MANGAFREAK answers "This is ON-GOING series" for every title it describes.
+# Matched on whole words rather than substrings -- `Isa`, `Ise`, `Ono` and
+# `ONE` are people -- and on pairs of adjacent words too, because the same
+# status is written `ON-GOING`, `on going` and `ongoing` by three sites.
+_STATUS_WORDS = {
+    "ongoing", "completed", "complete", "finished", "publishing", "hiatus",
+    "dropped", "cancelled", "canceled", "discontinued", "serialization",
+    "выходит", "завершен", "завершён", "заморожен", "приостановлен",
+    "продолжается", "выпускается",
+}
+# Words that only ever appear in a sentence about a work, never as part of
+# anyone's name. Applied to multi-word entries alone, so a one-word name is
+# never at risk. `the`, `a` and `and` are deliberately absent: scanlation
+# groups really are named that way.
+_SENTENCE_WORDS = {
+    "this", "is", "are", "was", "were", "be", "series", "это", "есть",
+}
 # A person's name is short. Anything longer is a selector that escaped its
 # container and swallowed a paragraph of the page.
 MAX_AUTHOR_LENGTH = 80
 MAX_AUTHORS = 8
+
+
+def _states_a_fact_about_the_work(name: str) -> bool:
+    """Whether this fragment talks about the work instead of naming a person.
+
+    Two independent tests, either of which is enough. `This is ON-GOING series`
+    is caught by each of them alone, so the guard is not a shape cut around the
+    one string that prompted it.
+    """
+    words = _key_words(name)
+    if not words:
+        return False
+    pairs = {first + second for first, second in zip(words, words[1:])}
+    if (set(words) | pairs) & _STATUS_WORDS:
+        return True
+    return len(words) > 1 and bool(set(words) & _SENTENCE_WORDS)
 
 
 def author_names(value: object) -> list[str]:
@@ -54,6 +89,8 @@ def author_names(value: object) -> list[str]:
     for part in _SEPARATORS.split(text):
         name = _ROLE_PREFIX.sub("", part).strip(" .　")
         if not name or name.casefold() in _PLACEHOLDERS or len(name) > MAX_AUTHOR_LENGTH:
+            continue
+        if _states_a_fact_about_the_work(name):
             continue
         names.append(name)
     return list(dict.fromkeys(names))[:MAX_AUTHORS]
