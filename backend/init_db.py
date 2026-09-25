@@ -528,6 +528,17 @@ async def create_tables():
             )
         """))
         await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_chapter_pages_release_id ON chapter_pages (release_id)"))
+        # What the canaries saw last time. One row per signal, no id of its own:
+        # the question is what is true now, not what was ever true, and keeping
+        # a history here would only invite a query nobody wrote.
+        await conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS canary_snapshots (
+                signal VARCHAR PRIMARY KEY,
+                observed JSON NOT NULL,
+                streak INTEGER NOT NULL DEFAULT 0,
+                observed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+        """))
         await conn.execute(text(
             "ALTER TABLE source_releases ADD COLUMN IF NOT EXISTS "
             "team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL"

@@ -646,3 +646,30 @@ class ChapterPage(Base):
     height = Column(Integer, nullable=False)
 
     release = relationship("SourceRelease", back_populates="pages")
+
+
+class CanarySnapshot(Base):
+    """What one canary saw last time, so this time has something to compare to.
+
+    The canaries ask questions whose answer is only meaningful against the
+    previous answer: how many sources the feed walk touched, how many chapters
+    it retired, when a pass last did any work at all. Held in memory that would
+    be true until the first restart -- and a restart is exactly when a thing
+    starts going wrong, so the comparison would be missing at the moment it is
+    needed. Four rows in a table is the cheapest way to survive one.
+
+    `streak` is why a single reading is not enough to store. A pass finding
+    nothing once is ordinary -- a source was down, a feed was empty -- and a
+    pass finding nothing twice running is a fault. Alerting on the first
+    reading would have the bot cry wolf every time a site had a bad minute.
+    """
+
+    __tablename__ = "canary_snapshots"
+
+    # The condition's own name (`feed.sources_dropped`), not a row id: there is
+    # exactly one current reading per canary and the name is what asks for it.
+    signal = Column(String, primary_key=True)
+    observed = Column(JSON, nullable=False)
+    streak = Column(Integer, nullable=False, default=0, server_default="0")
+    observed_at = Column(DateTime(timezone=True), server_default=func.now(),
+                         onupdate=func.now(), nullable=False)
