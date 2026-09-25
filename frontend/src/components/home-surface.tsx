@@ -148,7 +148,7 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
 
     <section className={styles.shelfSection} aria-labelledby="popular-heading">
       <div className={styles.sectionHeading}><h2 id="popular-heading">{t("popular")}</h2><Link href="/catalog?sort=rating">{t("viewAll")} <span aria-hidden="true">→</span></Link></div>
-      {shelf.length ? <div className={styles.shelf}>{shelf.map((title) => <CoverLink key={title.id} title={title} language={language} />)}</div> : <p className={styles.empty}>{t("popularPending")}</p>}
+      {shelf.length ? <div className={styles.shelf}>{shelf.map((title) => <CoverLink key={title.id} title={title} language={language} showTitle />)}</div> : <p className={styles.empty}>{t("popularPending")}</p>}
     </section>
 
     <section className={styles.catalogSection} aria-labelledby="new-heading">

@@ -1,15 +1,24 @@
 """The MWX cover route, called directly the way the rest of this suite does it.
 
 The interesting behaviour is which mapping is chosen and what the response
-promises about freshness; neither shows better through a request round trip,
-and the route needs a database session.
+promises about freshness; neither shows better through a request round trip.
+
+The route opens its own session through the module-level `async_session`, so
+every test here has to monkeypatch that name. Without it the route would not
+fail loudly -- it would reach whatever DATABASE_URL the environment carries and
+produce a plausible-looking 404 from a database with no tables in it.
+
+Fixture data is created and the fixture session closed *before* the route is
+called. These engines use StaticPool over in-memory SQLite, which hands the same
+connection to every checkout, so a route called from inside an open fixture
+session would silently share its transaction and pass for the wrong reason.
 """
 import asyncio
 from io import BytesIO
 
 import httpx
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import HTTPException
 from PIL import Image
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
@@ -60,6 +69,7 @@ async def test_cover_route_skips_a_mapping_with_no_cover(monkeypatch):
     engine, factory = await _factory()
     provider = MwxChapterProvider(SPEC)
     provider.limits = SourceLimits.create(html=2, image=2)
+    monkeypatch.setattr(api, "async_session", factory)
     monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(8))
     monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
     asked = []
@@ -75,7 +85,8 @@ async def test_cover_route_skips_a_mapping_with_no_cover(monkeypatch):
                 ("mwx-mangapoisk", {}),
                 ("mwx-yagami", {"cover_image": "https://read.yagami.me/cover.png"}),
             ])
-            response = await api.mwx_cover(title.id, db=db)
+            title_id = title.id
+        response = await api.mwx_cover(title_id)
         assert response.body == png()
         assert asked == ["https://read.yagami.me/cover.png"]
         # Pinned deliberately: nginx is told to ignore this header and hold the
@@ -88,13 +99,15 @@ async def test_cover_route_skips_a_mapping_with_no_cover(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_cover_route_is_404_when_no_source_has_one():
+async def test_cover_route_is_404_when_no_source_has_one(monkeypatch):
     engine, factory = await _factory()
+    monkeypatch.setattr(api, "async_session", factory)
     try:
         async with factory() as db:
             title = await _title(db, snapshots=[("mwx-yagami", {})])
-            with pytest.raises(HTTPException) as failure:
-                await api.mwx_cover(title.id, db=db)
+            title_id = title.id
+        with pytest.raises(HTTPException) as failure:
+            await api.mwx_cover(title_id)
         assert failure.value.status_code == 404
     finally:
         await engine.dispose()
@@ -112,6 +125,7 @@ async def test_a_cover_from_an_unlisted_host_is_a_cacheable_404(monkeypatch):
     engine, factory = await _factory()
     provider = MwxChapterProvider(SPEC)
     provider.limits = SourceLimits.create(html=2, image=1)
+    monkeypatch.setattr(api, "async_session", factory)
     monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(8))
     monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
 
@@ -124,9 +138,10 @@ async def test_a_cover_from_an_unlisted_host_is_a_cacheable_404(monkeypatch):
             title = await _title(db, snapshots=[
                 ("mwx-yagami", {"cover_image": "https://read.yagami.me.evil.test/cover.png"}),
             ])
-            async with provider.limits.image_slots:
-                with pytest.raises(HTTPException) as failure:
-                    await asyncio.wait_for(api.mwx_cover(title.id, db=db), 2)
+            title_id = title.id
+        async with provider.limits.image_slots:
+            with pytest.raises(HTTPException) as failure:
+                await asyncio.wait_for(api.mwx_cover(title_id), 2)
         assert failure.value.status_code == 404
     finally:
         await engine.dispose()
@@ -142,6 +157,7 @@ async def test_a_cover_the_source_dropped_stops_costing_a_request_per_visitor(
     engine, factory = await _factory()
     provider = MwxChapterProvider(SPEC)
     provider.limits = SourceLimits.create(html=2, image=2)
+    monkeypatch.setattr(api, "async_session", factory)
     monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(8))
     monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
 
@@ -156,8 +172,9 @@ async def test_a_cover_the_source_dropped_stops_costing_a_request_per_visitor(
             title = await _title(db, snapshots=[
                 ("mwx-yagami", {"cover_image": "https://read.yagami.me/cover.png"}),
             ])
-            with pytest.raises(HTTPException) as failure:
-                await api.mwx_cover(title.id, db=db)
+            title_id = title.id
+        with pytest.raises(HTTPException) as failure:
+            await api.mwx_cover(title_id)
         assert failure.value.status_code == expected
     finally:
         await engine.dispose()
@@ -166,3 +183,84 @@ async def test_a_cover_the_source_dropped_stops_costing_a_request_per_visitor(
 def test_thread_pool_must_outsize_the_image_ceiling():
     with pytest.raises(ValueError, match="BLOCKING_THREAD_POOL_SIZE"):
         Settings(BLOCKING_THREAD_POOL_SIZE=32, MWX_IMAGE_CONCURRENCY=32)
+
+
+@pytest.mark.asyncio
+async def test_a_disabled_source_does_not_hide_a_working_siblings_cover(monkeypatch):
+    """Disabling a source must not take the title's cover down with it.
+
+    The pick used to be "first mapping that has a cover_image", registered or
+    not. A disabled source that happened to sort first therefore answered 404 --
+    which nginx holds for ten minutes -- while a sibling on the same title had a
+    perfectly good cover one row away.
+    """
+    engine, factory = await _factory()
+    sibling = MwxChapterProvider({**SPEC, "parser": "mangapoisk", "name": "MangaPoisk",
+                                  "html_hosts": ["mangapoisk.me"],
+                                  "image_hosts": ["static2.mangapoisk.me"],
+                                  "cover_hosts": ["static2.mangapoisk.me"]})
+    sibling.limits = SourceLimits.create(html=2, image=2)
+    monkeypatch.setattr(api, "async_session", factory)
+    monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(8))
+
+    def get(key):
+        if key == "mwx-yagami":
+            raise LookupError(key)
+        return sibling
+
+    monkeypatch.setattr(api.chapter_provider_registry, "get", get)
+    asked = []
+
+    async def fetch_cover(url, title_url):
+        asked.append(url)
+        return png(), url, "image/png"
+
+    monkeypatch.setattr(sibling, "fetch_cover", fetch_cover)
+    try:
+        async with factory() as db:
+            title = await _title(db, snapshots=[
+                ("mwx-yagami", {"cover_image": "https://read.yagami.me/cover.png"}),
+                ("mwx-mangapoisk", {"cover_image": "https://static2.mangapoisk.me/cover.png"}),
+            ])
+            title_id = title.id
+        response = await api.mwx_cover(title_id)
+        assert response.body == png()
+        assert asked == ["https://static2.mangapoisk.me/cover.png"]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_the_cover_pick_does_not_depend_on_row_order(monkeypatch):
+    """The sibling that wins is the one that sorts first, not the one the
+    database happened to hand back first.
+
+    The route selects columns now, and the pick reads as "first row with a
+    usable cover". That sentence only means something if the order is stated,
+    which is what the ORDER BY in the route is for -- this test is what stops a
+    later edit from dropping it and rediscovering the coin flip in production.
+    """
+    engine, factory = await _factory()
+    provider = MwxChapterProvider(SPEC)
+    provider.limits = SourceLimits.create(html=2, image=2)
+    monkeypatch.setattr(api, "async_session", factory)
+    monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(8))
+    monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
+    asked = []
+
+    async def fetch_cover(url, title_url):
+        asked.append(url)
+        return png(), url, "image/png"
+
+    monkeypatch.setattr(provider, "fetch_cover", fetch_cover)
+    try:
+        async with factory() as db:
+            title = await _title(db, snapshots=[
+                ("mwx-yagami", {"cover_image": "https://read.yagami.me/first.png"}),
+                ("mwx-mangapoisk", {"cover_image": "https://read.yagami.me/second.png"}),
+            ])
+            title_id = title.id
+        await api.mwx_cover(title_id)
+        assert asked == ["https://read.yagami.me/first.png"]
+    finally:
+        await engine.dispose()

@@ -88,7 +88,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
             </div>
 
             {/* Rating */}
-            <div className="mb-4"><TitleRating titleId={title.id} initialAverage={title.rating} initialVotes={title.rating_count} /></div>
+            <div className="mb-4"><TitleRating titleId={title.id} initialAverage={title.rating} initialVotes={title.rating_count} seedSource={title.rating_seed_source} seedSourceUrl={title.rating_seed_source_url} /></div>
 
             {/* Actions */}
             <div className="flex flex-wrap gap-3 mb-6">

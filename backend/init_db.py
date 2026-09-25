@@ -18,9 +18,30 @@ from sqlalchemy import select, text, update
 from app.database.session import engine, async_session
 from app.models.models import Base, Genre, GenreAlias
 from app.services.genre_vocabulary import CANON, alias_key, iter_aliases
+from app.services.title_index import NAME_KEY_VERSION
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+
+# Hoisted out of the function so the test suite can run it: every other
+# statement here is Postgres-shaped, but this one has to be right the first
+# time it meets a real catalogue, and `CURRENT_TIMESTAMP` costs nothing over
+# `now()` while making the whole thing executable on SQLite.
+BACKFILL_MANGADEX_MAPPINGS = """
+    INSERT INTO source_title_mappings
+        (title_id, source_key, source_title_id, confirmed, created_at, updated_at)
+    SELECT id, 'mangadex', mangadex_id, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM titles
+    WHERE mangadex_id IS NOT NULL
+      AND mangadex_id NOT LIKE 'local:%'
+      AND NOT EXISTS (
+            SELECT 1 FROM source_title_mappings AS existing
+            WHERE existing.title_id = titles.id
+              AND existing.source_key = 'mangadex'
+        )
+    ON CONFLICT DO NOTHING
+"""
 
 
 async def create_tables():
@@ -53,6 +74,17 @@ async def create_tables():
         await conn.execute(text(
             "ALTER TABLE titles ADD COLUMN IF NOT EXISTS relations_refreshed_at TIMESTAMPTZ"
         ))
+        await conn.execute(text("ALTER TABLE titles ADD COLUMN IF NOT EXISTS rating_seed DOUBLE PRECISION"))
+        await conn.execute(text(
+            "ALTER TABLE titles ADD COLUMN IF NOT EXISTS rating_seed_count INTEGER NOT NULL DEFAULT 0"
+        ))
+        await conn.execute(text("ALTER TABLE titles ADD COLUMN IF NOT EXISTS rating_seed_source VARCHAR"))
+        await conn.execute(text("ALTER TABLE titles ADD COLUMN IF NOT EXISTS rating_seed_source_url VARCHAR"))
+        await conn.execute(text("ALTER TABLE titles ADD COLUMN IF NOT EXISTS rating_seed_checked_at TIMESTAMPTZ"))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_titles_rating_seed_pending "
+            "ON titles (id) WHERE rating_seed_checked_at IS NULL"
+        ))
         await conn.execute(text(
             "ALTER TABLE titles ADD COLUMN IF NOT EXISTS "
             "chapter_counts_by_language JSON NOT NULL DEFAULT '{}'::json"
@@ -72,6 +104,79 @@ async def create_tables():
         await conn.execute(text(
             "ALTER TABLE source_title_mappings ADD COLUMN IF NOT EXISTS chapters_refreshed_at TIMESTAMPTZ"
         ))
+        # The order the sweep draws in, declared alongside the column it reads.
+        # Both are also on the model, which is the definition the test database
+        # gets -- `create_all` never runs against this one. The partial index
+        # empties itself once every mapping has been asked about once.
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_source_title_mappings_unswept "
+            "ON source_title_mappings (source_key, id) WHERE chapters_refreshed_at IS NULL"
+        ))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_source_title_mappings_swept "
+            "ON source_title_mappings (source_key, chapters_refreshed_at)"
+        ))
+        # Manga Geko exposes a `coming_soon` UI card beside real chapters. Old
+        # builds treated it as a structural parser failure and permanently
+        # stopped the mapping. The adapter now skips that card, so release only
+        # mappings stopped for this exact, now-understood shape.
+        await conn.execute(text("""
+            UPDATE source_title_mappings
+            SET chapter_refresh_error = NULL,
+                chapter_refresh_failed_at = NULL,
+                chapters_refreshed_at = NULL
+            WHERE source_key = 'mwx-mangarawclub'
+              AND lower(chapter_refresh_error) ~ 'coming[_ -]*soon'
+        """))
+        # Re-evaluate Manga Geko mappings stopped only because the site had a
+        # valid, structurally empty all-chapters page. The adapter can now tell
+        # that state from a broken chapter selector.
+        await conn.execute(text("""
+            UPDATE source_title_mappings
+            SET chapter_refresh_error = NULL,
+                chapter_refresh_failed_at = NULL,
+                chapters_refreshed_at = NULL
+            WHERE source_key = 'mwx-mangarawclub'
+              AND chapter_refresh_error =
+                  'mangarawclub: главы не найдены; возможно, источник требует адаптер'
+        """))
+        # Some Manga Geko lists contain one corrupt CDN-like row among hundreds
+        # of valid numbered chapters. The adapter now discards that row rather
+        # than stopping the whole title, so retry mappings stopped by that
+        # recognisable label shape.
+        await conn.execute(text("""
+            UPDATE source_title_mappings
+            SET chapter_refresh_error = NULL,
+                chapter_refresh_failed_at = NULL,
+                chapters_refreshed_at = NULL
+            WHERE source_key = 'mwx-mangarawclub'
+              AND lower(chapter_refresh_error) ~
+                  '^cannot determine actual chapter number: chapters https?:'
+        """))
+        # Give every MangaDex-sourced title the mapping row it never got.
+        # `sync_manga` imported most of this catalogue and wrote the source's
+        # id into `titles.mangadex_id`, but never into `source_title_mappings`:
+        # MangaDex predates that table and was never moved onto it, so the one
+        # source the site was built around is the one source with no mappings
+        # at all.
+        #
+        # Invisible while MangaDex was only ever read through `titles`. It
+        # stops being invisible the moment a feed walker treats every source
+        # the same way: `sync_title_chapters` raises LookupError without a
+        # mapping, the walker's first question ("do we already carry this
+        # work?") would need a MangaDex-shaped special case, and on the first
+        # pass every entry in the feed would be filed as a new candidate and
+        # fetched again -- thousands of requests for works we have had for
+        # years.
+        #
+        # `metadata_snapshot` stays NULL deliberately: `apply_snapshot` reads a
+        # missing snapshot as "no opinion was ever recorded" and then only
+        # fills fields that are still empty, leaving editorial edits alone.
+        # Writing today's MangaDex description in instead would make the next
+        # refresh believe it had authored every field it finds. `confirmed` is
+        # true because these are not guesses -- the title carries the source's
+        # own identifier, which is how it was created.
+        await conn.execute(text(BACKFILL_MANGADEX_MAPPINGS))
         await conn.execute(text("""
             UPDATE source_title_mappings SET source_key = 'mwx-mangabuff'
             WHERE source_key = 'mangabuff'
@@ -423,12 +528,51 @@ async def create_tables():
             )
         """))
         await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_chapter_pages_release_id ON chapter_pages (release_id)"))
+        # What the canaries saw last time. One row per signal, no id of its own:
+        # the question is what is true now, not what was ever true, and keeping
+        # a history here would only invite a query nobody wrote.
+        await conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS canary_snapshots (
+                signal VARCHAR PRIMARY KEY,
+                observed JSON NOT NULL,
+                streak INTEGER NOT NULL DEFAULT 0,
+                observed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+        """))
         await conn.execute(text(
             "ALTER TABLE source_releases ADD COLUMN IF NOT EXISTS "
             "team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL"
         ))
         await conn.execute(text(
             "CREATE INDEX IF NOT EXISTS ix_source_releases_team_id ON source_releases (team_id)"
+        ))
+        # The two halves of the orphaned-release canary's question: which
+        # retired chapters are there, and does an available release of the same
+        # chapter in the same language still exist. Without them the query is a
+        # parallel sequential scan of the whole 320 MB table plus a hash of its
+        # available side -- 453 ms and 115000 buffers every pass, which is a
+        # canary that evicts the readers' data to ask whether the readers are
+        # being served. With them it is 37 ms and reads nothing from disk.
+        #
+        # Both are partial, which is what makes them small enough for that to
+        # be true: 1.4 MB and 15 MB against a table where a full index on one
+        # column is 19 MB. They fit in shared_buffers, so the first pass after
+        # a container start is warm on the only pages it needs.
+        #
+        # The predicate spellings are load-bearing and must stay as they are.
+        # PostgreSQL only uses a partial index when it can prove the query's
+        # WHERE implies the index's, and SQLAlchemy renders `~Column` as
+        # `NOT source_releases.is_available`. Writing either predicate as
+        # `is_available = false` here would leave both indexes built, ignored
+        # and undetectable except by reading a plan.
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_source_releases_retired "
+            "ON source_releases (source_key, logical_chapter_id, language, updated_at) "
+            "WHERE NOT is_available"
+        ))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_source_releases_available_logical "
+            "ON source_releases (logical_chapter_id, language) WHERE is_available"
         ))
         # Searching by name used to expand every title's JSON names row by row,
         # over the whole catalogue, twice per request and once per word typed.
@@ -490,6 +634,54 @@ async def create_tables():
                 title, alt_titles, localized_titles
             )
         """))
+        # `title_name_keys` is the same idea one step further: the normalised
+        # names that matching a source card looks a title up by, stored instead
+        # of assembled from the whole catalogue on every pass.
+        #
+        # This trigger deliberately computes nothing. `search_text` can be
+        # written in SQL because `lower()` is `lower()` anywhere; a normalised
+        # match key cannot, because `normalized_name` folds with `casefold` and
+        # strips by Python's notion of a word character, and plpgsql's nearest
+        # equivalents disagree about the sharp s, the final sigma and whatever
+        # the database ctype currently calls a letter. A second spelling would
+        # also be the one piece of matching logic this repository cannot test:
+        # the test database is SQLite. So SQL records only that a row's names
+        # changed, which cannot be got wrong, and Python writes the keys.
+        await conn.execute(text("""
+            CREATE OR REPLACE FUNCTION titles_queue_name_keys() RETURNS trigger
+            LANGUAGE plpgsql AS $function$
+            BEGIN
+                INSERT INTO title_name_key_queue (title_id) VALUES (NEW.id)
+                ON CONFLICT DO NOTHING;
+                RETURN NULL;
+            END;
+            $function$
+        """))
+        await conn.execute(text("DROP TRIGGER IF EXISTS trg_titles_name_keys ON titles"))
+        # The column list must stay in step with `title_match.names_from`,
+        # which reads exactly these three. A fourth name column added there and
+        # not here would simply never be matched on.
+        await conn.execute(text("""
+            CREATE TRIGGER trg_titles_name_keys
+            AFTER INSERT OR UPDATE OF title, alt_titles, localized_titles ON titles
+            FOR EACH ROW EXECUTE FUNCTION titles_queue_name_keys()
+        """))
+        # Which version of `normalized_name` wrote the stored keys. When it
+        # changes they are all suspect and only a rebuild is right, so the
+        # table is emptied and the next pass fills it again -- what the
+        # `IS DISTINCT FROM` refill above does for `search_text`, which can
+        # compare the expression from SQL where this cannot. Kept as the
+        # table's comment rather than as a table holding a single row.
+        assert NAME_KEY_VERSION.isalnum()  # it is inlined below, not bound
+        stored = await conn.scalar(text(
+            "SELECT obj_description('title_name_keys'::regclass, 'pg_class')"
+        ))
+        if stored != NAME_KEY_VERSION:
+            await conn.execute(text("TRUNCATE title_name_keys"))
+            await conn.execute(text("DELETE FROM title_name_key_queue"))
+            await conn.execute(text(
+                f"COMMENT ON TABLE title_name_keys IS '{NAME_KEY_VERSION}'"
+            ))
         # The ambiguity queue keeps what it judged from, so an administrator can
         # compare two candidates without the page asking the source again.
         await conn.execute(text(

@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import logging
@@ -11,7 +12,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import selectinload
 from typing import Annotated, Optional, List
 
-from app.database.session import background_session, get_db
+from app.database.session import async_session, background_session, get_db
 from app.models.models import Title, Genre, TitleGenre, Author, Chapter, LogicalChapter, SourceRelease, SourceTitleMapping, Team, TitleRelation, is_local_title
 from app.schemas.schemas import ChapterSourceResponse, RelatedTitleListResponse, TitleResponse, TitleListResponse, TitleSourceResponse, TitleTeamResponse, ChapterResponse, TitleUpdate
 from app.services.mangadex_service import mangadex_service
@@ -187,6 +188,12 @@ async def _refresh_mwx_chapters(title_id: int, db: AsyncSession) -> None:
         # action must clear this state before automatic refreshes resume.
         if refresh_error:
             continue
+        if registered_provider(source_key) is None:
+            # A source this build no longer registers. There is nothing to
+            # refresh from it, and the generic handler below would answer the
+            # LookupError with a warning and a one-minute retry claim -- on
+            # every page view of every title the dropped source was mapped to.
+            continue
         claim_key = f"mwx-chapter-refresh:{title_id}:{source_key}"
         if not await redis_lock_manager.claim(claim_key, ttl=MWX_CHAPTER_REFRESH_INTERVAL):
             continue
@@ -227,15 +234,18 @@ async def _refresh_mwx_chapters(title_id: int, db: AsyncSession) -> None:
                 title_id, source_key, exc_info=True,
             )
         else:
+            # The stamp and the commit are `sync_title_chapters`'s own now, so
+            # that a title refreshed by the feed or by the sweep is marked the
+            # same way a viewed one is.
             succeeded = True
-            refreshed_mapping = await db.get(SourceTitleMapping, mapping_id)
-            refreshed_mapping.chapters_refreshed_at = datetime.now(timezone.utc)
-            await db.commit()
         finally:
             # A working source keeps its own thirty-minute interval. A failed
-            # one becomes retryable after a minute even when another source on
-            # the same title succeeded. Cancellation follows the same path.
-            if not succeeded and not terminal_failure:
+            # one keeps only a minute-long claim. Persistent parser failures
+            # are still blocked by their database flag, while clearing that
+            # flag after an adapter fix no longer leaves a stale 30-minute
+            # Redis claim that looks like an endless refresh. Cancellation
+            # follows the same path.
+            if not succeeded:
                 await redis_lock_manager.shorten(claim_key, MWX_CHAPTER_RETRY_INTERVAL)
 
 
@@ -262,6 +272,7 @@ async def get_catalog(
     year: Optional[int] = Query(None, ge=1900, le=2100),
     age: Optional[str] = Query(None, pattern="^(safe|adult)$"),
     min_rating: Optional[float] = Query(None, ge=0, le=10),
+    min_rating_count: Optional[int] = Query(None, ge=0),
     min_chapters: Optional[int] = Query(None, ge=0),
     chapter_language: Optional[str] = Query(
         None,
@@ -318,6 +329,8 @@ async def get_catalog(
         filters.append(Title.is_adult.is_(True))
     if min_rating is not None:
         filters.append(Title.rating >= min_rating)
+    if min_rating_count is not None:
+        filters.append(Title.rating_count >= min_rating_count)
     # `title_language` was the original, misleading public parameter name. Keep
     # it as an alias for bookmarked URLs/API clients, with the new name taking
     # precedence if both are supplied.
@@ -450,7 +463,7 @@ async def get_catalog(
         return (await db.execute(count_query)).scalar() or 0
 
     signature = hashlib.sha1(json.dumps([
-        type, status, year, age, min_rating, min_chapters,
+        type, status, year, age, min_rating, min_rating_count, min_chapters,
         requested_chapter_language, sorted(selected_ids), sorted(excluded_ids), match,
     ], default=str).encode()).hexdigest()[:16]
     total = await catalog_cache.get_or_compute(
@@ -659,34 +672,53 @@ async def get_chapter_pages(chapter_mangadex_id: str):
 
 
 @router.get("/release/{release_id}/pages")
-async def get_source_release_pages(release_id: int, db: AsyncSession = Depends(get_db)):
-    """Get pages through the provider that owns this stored source release."""
-    release = await db.scalar(
-        select(SourceRelease).where(
-            SourceRelease.id == release_id,
-            SourceRelease.is_available.is_(True),
-        )
-    )
-    if release is None:
+async def get_source_release_pages(release_id: int):
+    """Get pages through the provider that owns this stored source release.
+
+    No `Depends(get_db)` on purpose. The database answers one question here and
+    is then done, while the rest of the request is spent waiting on somebody
+    else's website -- and a request-scoped session holds its pooled connection
+    until the handler returns. That is the very thing app/database/session.py
+    splits the pools to prevent, except the request pool has no smaller half to
+    absorb it: readers on a source that had stopped answering emptied all
+    thirty slots, and the readers behind them were handed a pool timeout
+    instead of a chapter. Read, close, then go out to the network.
+    """
+    async with async_session() as db:
+        row = (await db.execute(
+            select(SourceRelease.source_key, SourceRelease.source_chapter_id).where(
+                SourceRelease.id == release_id,
+                SourceRelease.is_available.is_(True),
+            )
+        )).first()
+    if row is None:
         raise HTTPException(status_code=404, detail="Глава не найдена")
+    source_key, source_chapter_id = row
 
     try:
-        provider = chapter_provider_registry.get(release.source_key)
+        provider = chapter_provider_registry.get(source_key)
     except LookupError as exc:
         # Stored by a source this build no longer registers: nothing can read it.
         raise HTTPException(status_code=404, detail="Глава не найдена") from exc
     try:
-        chapter_pages = await page_list_cache.get_or_fetch(
-            release.source_key,
-            release.source_chapter_id,
-            lambda: provider.get_pages(release.source_chapter_id),
+        # Without a bound, a source that has stopped answering keeps the reader
+        # on a blank page for as long as its own client allows -- thirty seconds
+        # per upstream request, and a page list costs more than one. Twelve is
+        # what app/api/search.py already gives an external call.
+        chapter_pages = await asyncio.wait_for(
+            page_list_cache.get_or_fetch(
+                source_key,
+                source_chapter_id,
+                lambda: provider.get_pages(source_chapter_id),
+            ),
+            timeout=12,
         )
-    except (httpx.HTTPError, ValueError, OSError) as exc:
+    except (httpx.HTTPError, ValueError, OSError, asyncio.TimeoutError) as exc:
         logger.warning("Chapter page provider failed for release_id=%s source=%s",
-                       release.id, release.source_key, exc_info=True)
+                       release_id, source_key, exc_info=True)
         raise HTTPException(status_code=502, detail="Источник страниц временно недоступен") from exc
     pages = list(chapter_pages.pages)
-    return {"pages": pages, "total": len(pages), "chapter_id": str(release.id)}
+    return {"pages": pages, "total": len(pages), "chapter_id": str(release_id)}
 
 
 @router.get("/{title_id}/related", response_model=RelatedTitleListResponse)
@@ -1127,21 +1159,3 @@ async def get_title_teams(
         )
         for team, chapters_count in rows
     ]
-
-
-@router.post("/{title_id}/chapters/sync")
-async def sync_title_chapters(title_id: int, db: AsyncSession = Depends(get_db)):
-    """Синхронизировать главы тайтла через активный источник."""
-    result = await db.execute(select(Title).where(Title.id == title_id))
-    title = result.scalar_one_or_none()
-    if not title:
-        raise HTTPException(status_code=404, detail="Тайтл не найден")
-
-    sync = SyncService(db)
-    try:
-        count = await sync.sync_title_chapters(title.id)
-    except LookupError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return {"synced_chapters": count, "total_chapters": await db.scalar(
-        select(func.count(Chapter.id)).where(Chapter.title_id == title_id)
-    )}

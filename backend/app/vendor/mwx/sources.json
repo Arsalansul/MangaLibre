@@ -192,7 +192,7 @@
     "cover_hosts": [
       "read.yagami.me"
     ],
-    "enabled": true,
+    "enabled": false,
     "test_url": "https://read.yagami.me/series/arachnid/",
     "adult": false
   },

@@ -81,3 +81,50 @@ def test_explicit_search_title_is_kept_as_a_localized_alias():
 
     assert title.localized_titles["ru"] == "Переродился третьим сыном герцога"
     assert "Переродился третьим сыном герцога" in title.alt_titles
+
+
+def test_a_source_whose_spec_is_not_a_dict_still_yields_a_snapshot():
+    """Not every provider keeps its spec as a mapping.
+
+    Nyora's is a frozen dataclass, so `getattr(provider, "spec", {})` succeeds
+    and the `.get` on it raises AttributeError -- a hard failure rather than a
+    missed field, which would have burned every non-MWX candidate down to
+    `failed` over three passes the moment the queue stopped being MWX-only.
+    """
+    provider = SimpleNamespace(
+        language="en",
+        capabilities=SimpleNamespace(supported_languages=frozenset({"en"})),
+        spec=SimpleNamespace(adult=True),
+    )
+
+    current = metadata_snapshot(provider, {"title": "Some title"})
+
+    # Unreadable is not "adult": a source that cannot say must not be trusted
+    # to have said yes. It says so through `is_mature` in the payload instead.
+    assert current["is_adult"] is False
+    assert current["title"] == "Some title"
+
+
+def test_the_snapshot_carries_the_shared_keys_even_when_mwx_cannot_fill_them():
+    """The slots exist for every source, so the queue has one schema.
+
+    They are None rather than absent so that a reader can tell "this source
+    reports nothing here" from "this snapshot predates the field"; stored rows
+    written before today keep the second meaning, and nothing backfills them.
+    """
+    provider = SimpleNamespace(
+        language="ru",
+        capabilities=SimpleNamespace(supported_languages=frozenset({"ru"})),
+        spec={"adult": False},
+    )
+
+    current = metadata_snapshot(provider, {"title": "Название"})
+
+    assert current["external_title_id"] is None
+    assert current["localized_titles"] == {"ru": "Название"}
+    assert current["languages"] == ["ru"]
+    assert (current["type"], current["year"], current["chapter_count_hint"]) == (None,) * 3
+    assert current["credits"] == []
+    # The keys the stored rows are read by must not have moved.
+    assert current["language"] == "ru" and current["localized_title"] == "Название"
+    assert current["authors"] == [] and isinstance(current["alt_titles"], list)

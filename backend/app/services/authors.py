@@ -39,10 +39,45 @@ _PLACEHOLDERS = {
     "mangaka", "автор", "художник", "сценарий", "рисунок",
     "неизвестно", "неизвестен", "нет данных", "не указан", "не указано",
 }
+# A site with no author to report often prints what it does have in that
+# field: the publication status, or a whole sentence about the work.
+# MANGAFREAK answers "This is ON-GOING series" for every title it describes.
+# Matched on whole words rather than substrings -- `Isa`, `Ise`, `Ono` and
+# `ONE` are people -- and on pairs of adjacent words too, because the same
+# status is written `ON-GOING`, `on going` and `ongoing` by three sites.
+_STATUS_WORDS = {
+    "ongoing", "completed", "complete", "finished", "publishing", "hiatus",
+    "dropped", "cancelled", "canceled", "discontinued", "serialization",
+    "выходит", "завершен", "завершён", "заморожен", "приостановлен",
+    "продолжается", "выпускается",
+}
+# Words that only ever appear in a sentence about a work, never as part of
+# anyone's name. Applied to multi-word entries alone, so a one-word name is
+# never at risk. `the`, `a` and `and` are deliberately absent: scanlation
+# groups really are named that way.
+_SENTENCE_WORDS = {
+    "this", "is", "are", "was", "were", "be", "series", "это", "есть",
+}
 # A person's name is short. Anything longer is a selector that escaped its
 # container and swallowed a paragraph of the page.
 MAX_AUTHOR_LENGTH = 80
 MAX_AUTHORS = 8
+
+
+def _states_a_fact_about_the_work(name: str) -> bool:
+    """Whether this fragment talks about the work instead of naming a person.
+
+    Two independent tests, either of which is enough. `This is ON-GOING series`
+    is caught by each of them alone, so the guard is not a shape cut around the
+    one string that prompted it.
+    """
+    words = _key_words(name)
+    if not words:
+        return False
+    pairs = {first + second for first, second in zip(words, words[1:])}
+    if (set(words) | pairs) & _STATUS_WORDS:
+        return True
+    return len(words) > 1 and bool(set(words) & _SENTENCE_WORDS)
 
 
 def author_names(value: object) -> list[str]:
@@ -54,6 +89,8 @@ def author_names(value: object) -> list[str]:
     for part in _SEPARATORS.split(text):
         name = _ROLE_PREFIX.sub("", part).strip(" .　")
         if not name or name.casefold() in _PLACEHOLDERS or len(name) > MAX_AUTHOR_LENGTH:
+            continue
+        if _states_a_fact_about_the_work(name):
             continue
         names.append(name)
     return list(dict.fromkeys(names))[:MAX_AUTHORS]
@@ -145,14 +182,26 @@ async def get_or_create_author(db: AsyncSession, name: str, role: str = "author"
     return author.id
 
 
-async def link_authors(db: AsyncSession, title_id: int, names: list[str]) -> None:
+async def link_authors(db: AsyncSession, title_id: int, names: list[str],
+                       credits: list[dict] | None = None) -> None:
     """Attach the source's authors to a title without removing anyone.
 
     Additive on purpose, the way genres already are: a second source knowing
     only the artist must not drop the writer the first source supplied.
+
+    `names` decides who is attached and `credits` -- `{"name", "role"}` pairs,
+    as MangaDex's relationships give them -- decides what they did. The two
+    are separate arguments rather than one list of dicts because `names` is
+    also the catalogue matcher's author signal (`author_keys` reads strings),
+    and because a role is not part of who someone is: the artist of one title
+    is the writer of the next. A source that says nothing about roles says
+    nothing here either, and everyone it names stays an "author" -- which is
+    what every MWX source does, so no stored row changes meaning.
     """
+    roles = {credit["name"]: credit["role"] for credit in credits or []
+             if isinstance(credit, dict) and credit.get("name") and credit.get("role")}
     for name in names:
-        author_id = await get_or_create_author(db, name)
+        author_id = await get_or_create_author(db, name, roles.get(name, "author"))
         exists = await db.scalar(select(TitleAuthor).where(
             TitleAuthor.title_id == title_id, TitleAuthor.author_id == author_id,
         ))

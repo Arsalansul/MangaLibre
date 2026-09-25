@@ -56,9 +56,6 @@ services:
       SECRET_KEY: ${SECRET_KEY:-your-secret-key-change-in-production}
       MANGADEX_BASE_URL: https://api.mangadex.org
       DEBUG: "False"
-      # Pause every recurring scheduler job until a production schedule is set.
-      # Manual sync commands and on-demand chapter refreshes still work.
-      PAUSE_BACKGROUND_SYNC: "true"
       # The page origins allowed to call the API cross-origin. In the default
       # setup there are none: nginx serves the pages and /api/ on one origin,
       # so the browser never asks. Listed anyway for the case it is meant for,
@@ -81,7 +78,7 @@ services:
       NYORA_SOURCES: '${NYORA_SOURCES:-["parser:WEEBCENTRAL@en","parser:MANGAFREAK@en","parser:MANGABALL_EN@en","parser:ASURASCANS@en"]}'
       MANGABUFF_LOGIN: ${MANGABUFF_LOGIN:-}
       MANGABUFF_PASSWORD: ${MANGABUFF_PASSWORD:-}
-      EXTRA_PROVIDER_SYNC_EXCLUDED_KEYS: '${EXTRA_PROVIDER_SYNC_EXCLUDED_KEYS:-["nyora-weebcentral"]}'
+      BACKGROUND_SYNC_EXCLUDED_KEYS: '${BACKGROUND_SYNC_EXCLUDED_KEYS:-["nyora-weebcentral"]}'
       # Where the browser fetches Nyora page images from, and -- through
       # Settings.site_origin -- the origin under every other absolute URL this
       # API hands out, covers included. A path rather than an origin leaves all
@@ -111,6 +108,14 @@ services:
       # NEXT_PUBLIC_ name, which would hand it to every browser.
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_BUG_CHAT_ID: ${TELEGRAM_BUG_CHAT_ID:-}
+      TELEGRAM_ALERT_CHAT_ID: ${TELEGRAM_ALERT_CHAT_ID:-}
+      # The other direction: a URL an external dead-man's switch watches, which
+      # pages somebody when this stack stops calling it. Every alert above
+      # travels over the channel it reports about, so none of them can report
+      # that this container died. Empty is a working state -- the check still
+      # runs and logs what it would have withheld. A credential too: whoever
+      # holds it can suppress the page, so it lives in .env like the token.
+      HEARTBEAT_PING_URL: ${HEARTBEAT_PING_URL:-}
       BUG_REPORT_RATE_LIMIT: ${BUG_REPORT_RATE_LIMIT:-3}
       BUG_REPORT_RATE_WINDOW_SECONDS: ${BUG_REPORT_RATE_WINDOW_SECONDS:-3600}
       # Transactional mail stays server-side. Never expose the API key through
@@ -169,6 +174,8 @@ services:
         # image, not restarting the container -- which is why the default is
         # empty and the browser just asks the origin it already has open.
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
+        NEXT_PUBLIC_LEGAL_EMAIL: ${NEXT_PUBLIC_LEGAL_EMAIL:-legal@mangalibre.ru}
+        NEXT_PUBLIC_TELEGRAM_URL: ${NEXT_PUBLIC_TELEGRAM_URL:-}
         API_URL_INTERNAL: http://backend:8000
     # Deliberately unpublished. nginx reaches this on the compose network, and
     # a browser pointed straight at :3000 got pages whose every API call then
@@ -196,6 +203,13 @@ services:
       # (/api/nyora/images/...); this port exists just so a source can be vetted
       # from the host, and publishing it wide would let anyone run parsers here.
       - "127.0.0.1:8010:8010"
+    environment:
+      # Parser runs in flight at once. They all queue for one helper process
+      # inside this container, so this is a ceiling on the queue rather than on
+      # any source; raising it moves the wait into the thread pool instead of
+      # removing it. Lower it if the bridge starts eating memory, not to be
+      # polite to a site.
+      NYORA_BRIDGE_CONCURRENCY: ${NYORA_BRIDGE_CONCURRENCY:-4}
     # Isolated from the data plane on purpose: it has no database or Redis
     # access and serves the reader only through its page-image proxy.
     volumes:

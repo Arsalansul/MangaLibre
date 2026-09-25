@@ -4,28 +4,30 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
+from apscheduler.events import (
+    EVENT_JOB_ERROR, EVENT_JOB_MAX_INSTANCES, EVENT_JOB_MISSED,
+)
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import and_, func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import get_settings
 from app.api import mwx
 from app.api import catalog, covers, feedback, search, users, library, ratings, social, reviews, admin, recommendations, mangadex, nyora, teams, uploads
 from app.database.session import background_engine, background_session, engine
-from app.services.sync_service import SyncService
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.catalog_cache import catalog_cache
 from app.services.image_proxy import close_image_clients
 from app.services.page_cache import page_list_cache
 from app.services.rate_limit import rate_limiter
-from app.services import telegram
+from app.services import canaries, heartbeat, telegram
 from app.services.transactional_email import close_email_sender
 from app.services.redis_lock import redis_lock_manager
-from app.services.mwx_metadata import refresh_mwx_metadata
 from app.services.mwx_catalog import discover_mwx_catalog, enrich_mwx_metadata
-from app.models.models import LogicalChapter, SourceRelease, SourceTitleMapping
+from app.services.source_feeds import walk_source_feeds
+from app.services.source_sweep import sweep_sources
+from app.services.title_index import reconcile_name_keys
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -34,132 +36,151 @@ logger = logging.getLogger(__name__)
 # unlucky, and the pass still has hundreds of mappings from other sources to
 # get through. Counted per source and reset by that source's next success, so a
 # single awkward title costs nothing.
-FAILURES_BEFORE_DROPPING_SOURCE = 5
 MWX_CATALOG_JOB_TIMEOUT_SECONDS = 25 * 60
 MWX_CATALOG_METADATA_JOB_TIMEOUT_SECONDS = 25 * 60
 MWX_CATALOG_PAGES_PER_SOURCE = 10
 MWX_CATALOG_INTERVAL_MINUTES = 15
+MWX_CATALOG_METADATA_INTERVAL_MINUTES = 5
+MWX_CATALOG_METADATA_FIRST_RUN_MINUTES = 1
+# The whole point of the feed: a chapter published now is on the site within
+# the hour rather than within the day the retention window allows. One page
+# per source, because at this interval the second page holds what the first
+# one held twenty minutes ago.
+SOURCE_FEED_INTERVAL_MINUTES = 20
+SOURCE_FEED_PAGES_PER_SOURCE = 1
+# A ceiling on the work one pass may create, not an expectation. A source
+# that published fifty titles in twenty minutes is a source whose feed we
+# are reading wrong, and the rest keeps until the next pass either way.
+SOURCE_FEED_REFRESHES_PER_SOURCE = 50
+SOURCE_FEED_JOB_TIMEOUT_SECONDS = 10 * 60
 
+# The sweep: what the feed cannot reach. Only MangaDex and nyora publish an
+# updates page at all, so for every MWX source this is the whole of their
+# background chapter refresh.
+SWEEP_INTERVAL_MINUTES = 20
+# Deliberately uneven, because the catalogue is. Of the mappings on sources
+# that matter to a reader, 88% sit on MangaDex or nyora and are already served
+# by the feed; the two that matter and have no feed are mangabuff (5205
+# mappings) and mangapoisk (6033), and at this budget each is walked end to end
+# in under three days. Measured on the live catalogue at 1.0s and 1.4s a title.
+#
+# The rest -- hentai2read at 57k, mangahere at 33k, mangakatana, mangatown --
+# are bulk-imported aggregator catalogues nobody reads from, and they get a
+# trickle. Spreading the budget evenly across all twenty-five sources is what
+# made the first arithmetic give mangabuff a hundred-day cycle: the large
+# sources are not the important ones.
+#
+# MangaDex is swept at all only because its feed sees new chapters and nothing
+# else puts is_available right on a title no reader opens.
+SWEEP_BUDGET_PER_SOURCE = 2
+SWEEP_BUDGET_OVERRIDES = {
+    "mwx-mangabuff": 30,
+    "mwx-mangapoisk": 30,
+    "mangadex": 20,
+}
+# How stale an answer has to be before it is worth asking again. Also what
+# keeps the sweep off a title the feed refreshed minutes ago: both wind the
+# same column, so the two passes need no knowledge of each other.
+SWEEP_MIN_AGE = timedelta(hours=24)
+# A source that answered 404 may have lost the page or may be having a bad
+# day, and a sweep is the last thing that should decide which. So it asks
+# again -- once a week rather than once a cycle.
+SWEEP_RETRY_AFTER = timedelta(days=7)
+SWEEP_JOB_TIMEOUT_SECONDS = 10 * 60
+# Both passes ask the same sites on the same interval, so they start half
+# an interval apart. Named rather than written into `add_job` twice,
+# because the gap between them is the whole point of the numbers.
+SOURCE_FEED_FIRST_RUN_MINUTES = 2
+SWEEP_FIRST_RUN_MINUTES = SOURCE_FEED_FIRST_RUN_MINUTES + SOURCE_FEED_INTERVAL_MINUTES // 2
 
-async def sync_catalog_on_startup() -> None:
-    """Продолжить идемпотентную синхронизацию каталога при каждом старте."""
-    async with redis_lock_manager.lock("catalog-sync", ttl=300) as acquired:
-        if not acquired:
-            return
-        async with background_session() as db:
-            sync = SyncService(db)
-            await sync.sync_full_catalog(limit_per_page=100)
+# Keeping `title_name_keys` level with the name columns. A trigger notes every
+# title whose names were written and this answers for the notes; until now the
+# only thing that did was `enrich_mwx_metadata`, at the head of its own pass,
+# which made the freshness of the whole matching index a side effect of the
+# catalogue pass finishing.
+#
+# The same interval as the pass that reads the keys, because the only consumer
+# is `matching_titles` and the only caller of that is `enrich_mwx_metadata`:
+# draining less often than it runs would guarantee it matched against keys
+# older than one of its own passes.
+NAME_KEY_DRAIN_INTERVAL_MINUTES = MWX_CATALOG_METADATA_INTERVAL_MINUTES
+# Offset from that pass for the same reason the sweep is offset from the feed.
+# Both take the same advisory lock, and there the loser does not wait -- it
+# gives up its whole tick. Two minutes is enough that they never coincide.
+NAME_KEY_DRAIN_FIRST_RUN_MINUTES = MWX_CATALOG_METADATA_FIRST_RUN_MINUTES + 2
+# Titles per tick, not keys. 414426 keys over 166241 titles is two and a half
+# each, so this is on the order of fifty thousand rows -- ten chunks, seconds.
+# At this interval it is 240000 titles an hour, orders of magnitude above any
+# rate the catalogue can actually be written at; in the steady state the queue
+# is empty and a tick is one SELECT.
+NAME_KEY_DRAIN_BUDGET = 20000
+# Not sized for the drain above, which cannot approach it. Sized for the one
+# tick after `NAME_KEY_VERSION` is bumped, when `init_db` has emptied the table
+# and the automatic choice becomes a full rebuild of all 414426 rows. That is
+# the only thing here that takes minutes, and it is why this number must not be
+# "optimised" down to match the ordinary tick.
+NAME_KEY_DRAIN_JOB_TIMEOUT_SECONDS = 10 * 60
 
+# Watching for chapters that retired and were not replaced.
+#
+# Fifteen minutes rather than the five this was first drawn at. The feed and
+# the sweep -- the only two passes that move this number -- run every twenty,
+# so at five minutes three of every four readings would be a copy of the one
+# before it, and sampling faster than the thing you are measuring buys nothing
+# but load on the database readers are using.
+#
+# The interval is not what tolerates a MangaDex re-upload; `ORPHAN_SETTLE`
+# does, in minutes, where it can be justified by the observation it came from.
+# Tuning an interval to out-run another site's upload habits would be fitting a
+# schedule to a single measurement. So this is chosen on latency and cost
+# alone: a genuine loss is spoken for within ninety minutes of starting, which
+# is well inside the window in which anyone decides to roll back.
+ORPHAN_CHECK_INTERVAL_MINUTES = 15
+# Seven minutes, into a gap the others leave. They first run at +1, +2, +3, +4,
+# +5 and +12, and a measurement that reads the whole releases table has no
+# business starting in the same minute as a pass that is writing to it.
+ORPHAN_CHECK_FIRST_RUN_MINUTES = 7
 
-async def sync_full_catalog_job() -> None:
-    async with redis_lock_manager.lock("catalog-sync", ttl=300) as acquired:
-        if acquired:
-            async with background_session() as db:
-                sync = SyncService(db)
-                await sync.sync_full_catalog(limit_per_page=100)
+# Fifteen minutes, matching the orphan check, and for one reason only: eight
+# passes has to keep meaning two hours. `RSS_ADOPT_AFTER_PASSES` is counted in
+# passes, so the interval is what gives it a duration, and a second interval
+# here would mean the same constant meant two different lengths of patience in
+# the same module.
+MEMORY_CHECK_INTERVAL_MINUTES = 15
+# Four minutes, into the one gap left between +3 and +5. This job reads a file
+# in /proc and compares two integers -- it takes no lock, opens no session and
+# touches no network -- so the stagger buys nothing here except log lines that
+# can be read without being interleaved with a pass doing real work.
+MEMORY_CHECK_FIRST_RUN_MINUTES = 4
 
+# Telling an external switch that this deployment is still alive.
+#
+# Five minutes because the operator sets the switch's grace period to a small
+# multiple of this, so this is the resolution of "the process stopped
+# entirely". Longer and every such outage is discovered that much later.
+# Shorter improves nothing: for every failure except a dead process, the
+# latency is dominated by `heartbeat.PASS_MAX_SILENCE` at forty-five minutes.
+HEARTBEAT_INTERVAL_MINUTES = 5
+# Six minutes, into the one gap left between the catalogue pass at +5 and the
+# orphan check at +7. The stagger buys what it buys for the others, and the
+# first ping has to land well inside any grace period a person would set.
+HEARTBEAT_FIRST_RUN_MINUTES = 6
 
-async def sync_popular_job() -> None:
-    async with redis_lock_manager.lock("catalog-sync", ttl=300) as acquired:
-        if acquired:
-            async with background_session() as db:
-                sync = SyncService(db)
-                await sync.sync_popular(limit=50)
-
-
-async def sync_recent_job() -> None:
-    async with redis_lock_manager.lock("catalog-sync", ttl=300) as acquired:
-        if acquired:
-            async with background_session() as db:
-                sync = SyncService(db)
-                await sync.sync_recent(limit=50)
-
-
-async def sync_extra_chapter_providers_job() -> None:
-    """Refresh mapped non-MangaDex sources only after their retention window.
-
-    Source releases are served directly from the database, so source polling is
-    decoupled from title-page visits. A source with no previous releases is
-    included to recover incomplete or first-time imports.
-    """
-    # The lock renews itself every third of its TTL for as long as this pass
-    # runs, so the TTL is how long a crashed process keeps the lock rather than
-    # how long the pass may take. An hour of it meant that every restart -- and
-    # a restart is how the code gets here at all -- silently skipped the pass.
-    async with redis_lock_manager.lock("extra-chapter-provider-sync", ttl=300) as acquired:
-        if not acquired:
-            logger.info("Extra provider sync already running elsewhere; skipping this pass")
-            return
-        stale_before = datetime.now(timezone.utc) - timedelta(
-            hours=settings.EXTRA_PROVIDER_SYNC_INTERVAL_HOURS
-        )
-        async with background_session() as db:
-            metadata_report = await refresh_mwx_metadata(db)
-            logger.info("MWX metadata refresh finished: %s", metadata_report)
-            mappings = (await db.execute(
-                select(
-                    SourceTitleMapping.title_id,
-                    SourceTitleMapping.source_key,
-                    func.max(SourceRelease.updated_at).label("last_synced_at"),
-                )
-                .outerjoin(LogicalChapter, LogicalChapter.title_id == SourceTitleMapping.title_id)
-                .outerjoin(
-                    SourceRelease,
-                    and_(
-                        SourceRelease.logical_chapter_id == LogicalChapter.id,
-                        SourceRelease.source_key == SourceTitleMapping.source_key,
-                    ),
-                )
-                .where(
-                    SourceTitleMapping.source_key != "mangadex",
-                    ~SourceTitleMapping.source_key.like("mwx-%"),
-                    ~SourceTitleMapping.source_key.in_(settings.EXTRA_PROVIDER_SYNC_EXCLUDED_KEYS),
-                )
-                .group_by(SourceTitleMapping.title_id, SourceTitleMapping.source_key)
-            )).all()
-            sync = SyncService(db)
-            failures: dict[str, int] = {}
-            synced = failed = skipped = 0
-            for title_id, source_key, last_synced_at in mappings:
-                if last_synced_at is not None:
-                    if last_synced_at.tzinfo is None:
-                        last_synced_at = last_synced_at.replace(tzinfo=timezone.utc)
-                    if last_synced_at > stale_before:
-                        continue
-                if failures.get(source_key, 0) >= FAILURES_BEFORE_DROPPING_SOURCE:
-                    skipped += 1
-                    continue
-                try:
-                    await sync.sync_title_chapters(title_id, source_key)
-                except Exception:
-                    await db.rollback()
-                    failed += 1
-                    failures[source_key] = failures.get(source_key, 0) + 1
-                    # A broken source/title must not abort all other sources.
-                    logger.warning(
-                        "Extra provider sync failed for title_id=%s source=%s",
-                        title_id,
-                        source_key,
-                        exc_info=True,
-                    )
-                    if failures[source_key] == FAILURES_BEFORE_DROPPING_SOURCE:
-                        logger.warning(
-                            "Leaving %s alone until the next pass: %s failures in a row",
-                            source_key,
-                            FAILURES_BEFORE_DROPPING_SOURCE,
-                        )
-                else:
-                    synced += 1
-                    failures[source_key] = 0
-            # The only place the shape of a pass is visible: without it a source
-            # that quietly stopped answering looks exactly like one with nothing
-            # new to report.
-            logger.info(
-                "Extra provider sync finished: %s synced, %s failed, %s skipped",
-                synced,
-                failed,
-                skipped,
-            )
+# The one message a day that is not about anything being wrong.
+#
+# A fixed hour rather than `interval, hours=24` from boot, for three reasons in
+# ascending order of weight: an interval digest drifts a little further from
+# the deploy hour with every restart and eventually arrives at four in the
+# morning; a deploy near its boundary produces two digests in five minutes, or
+# none for a day; and a digest that fails to arrive at a *known* hour is itself
+# something a person notices, which is half of what the message is for.
+#
+# 06:00 UTC is 09:00 in Moscow. Stated in UTC and pinned with an explicit
+# timezone on the trigger, because APScheduler's cron default is the
+# scheduler's own timezone -- so a `TZ` set in compose later would silently
+# move the one message whose arrival time is the signal.
+DIGEST_HOUR_UTC = 6
+DIGEST_MINUTE = 0
 
 
 async def sync_mwx_catalog_job() -> None:
@@ -174,6 +195,7 @@ async def sync_mwx_catalog_job() -> None:
                         db, pages_per_source=MWX_CATALOG_PAGES_PER_SOURCE
                     )
                     logger.info("MWX catalogue discovery finished: %s", report)
+                    await canaries.record_pass(db, "mwx_catalog_sync", report)
         except TimeoutError:
             logger.warning(
                 "MWX catalogue iteration reached its %s-second deadline; "
@@ -192,6 +214,7 @@ async def sync_mwx_catalog_metadata_job() -> None:
                 async with background_session() as db:
                     report = await enrich_mwx_metadata(db, budget_per_source=200)
                     logger.info("MWX catalogue metadata finished: %s", report)
+                    await canaries.record_pass(db, "mwx_catalog_metadata_sync", report)
         except TimeoutError:
             # Cancelling a long asyncpg operation can leave its pooled
             # connection unusable. Drop the background pool so the next pass
@@ -211,71 +234,504 @@ async def sync_mwx_catalog_metadata_job() -> None:
             )
 
 
-async def sync_mwx_metadata_job() -> None:
-    """Keep MWX title cards fresh; chapter lists are refreshed on title view."""
-    async with redis_lock_manager.lock("mwx-metadata-sync", ttl=300) as acquired:
+async def sync_source_feeds_job() -> None:
+    """Ask every source with an updates page what it has just published.
+
+    The cheap half of keeping chapters current: one request per source, acting
+    only on the handful of works the source itself names. `sweep_source_chapters_job`
+    is the other half, for the sources that publish no such page at all.
+    """
+    async with redis_lock_manager.lock("source-feed-sync", ttl=300) as acquired:
         if not acquired:
             return
+        try:
+            async with asyncio.timeout(SOURCE_FEED_JOB_TIMEOUT_SECONDS):
+                async with background_session() as db:
+                    report = await walk_source_feeds(
+                        db,
+                        pages_per_source=SOURCE_FEED_PAGES_PER_SOURCE,
+                        max_refreshes_per_source=SOURCE_FEED_REFRESHES_PER_SOURCE,
+                    )
+                    # The only place the shape of a pass is visible: without it
+                    # a source that quietly stopped answering looks exactly like
+                    # one with nothing new to report.
+                    logger.info("Source feed pass finished: %s", report)
+                    await canaries.record_pass(db, "source_feed_sync", report)
+        except TimeoutError:
+            # Cancelling a long asyncpg operation can leave its pooled
+            # connection unusable, so the next pass would fail on pool_pre_ping
+            # rather than on whatever was actually slow.
+            await background_engine.dispose()
+            logger.warning(
+                "Source feed pass reached its %s-second deadline; "
+                "committed work will continue on the next run",
+                SOURCE_FEED_JOB_TIMEOUT_SECONDS,
+            )
+        except SQLAlchemyError:
+            await background_engine.dispose()
+            logger.exception(
+                "Source feed database connection failed; "
+                "the background pool was reset for the next run"
+            )
+
+
+async def sweep_source_chapters_job() -> None:
+    """Ask each source about a few of the titles its feed will never mention.
+
+    The other half of keeping chapters current. The feed asks a source what it
+    has just published and reaches only the sources that have such a page;
+    this walks the mappings themselves, oldest answer first, so that a work
+    nobody opens and no feed names is still looked at eventually.
+
+    Offset from the feed pass rather than sharing its minute: both ask the same
+    sites, and the only cost of spacing them is a line here.
+    """
+    async with redis_lock_manager.lock("source-chapter-sweep", ttl=300) as acquired:
+        if not acquired:
+            return
+        try:
+            async with asyncio.timeout(SWEEP_JOB_TIMEOUT_SECONDS):
+                async with background_session() as db:
+                    report = await sweep_sources(
+                        db,
+                        budget_per_source=SWEEP_BUDGET_PER_SOURCE,
+                        budget_overrides=SWEEP_BUDGET_OVERRIDES,
+                        min_age=SWEEP_MIN_AGE,
+                        retry_after=SWEEP_RETRY_AFTER,
+                    )
+                    # `sources_dropped` is the line worth reading: a source
+                    # that appears in it every tick has changed its markup,
+                    # and nothing else in the system will say so.
+                    logger.info("Source chapter sweep finished: %s", report)
+                    await canaries.record_pass(db, "source_chapter_sweep", report)
+        except TimeoutError:
+            await background_engine.dispose()
+            logger.warning(
+                "Source chapter sweep reached its %s-second deadline; "
+                "the mappings it did reach keep their stamps",
+                SWEEP_JOB_TIMEOUT_SECONDS,
+            )
+        except SQLAlchemyError:
+            await background_engine.dispose()
+            logger.exception(
+                "Source chapter sweep database connection failed; "
+                "the background pool was reset for the next run"
+            )
+
+
+async def drain_name_keys_job() -> None:
+    """Answer for the titles whose names were written since the last tick.
+
+    The matching index is only as current as its last drain, and until now the
+    only drain was the one at the head of `enrich_mwx_metadata`. That made the
+    freshness of every name lookup in the system a side effect of a catalogue
+    pass reaching its end -- and that pass now spends a small budget on the
+    queue rather than all of it, precisely because this owns the rest.
+
+    No Redis lock, unlike the three jobs above it, and the difference is
+    deliberate: `reconcile_name_keys` takes an advisory lock in the database
+    itself, which covers this, `enrich_mwx_metadata` and `sync_mwx_catalog` run
+    by hand, in every container. A Redis lock here would be a second mechanism
+    with the same meaning and two ways to disagree with the first.
+    """
+    try:
+        async with asyncio.timeout(NAME_KEY_DRAIN_JOB_TIMEOUT_SECONDS):
+            async with background_session() as db:
+                written = await reconcile_name_keys(db, budget=NAME_KEY_DRAIN_BUDGET)
+                if written:
+                    logger.info("Name key drain wrote %s keys", written)
+                await canaries.record_pass(db, "name_key_drain")
+    except TimeoutError:
+        await background_engine.dispose()
+        logger.warning(
+            "Name key drain reached its %s-second deadline; the notes it did "
+            "not answer for are still queued",
+            NAME_KEY_DRAIN_JOB_TIMEOUT_SECONDS,
+        )
+    except SQLAlchemyError:
+        await background_engine.dispose()
+        logger.exception(
+            "Name key drain database connection failed; "
+            "the background pool was reset for the next run"
+        )
+
+
+async def check_process_memory_job() -> None:
+    """Ask how much memory this process is holding, and whether that is news.
+
+    The only job here that takes no lock and opens no session, and both
+    absences are the design rather than an oversight. The lock exists
+    everywhere else because `canary_store.write` reads before it writes and
+    needs exactly one writer per signal; this signal writes no row, because
+    what it measures does not survive a restart and so neither should its
+    memory of it. Nothing to write means nothing to serialise.
+
+    What that buys is the property worth having in a canary: this one can
+    still report while Redis and PostgreSQL are the things in trouble. Every
+    other pass here goes quiet in exactly that case.
+    """
+    await canaries.check_process_memory()
+
+
+async def heartbeat_job() -> None:
+    """Tell the external switch this deployment is alive -- or say nothing.
+
+    Opens a session and takes no lock, which is the opposite asymmetry from
+    `check_process_memory_job` above and is deliberate in both halves. The
+    session is needed because the question is what the six passes wrote down;
+    the lock is not, because this writes nothing, and a ping that depended on
+    Redis would stop the moment Redis did -- and Redis stopping is not this
+    signal's question. `redis_lock_manager` is fail-open, so the passes keep
+    running and keep writing rows without it.
+
+    Sends nothing to Telegram, at any point, on any path. A heartbeat that
+    alerted through the very channel whose death it exists to detect would be
+    worthless in exactly the case it was built for.
+
+    Fails closed: any exception is a withheld ping. See `heartbeat.check`.
+
+    With no URL configured the check still runs and this logs only when it
+    would have withheld, so the decision is exercised in production from the
+    first day and an operator can see what the switch would have done before
+    paying for one.
+    """
+    configured = settings.heartbeat_enabled
+    try:
         async with background_session() as db:
-            metadata_report = await refresh_mwx_metadata(db)
-            logger.info("MWX metadata refresh finished: %s", metadata_report)
+            reasons = await heartbeat.check(db)
+    except Exception:
+        logger.exception("The heartbeat could not decide, so no ping was sent")
+        return
+
+    if reasons:
+        # WARNING rather than an alert, and it is the log that carries this
+        # for the reason the docstring gives. A withheld ping is silence: no
+        # request of any kind, and in particular no "fail" call -- see the
+        # module docstring for why an explicit failure signal is the wrong
+        # mechanism here.
+        logger.warning(
+            "The heartbeat was withheld: %s", "; ".join(reasons)
+        )
+        return
+    if not configured:
+        logger.debug("The heartbeat would have been sent, but no switch is configured")
+        return
+    await heartbeat.ping()
+
+
+async def send_daily_digest_job() -> None:
+    """Say once a day what the passes have been doing, whatever they have been.
+
+    Sent unconditionally, including on a day when everything is wrong: this
+    message is the alert channel's only regular proof of life, and one that
+    went quiet when things looked bad would go missing at the one moment its
+    absence would be read as calm. `heartbeat.digest_lines` carries the rest
+    of the argument.
+
+    Locked like every other pass that speaks once per tick.
+    """
+    async with redis_lock_manager.lock("daily-digest", ttl=300) as acquired:
+        if not acquired:
+            return
+        try:
+            async with background_session() as db:
+                lines = await heartbeat.digest_lines(db)
+            await telegram.send_notice("\n".join(lines))
+        except Exception:
+            # Swallowed like a canary's, not failed closed like the
+            # heartbeat's: a digest that could not be assembled is a missing
+            # report, and the next tick of `heartbeat_job` is what notices
+            # that the channel stopped working.
+            logger.exception("The daily digest could not be sent")
+
+
+async def check_orphaned_releases_job() -> None:
+    """Ask whether any chapter has gone away and not been replaced.
+
+    The one job here with no `asyncio.timeout` around it, and that is the
+    point rather than an oversight. Everything this does is a single read, and
+    that read is bounded from inside by `SET LOCAL statement_timeout` --
+    server-side, so a query that runs long is cancelled by PostgreSQL and its
+    connection stays healthy. Cancelling the same query from this side would
+    leave a poisoned connection in the pool, which is why the four passes above
+    dispose of the whole background pool when their deadline fires. A canary
+    cannot afford that remedy: it would take the pool out from under the work
+    it exists to watch.
+
+    Locked like the passes it sits beside. `canary_store.write` reads and then
+    writes, and its right to do so rests on each signal having exactly one
+    writer -- which holds cluster-wide only because every job that writes a
+    canary is single-flighted. An unlocked job here would be the first to break
+    that, and two containers would each send their own message besides.
+    """
+    async with redis_lock_manager.lock("orphaned-release-check", ttl=300) as acquired:
+        if not acquired:
+            return
+        try:
+            async with background_session() as db:
+                await canaries.check_orphaned_releases(db)
+                await canaries.record_pass(db, "orphaned_release_check")
+        except SQLAlchemyError:
+            await background_engine.dispose()
+            logger.exception(
+                "Orphaned release check database connection failed; "
+                "the background pool was reset for the next run"
+            )
+
+
+def configure_logging() -> None:
+    """Give the application's own loggers somewhere to write.
+
+    uvicorn configures three loggers of its own -- `uvicorn`, `uvicorn.error`
+    and `uvicorn.access`, all with `propagate: False` -- and leaves the root
+    logger exactly as the interpreter made it: no handlers, level WARNING. So
+    every `logger.info` in this file resolved to "not enabled" and every
+    warning went out through `logging.lastResort`, which is bare text on
+    stderr with no timestamp and no logger name. The five report lines each
+    background pass ends with -- the only place the shape of a pass is
+    visible -- had never once been printed.
+
+    Called from `lifespan` rather than at import, so that the test suite and
+    the scripts under `app/scripts` keep the logging they set up for
+    themselves, and so that nothing is configured twice when a handler is
+    already there.
+
+    httpx is pinned above INFO for the same reason `vet_nyora_sources` pins
+    it: a sweep tick is a hundred outbound requests, and one line each would
+    bury the five reports this exists to show. SQLAlchemy needs no pin --
+    `echo=False` holds its loggers at WARNING regardless of the root.
+
+    The second reason is why the pin is not merely tidy: httpx logs the whole
+    request line, and the Telegram bot carries its token in the path, so one
+    INFO line reads `POST /bot<token>/sendMessage`. Lifting this pin to debug
+    something else would put the token in the log as a side effect nobody
+    asked for, which is why a test holds it.
+    """
+    root = logging.getLogger()
+    if not root.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter(
+            "%(asctime)s %(levelname)s %(name)s %(message)s"
+        ))
+        root.addHandler(handler)
+    root.setLevel(logging.INFO)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+# What APScheduler itself has to say about a pass that did not work, in the
+# three shapes that matter here. The slug names the condition for the alert's
+# cooldown; the phrase is what a person reads.
+#
+# `max_instances` is the one worth explaining. The scheduler runs with
+# `coalesce=True, max_instances=1`, so a pass that overruns its interval is not
+# queued and not killed -- the tick is dropped. The process stays up, the log
+# stays quiet, and the work simply stops happening at the rate it is supposed
+# to. That silence is the failure this listener exists to break.
+# How the scheduler treats every pass, in one named place.
+#
+# `misfire_grace_time` is the one worth explaining, and it is here because
+# leaving it out was not neutral. APScheduler's default is one second, and a
+# misfire is not merely reported -- the run is **dropped**. So a garbage
+# collection pause, a cold start, a moment of disk contention: any of them
+# turns into a pass that silently did not happen, plus a page. This deployment
+# has already done it once, to `drain_name_keys_job`, over a stall of 3.99
+# seconds.
+#
+# Sixty seconds. Fifteen times that observed stall, and a fifth of the
+# shortest interval here, so a loop genuinely wedged for a minute still drops
+# its run and still says so. Deliberately not `None`, which would silence
+# `EVENT_JOB_MISSED` altogether and throw away the signal instead of fixing
+# its threshold.
+#
+# Named rather than written inline at the `AsyncIOScheduler` call, because
+# inline it is invisible to the test suite, and a tolerance nothing asserts is
+# a tolerance that drifts back to one second on the next edit.
+SCHEDULER_JOB_DEFAULTS = {
+    "coalesce": True,
+    "max_instances": 1,
+    "misfire_grace_time": 60,
+}
+
+_JOB_TROUBLE = {
+    EVENT_JOB_ERROR: ("error", "raised"),
+    EVENT_JOB_MISSED: ("missed", "was missed"),
+    EVENT_JOB_MAX_INSTANCES: ("overran", "overran its window and was skipped"),
+}
+# `asyncio.create_task` keeps only a weak reference to what it returns. Without
+# somewhere to hold it, a send can be collected mid-flight and the alert simply
+# never arrives -- the one failure mode an alerting system cannot have.
+_alert_tasks: set[asyncio.Task] = set()
+
+
+def report_job_trouble(event) -> None:
+    """Turn one scheduler event into a log line and an alert.
+
+    A plain `def` rather than a coroutine: APScheduler calls its listeners
+    synchronously, on the loop thread, and never awaits what they return. The
+    send is handed to a task so that a Telegram POST -- ten seconds in the
+    worst case -- can never sit between the scheduler and its next tick.
+
+    Nothing here is allowed to raise. A listener that throws loses the event it
+    was handling, and losing the report of a failure is worse than the failure.
+    """
+    slug, phrase = _JOB_TROUBLE.get(event.code, ("unknown", "reported something"))
+    exception = getattr(event, "exception", None)
+    detail = ""
+    if exception is not None:
+        # The class first: a mapped transport error often stringifies to
+        # nothing at all, and then the class is the only thing left saying
+        # what went wrong.
+        detail = f": {type(exception).__name__}: {str(exception)[:300]}"
+    message = f"Job {event.job_id} {phrase}{detail}"
+    logger.error(message)
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        # A scheduler driven from outside an event loop, which is every test
+        # that fires an event by hand. The log line has already gone out.
+        return
+    task = asyncio.create_task(telegram.send_alert(f"job.{event.job_id}.{slug}", message))
+    _alert_tasks.add(task)
+    task.add_done_callback(_alert_tasks.discard)
+
+
+def register_background_jobs(scheduler, *, now=None) -> None:
+    """Put the nine recurring jobs on the scheduler.
+
+    A function rather than a stretch of `lifespan`, because this is the only
+    statement of what this deployment does on its own, and while it lived
+    inside the startup hook nothing could read it back: `grep add_job
+    backend/tests` was empty, so the ids, the intervals and the order of the
+    first runs were asserted by nobody.
+
+    `now` is an argument for the same reason. The first runs are staggered
+    relative to a single instant -- the feed at +2 minutes, the sweep half an
+    interval behind it at +12 -- and a test that has to guess what
+    `datetime.now` returned between seven calls cannot check the stagger, which
+    is the only part of this that is a decision rather than a number.
+    """
+    now = now or datetime.now(timezone.utc)
+    scheduler.add_job(
+        sync_mwx_catalog_job,
+        "interval",
+        minutes=MWX_CATALOG_INTERVAL_MINUTES,
+        id="mwx_catalog_sync",
+        next_run_time=now + timedelta(minutes=5),
+    )
+    scheduler.add_job(
+        sync_mwx_catalog_metadata_job,
+        "interval",
+        minutes=MWX_CATALOG_METADATA_INTERVAL_MINUTES,
+        id="mwx_catalog_metadata_sync",
+        next_run_time=now + timedelta(minutes=MWX_CATALOG_METADATA_FIRST_RUN_MINUTES),
+    )
+    scheduler.add_job(
+        sync_source_feeds_job,
+        "interval",
+        minutes=SOURCE_FEED_INTERVAL_MINUTES,
+        id="source_feed_sync",
+        next_run_time=now + timedelta(minutes=SOURCE_FEED_FIRST_RUN_MINUTES),
+    )
+    scheduler.add_job(
+        drain_name_keys_job,
+        "interval",
+        minutes=NAME_KEY_DRAIN_INTERVAL_MINUTES,
+        id="name_key_drain",
+        next_run_time=now + timedelta(minutes=NAME_KEY_DRAIN_FIRST_RUN_MINUTES),
+    )
+    scheduler.add_job(
+        sweep_source_chapters_job,
+        "interval",
+        minutes=SWEEP_INTERVAL_MINUTES,
+        id="source_chapter_sweep",
+        next_run_time=now + timedelta(minutes=SWEEP_FIRST_RUN_MINUTES),
+    )
+    scheduler.add_job(
+        check_orphaned_releases_job,
+        "interval",
+        minutes=ORPHAN_CHECK_INTERVAL_MINUTES,
+        id="orphaned_release_check",
+        next_run_time=now + timedelta(minutes=ORPHAN_CHECK_FIRST_RUN_MINUTES),
+    )
+    scheduler.add_job(
+        check_process_memory_job,
+        "interval",
+        minutes=MEMORY_CHECK_INTERVAL_MINUTES,
+        id="process_memory_check",
+        next_run_time=now + timedelta(minutes=MEMORY_CHECK_FIRST_RUN_MINUTES),
+    )
+    scheduler.add_job(
+        heartbeat_job,
+        "interval",
+        minutes=HEARTBEAT_INTERVAL_MINUTES,
+        id="heartbeat",
+        next_run_time=now + timedelta(minutes=HEARTBEAT_FIRST_RUN_MINUTES),
+    )
+    # Registered unconditionally, although `HEARTBEAT_PING_URL` ships empty.
+    # A job list that changes with configuration is a job list that cannot be
+    # read off this function, and being readable is this function's whole
+    # reason for existing. The precedent is already here: the canaries are
+    # always registered and `send_alert` is what decides.
+    #
+    # The only `cron` job, and `timezone` is given explicitly rather than
+    # inherited -- see `DIGEST_HOUR_UTC`. No `next_run_time`: a fixed hour
+    # means the trigger already knows when the first one is, and passing one
+    # would put a digest at whatever minute the container happened to boot.
+    scheduler.add_job(
+        send_daily_digest_job,
+        "cron",
+        hour=DIGEST_HOUR_UTC,
+        minute=DIGEST_MINUTE,
+        timezone=timezone.utc,
+        id="daily_digest",
+    )
+    # Registered here rather than in `lifespan` for the reason the jobs are:
+    # this function is the one statement of what the deployment does on its
+    # own, and a watch that lives somewhere else is a watch nothing reads back.
+    scheduler.add_listener(
+        report_job_trouble,
+        EVENT_JOB_ERROR | EVENT_JOB_MISSED | EVENT_JOB_MAX_INSTANCES,
+    )
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    configure_logging()
     # Every blocking source fetch goes through asyncio.to_thread, whose default
     # pool is min(32, cpu_count + 4) -- six threads on a two-core box. The MWX
     # image ceiling, the per-source HTML ceilings and the chapter upload writes
     # all queued behind those six, so the semaphores were measuring a queue
     # they did not control. Sized above MWX_IMAGE_CONCURRENCY (enforced in
     # Settings) so the semaphore is the real limit and the rest still runs.
-    # Starlette's own `def` endpoints use anyio's separate limiter, not this.
+    # Starlette's own `def` endpoints use anyio's separate limiter, not this
+    # -- and today nothing uses it, since every API endpoint is `async def`,
+    # so this pool is the whole of this process's thread ramp.
+    #
+    # That ramp is the dominant term in how much memory this process holds:
+    # about 14 MiB of glibc arena per worker, kept for the life of the
+    # process. `canaries.check_process_memory` knows this and prices it in;
+    # `BLOCKING_THREAD_POOL_SIZE` carries the numbers.
     blocking_pool = ThreadPoolExecutor(
         max_workers=settings.BLOCKING_THREAD_POOL_SIZE, thread_name_prefix="blocking"
     )
     asyncio.get_running_loop().set_default_executor(blocking_pool)
-    scheduler = AsyncIOScheduler(job_defaults={"coalesce": True, "max_instances": 1})
-    if not settings.PAUSE_BACKGROUND_SYNC:
-        # Seeding runs once in the scheduler so application startup remains
-        # ready to serve health/API requests while the initial catalog is
-        # being populated.
-        scheduler.add_job(sync_catalog_on_startup, "date", id="initial_catalog_sync")
-        scheduler.add_job(sync_full_catalog_job, "interval", hours=12, id="full_catalog_sync")
-        scheduler.add_job(sync_popular_job, "interval", hours=3, id="popular_sync")
-        scheduler.add_job(sync_recent_job, "interval", hours=3, id="recent_sync")
-        scheduler.add_job(
-            sync_extra_chapter_providers_job,
-            "interval",
-            hours=settings.EXTRA_PROVIDER_SYNC_INTERVAL_HOURS,
-            id="extra_chapter_provider_sync",
-            # An interval job first fires one whole interval after startup, so
-            # a daily one never ran on a box restarted more often than daily.
-            next_run_time=datetime.now(timezone.utc),
-        )
-        scheduler.add_job(
-            sync_mwx_catalog_job,
-            "interval",
-            minutes=MWX_CATALOG_INTERVAL_MINUTES,
-            id="mwx_catalog_sync",
-            next_run_time=datetime.now(timezone.utc) + timedelta(minutes=5),
-        )
-        scheduler.add_job(
-            sync_mwx_catalog_metadata_job,
-            "interval",
-            minutes=5,
-            id="mwx_catalog_metadata_sync",
-            next_run_time=datetime.now(timezone.utc) + timedelta(minutes=1),
-        )
-        scheduler.add_job(
-            sync_mwx_metadata_job,
-            "interval",
-            hours=1,
-            id="mwx_metadata_sync",
-            next_run_time=datetime.now(timezone.utc) + timedelta(minutes=10),
-        )
-    else:
-        logger.info("Background scheduler is paused; no recurring jobs were registered")
+    scheduler = AsyncIOScheduler(job_defaults=SCHEDULER_JOB_DEFAULTS)
+    register_background_jobs(scheduler)
     scheduler.start()
+
+    # Awaited, not handed to `asyncio.create_task`. The thing this reports is
+    # a container that keeps restarting, and a loop that comes back round in
+    # two seconds collects the task long before a Telegram POST finishes --
+    # so the one message about a crash loop would be the one message a crash
+    # loop reliably loses. Bounded and swallowed instead, because a boot that
+    # hangs on its own announcement is a worse outage than a missing one.
+    try:
+        async with asyncio.timeout(heartbeat.STARTUP_REPORT_DEADLINE):
+            async with background_session() as db:
+                await heartbeat.report_start(db)
+    except Exception:
+        logger.exception("This process could not announce that it had started")
 
     try:
         yield
@@ -353,6 +809,14 @@ async def health():
     return {
         "status": "ok",
         "version": settings.APP_VERSION,
+        # Whether this deploy can tell anyone when a pass stops working. Read
+        # from outside after a rollout: a server that is healthy and silent
+        # looks exactly like a server that is healthy and cannot speak.
+        "alerts": settings.alerts_enabled,
+        # And whether anything would notice if it could not. The line above
+        # says the server can speak; this one says somebody is listening for
+        # it to stop -- and with no switch configured, nothing is.
+        "heartbeat": settings.heartbeat_enabled,
         "db_pools": {
             "requests": _pool_usage(
                 engine, settings.DB_POOL_SIZE + settings.DB_MAX_OVERFLOW

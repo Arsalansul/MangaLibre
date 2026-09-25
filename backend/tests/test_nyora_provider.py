@@ -1,6 +1,7 @@
 import httpx
 import pytest
 
+from app.services.chapter_providers.base import ReleaseFeedProvider
 from app.services.chapter_providers.nyora import (
     NyoraChapterProvider,
     NyoraSourceSpec,
@@ -95,4 +96,84 @@ async def test_nyora_provider_skips_unavailable_language_without_calling_bridge(
     provider = _provider("parser:READMANGA_RU@ru", client)
     result = await provider.get_chapters("irrelevant", languages=frozenset({"en"}))
     assert result.total == 0
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_latest_reads_the_updates_feed_rather_than_the_popular_listing():
+    def handler(request: httpx.Request) -> httpx.Response:
+        # The two listings share nothing on the sources measured, so a release
+        # walk that silently landed on /popular would find no new chapter ever.
+        if request.url.path == "/popular":
+            pytest.fail("list_latest must not fall back to the popular listing")
+        assert request.url.path == "/latest"
+        assert request.url.params["source_id"] == "parser:WEEBCENTRAL"
+        assert request.url.params["page"] == "2"
+        return httpx.Response(200, json={"entries": [
+            {
+                "url": "https://weebcentral.example/series/eleceed",
+                "title": "Eleceed",
+                "cover_url": "https://cover.example/small.jpg",
+                "large_cover_url": "https://cover.example/large.jpg",
+            },
+            {"title": "No url, skipped"},
+        ]})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    provider = _provider("parser:WEEBCENTRAL@en", client)
+    candidates = await provider.list_latest(page=2)
+    assert len(candidates) == 1
+    assert candidates[0].source_id == "https://weebcentral.example/series/eleceed"
+    assert candidates[0].cover_url == "https://cover.example/large.jpg"
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_latest_on_an_older_bridge_refuses_to_walk_the_popular_listing():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/popular":
+            pytest.fail("a bridge without /latest must not be papered over")
+        return httpx.Response(404)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    provider = _provider("parser:WEEBCENTRAL@en", client)
+    with pytest.raises(LookupError):
+        await provider.list_latest()
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_the_updates_feed_arrives_in_the_shape_a_walker_reads():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/latest"
+        return httpx.Response(200, json={"entries": [
+            {
+                "url": "https://weebcentral.example/series/eleceed",
+                "title": "Eleceed",
+                "cover_url": "https://cover.example/small.jpg",
+            },
+        ]})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    provider = _provider("parser:WEEBCENTRAL@en", client)
+    assert isinstance(provider, ReleaseFeedProvider)
+    entries = await provider.latest_releases()
+    assert entries[0].candidate.source_id == "https://weebcentral.example/series/eleceed"
+    # Kotatsu's `manga.latest` names the works a source just published to, not
+    # which chapter it published. Reporting an empty tuple is how the walker
+    # learns it must ask -- a guessed chapter identity would let it skip a
+    # refresh that was in fact needed.
+    assert entries[0].chapters == ()
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_bridge_without_the_feed_fails_the_walk_rather_than_emptying_it():
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(404)))
+    provider = _provider("parser:WEEBCENTRAL@en", client)
+    # The refusal must survive the wrapper: a walker that received () here
+    # would report a successful pass over a bridge that is simply too old,
+    # and a half-finished deploy would look like a quiet week.
+    with pytest.raises(LookupError):
+        await provider.latest_releases()
     await client.aclose()

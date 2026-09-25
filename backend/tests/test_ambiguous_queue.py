@@ -11,11 +11,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
+from app.api import admin
 from app.api.admin import (
     AmbiguousBulkRequest,
+    AmbiguousResolutionRequest,
     TitleMergeRequest,
     list_ambiguous_mwx,
     merge_duplicate_titles,
+    resolve_ambiguous_mwx,
     resolve_ambiguous_mwx_group,
 )
 from app.models.models import (
@@ -406,3 +409,85 @@ async def test_a_card_still_disputing_two_rows_keeps_the_better_score():
     # The surviving row now holds the metadata that earned the higher score.
     assert {entry["title_id"]: entry["score"] for entry in row.match_scores} == {
         keep.id: 0.62, rival.id: 0.50}
+
+
+class _MappingOnly:
+    """A source that may be attached to a title but may not invent one."""
+
+    key = "nyora-example"
+    name = "Example"
+    may_create_titles = False
+
+
+@pytest.mark.asyncio
+async def test_creating_a_title_from_a_map_only_source_is_refused_not_crashed(monkeypatch):
+    """The administrator is told what to do instead, and nothing is written.
+
+    Such a card reaches the queue like any other, and "создать" is the button
+    next to "привязать". Answering it with a 500 from somewhere inside the
+    import says only that something went wrong -- not that this source can
+    contribute its chapters to a title, just never be the first to name one.
+    """
+    db = await _session()
+    admin_user = await _admin(db)
+    title = await _title(db, "Hero")
+    card = _card("nyora-example", "Hero", [title.id])
+    db.add(card)
+    await db.commit()
+    monkeypatch.setattr(admin.chapter_provider_registry, "get", lambda key: _MappingOnly())
+
+    with pytest.raises(HTTPException) as raised:
+        await resolve_ambiguous_mwx(
+            card.id, AmbiguousResolutionRequest(action="create"),
+            BackgroundTasks(), current_user=admin_user, db=db)
+    assert raised.value.status_code == 422
+    assert "привязывать" in raised.value.detail
+    # Refused before anything was written, so the card is still a question.
+    assert (await db.get(MwxCatalogCandidate, card.id)).state == "ambiguous"
+    assert (await db.execute(select(Title))).scalars().all() == [title]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_card_does_not_take_the_rest_of_its_group_down(monkeypatch):
+    """One decision covers a group whose sources need not agree about this.
+
+    The bulk route already reports a per-card failure rather than raising, so
+    the point being pinned is that the refusal arrives as one -- an
+    HTTPException it can catch -- instead of an error that aborts the pass.
+    """
+    db = await _session()
+    admin_user = await _admin(db)
+    title = await _title(db, "Hero")
+    card = _card("nyora-example", "Hero", [title.id])
+    db.add(card)
+    await db.commit()
+    monkeypatch.setattr(admin.chapter_provider_registry, "get", lambda key: _MappingOnly())
+
+    result = await resolve_ambiguous_mwx_group(
+        AmbiguousBulkRequest(action="create", candidate_ids=[card.id]),
+        BackgroundTasks(), current_user=admin_user, db=db)
+    assert result["resolved"] == []
+    assert result["failed"][0]["source_key"] == "nyora-example"
+
+
+@pytest.mark.asyncio
+async def test_creating_from_a_source_that_is_not_connected_is_refused():
+    """A key left in the queue after its source was switched off.
+
+    The registry raises LookupError for it, which used to leave the route
+    with an unhandled error; the queue outlives configuration, so this is an
+    ordinary state, not a bug.
+    """
+    db = await _session()
+    admin_user = await _admin(db)
+    title = await _title(db, "Hero")
+    card = _card("mwx-retired", "Hero", [title.id])
+    db.add(card)
+    await db.commit()
+
+    with pytest.raises(HTTPException) as raised:
+        await resolve_ambiguous_mwx(
+            card.id, AmbiguousResolutionRequest(action="create"),
+            BackgroundTasks(), current_user=admin_user, db=db)
+    assert raised.value.status_code == 422
+    assert "mwx-retired" in raised.value.detail

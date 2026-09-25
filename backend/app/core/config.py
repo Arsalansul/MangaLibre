@@ -100,11 +100,10 @@ class Settings(BaseSettings):
     NYORA_SOURCES: list[str] = []
     # Keep legacy providers registered so their saved releases remain readable,
     # while avoiding duplicate upstream traffic when MWX owns the same site.
-    EXTRA_PROVIDER_SYNC_EXCLUDED_KEYS: list[str] = ["nyora-weebcentral"]
-    EXTRA_PROVIDER_SYNC_INTERVAL_HOURS: int = 24
-    # Temporary maintenance mode: register no recurring background jobs.
-    # On-demand title/chapter refreshes and manual scripts remain available.
-    PAUSE_BACKGROUND_SYNC: bool = False
+    # Read by every background pass that contacts a source -- the feed walk,
+    # the sweep and the nyora catalogue script -- and by none of the paths a
+    # reader is on: an excluded source still answers when a title is opened.
+    BACKGROUND_SYNC_EXCLUDED_KEYS: list[str] = ["nyora-weebcentral"]
 
     # MWX concurrency. Two queues per source, because for 14 of the 17 sources
     # (plus Mangabuff) the chapter HTML and the page images are different
@@ -129,6 +128,16 @@ class Settings(BaseSettings):
     # semaphore above was measuring a queue it did not control. Must stay
     # comfortably above MWX_IMAGE_CONCURRENCY: source HTML fetches and chapter
     # uploads share this pool, and at parity a busy reader starves both.
+    #
+    # Its price is memory, measured: each worker this pool ever starts adds
+    # roughly a glibc arena -- about 14 MiB -- to the process's anonymous
+    # footprint permanently, because arenas are freed to the thread and not to
+    # the kernel. Saturated, that is 772 MiB against 112 MiB idle. Raising
+    # this number raises that ceiling in step, and `RSS_HARD_LIMIT` in
+    # `services/canaries.py` is the constant that has to be read first: above
+    # about 52 threads the memory canary's thread allowance clamps and stops
+    # explaining the growth. Lowering it is not the way to reclaim the memory
+    # -- capping the arenas is, and it costs no queueing.
     BLOCKING_THREAD_POOL_SIZE: int = 48
     # Origin for the image URLs handed to readers. Empty means relative --
     # the right answer while images are served from the site the reader is
@@ -136,6 +145,19 @@ class Settings(BaseSettings):
     # hostname into another's. Set it to move page images behind a separate
     # host or CDN ("https://img.example.org") without touching a provider.
     IMAGE_PUBLIC_ORIGIN: str = ""
+    # MangaDex had no ceiling of any kind: only a retry with backoff once the
+    # API had already answered 429. Every background pass that touches it asks
+    # for five languages at a time, and the feed walk and the chapter sweep can
+    # be inside `_request_json` together, so "five" was as easily ten.
+    #
+    # This bounds requests in flight, not their rate, and is not MangaDex's
+    # documented 5/s: four slots against a 50 ms answer would be eighty a
+    # second. The measured steady rate is nowhere near either -- one feed page
+    # per twenty minutes plus a swept batch -- so the honest fix for a rate
+    # limit is a token bucket, and that is worth building when 429 shows up in
+    # the logs and not before. Same shape of debt as seimanga's Crawl-Delay
+    # above.
+    MANGADEX_API_CONCURRENCY: int = 4
 
     # Database connections. SQLAlchemy's own defaults are 5 plus 10 overflow
     # with a 30-second wait, which is a cliff rather than a slope: the
@@ -203,7 +225,7 @@ class Settings(BaseSettings):
     # two minutes of setup against an SMTP account plus SPF, DKIM and DMARC, and
     # a report that quietly lands in a spam folder is a report nobody reads. The
     # price is one outbound dependency, which some hosts block -- checked before
-    # the server is paid for, see docs/deploy.html 4.4.
+    # the server is paid for, see docs/deploy.html §02.
     #
     # Both empty means the feature is simply off: the endpoint reports itself
     # unavailable and the frontend does not render the button. Deliberately not
@@ -211,8 +233,37 @@ class Settings(BaseSettings):
     # reports must still boot.
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_BUG_CHAT_ID: str = ""
+    # The other direction of the same bot: the server reporting that a
+    # background pass has stopped working. A separate chat because the readers
+    # are different people -- whoever triages reader complaints is not
+    # necessarily whoever can restart a container -- and because an alert that
+    # arrives between two bug reports is an alert that gets scrolled past.
+    # Empty means alerts are off; the token alone does not turn them on, and a
+    # deploy that wants none of this still boots.
+    TELEGRAM_ALERT_CHAT_ID: str = ""
+    # How long one unchanged condition stays quiet after being reported. The
+    # canaries run every five minutes and a broken one stays broken, so without
+    # this the channel carries twelve identical messages an hour.
+    TELEGRAM_ALERT_COOLDOWN_SECONDS: float = 3600.0
     TELEGRAM_API_BASE_URL: str = "https://api.telegram.org"
     TELEGRAM_TIMEOUT_SECONDS: float = 10.0
+    # The other half of being told: an external dead-man's switch, which pages
+    # somebody when this process stops calling it. Every alert above travels
+    # over the one channel it is reporting about, so none of them can report
+    # that the scheduler died, the loop wedged or the bot token was revoked --
+    # in all three the site goes quiet, and quiet is what healthy looks like.
+    #
+    # Empty is a working state, not a disabled one: the job is registered, the
+    # check runs every tick, and it logs whenever it would have withheld. What
+    # is missing is only somebody to tell.
+    #
+    # A wrong value fails in the worst direction there is. A URL that is not
+    # the switch's means the switch hears from nothing and pages for ever, or
+    # hears from something else and never pages at all. And it is a credential
+    # in its own right -- anyone holding it can suppress your page by calling
+    # it themselves -- so it belongs in `.env`, never as a literal in compose,
+    # and never under a `NEXT_PUBLIC_` name.
+    HEARTBEAT_PING_URL: str = ""
     # Reports accepted from one address per window. Telegram itself throttles a
     # bot at roughly 20 messages a minute into one group, so without a limit of
     # our own the first spammer costs everyone else their reports.
@@ -247,6 +298,16 @@ class Settings(BaseSettings):
     def bug_reports_enabled(self) -> bool:
         """Both halves or nothing: a token with no chat id has nowhere to send."""
         return bool(self.TELEGRAM_BOT_TOKEN.strip() and self.TELEGRAM_BUG_CHAT_ID.strip())
+
+    @property
+    def alerts_enabled(self) -> bool:
+        """Both halves or nothing, the same way bug reports are."""
+        return bool(self.TELEGRAM_BOT_TOKEN.strip() and self.TELEGRAM_ALERT_CHAT_ID.strip())
+
+    @property
+    def heartbeat_enabled(self) -> bool:
+        """Whether there is anybody to hear the ping. Mirrors `alerts_enabled`."""
+        return bool(self.HEARTBEAT_PING_URL.strip())
 
     @property
     def mail_enabled(self) -> bool:

@@ -1,4 +1,4 @@
-from sqlalchemy import CheckConstraint, Column, Integer, String, Float, DateTime, JSON, Text, Boolean, ForeignKey, UniqueConstraint, func, text as sql_text
+from sqlalchemy import CheckConstraint, Column, Index, Integer, String, Float, DateTime, JSON, Text, Boolean, ForeignKey, UniqueConstraint, func, text as sql_text
 from sqlalchemy.orm import DeclarativeBase, deferred, relationship
 
 
@@ -40,6 +40,15 @@ class Title(Base):
     type = Column(String)  # manga, manhua, manhwa, onemanga
     rating = Column(Float, default=0.0, server_default=sql_text("0"))
     rating_count = Column(Integer, default=0, server_default="0")
+    # Imported votes are the starting weight of MangaLibre's public rating.
+    # Keep them separate from UserRating so changing a local vote can
+    # deterministically rebuild the aggregate instead of compounding a rounded
+    # average.
+    rating_seed = Column(Float, nullable=True)
+    rating_seed_count = Column(Integer, default=0, nullable=False, server_default="0")
+    rating_seed_source = Column(String, nullable=True)
+    rating_seed_source_url = Column(String, nullable=True)
+    rating_seed_checked_at = Column(DateTime(timezone=True), nullable=True)
     is_favorite = Column(Boolean, default=False, server_default=sql_text("false"))
     year = Column(Integer)
     is_adult = Column(Boolean, default=False, server_default=sql_text("false"))
@@ -86,6 +95,18 @@ class SourceTitleMapping(Base):
     __table_args__ = (
         UniqueConstraint("source_key", "source_title_id", name="uq_source_title_identity"),
         UniqueConstraint("title_id", "source_key", name="uq_title_source"),
+        # The two halves of what the sweep draws: the rows never asked about
+        # yet, then the rows asked about longest ago. `source_key` alone is
+        # 85584 index hits and a sort for `mangadex`.
+        #
+        # The first is partial and empties itself: after one full cycle nothing
+        # is unasked any more, and it costs nothing to keep. PostgreSQL gets
+        # both from `init_db.py` as well, because `create_all` never runs there
+        # -- these are declared here so one definition serves both databases.
+        Index("ix_source_title_mappings_unswept", "source_key", "id",
+              postgresql_where=sql_text("chapters_refreshed_at IS NULL"),
+              sqlite_where=sql_text("chapters_refreshed_at IS NULL")),
+        Index("ix_source_title_mappings_swept", "source_key", "chapters_refreshed_at"),
     )
 
     id = Column(Integer, primary_key=True)
@@ -262,6 +283,45 @@ class TitleAuthor(Base):
     __tablename__ = "title_authors"
     title_id = Column(Integer, ForeignKey("titles.id"), primary_key=True)
     author_id = Column(Integer, ForeignKey("authors.id"), primary_key=True)
+
+
+class TitleNameKey(Base):
+    """Every name a title can be recognised by, normalised, one row each.
+
+    The same keys `title_match.names_from` produces, kept where they can be
+    looked up instead of assembled: matching one source card used to mean
+    reading all 166241 titles and folding their three name columns into a
+    dictionary of 408383 keys, for a handful of `get` calls against it.
+
+    The keys are written by Python, never by SQL. A trigger only records that a
+    row's names changed (see `title_name_key_queue`) -- "this row changed"
+    cannot be got wrong, while a second spelling of `normalized_name` in
+    plpgsql could drift from the first over ß, final sigma or whatever the
+    database's ctype thinks a letter is, and drift here is silent: a title
+    quietly stops matching itself and is imported a second time.
+    """
+
+    __tablename__ = "title_name_keys"
+    __table_args__ = (Index("ix_title_name_keys_name_key", "name_key"),)
+
+    title_id = Column(
+        Integer, ForeignKey("titles.id", ondelete="CASCADE"), primary_key=True
+    )
+    name_key = Column(String, primary_key=True)
+
+
+class TitleNameKeyQueue(Base):
+    """Titles whose names changed and whose keys have not been rewritten yet.
+
+    No foreign key: the trigger fires inside the transaction that wrote the
+    title, and a row here is a note to self, not a reference. A title deleted
+    before the note is read leaves one behind, which the reconciler drops
+    along with it.
+    """
+
+    __tablename__ = "title_name_key_queue"
+
+    title_id = Column(Integer, primary_key=True)
 
 
 class TitleRelation(Base):
@@ -586,3 +646,30 @@ class ChapterPage(Base):
     height = Column(Integer, nullable=False)
 
     release = relationship("SourceRelease", back_populates="pages")
+
+
+class CanarySnapshot(Base):
+    """What one canary saw last time, so this time has something to compare to.
+
+    The canaries ask questions whose answer is only meaningful against the
+    previous answer: how many sources the feed walk touched, how many chapters
+    it retired, when a pass last did any work at all. Held in memory that would
+    be true until the first restart -- and a restart is exactly when a thing
+    starts going wrong, so the comparison would be missing at the moment it is
+    needed. Four rows in a table is the cheapest way to survive one.
+
+    `streak` is why a single reading is not enough to store. A pass finding
+    nothing once is ordinary -- a source was down, a feed was empty -- and a
+    pass finding nothing twice running is a fault. Alerting on the first
+    reading would have the bot cry wolf every time a site had a bad minute.
+    """
+
+    __tablename__ = "canary_snapshots"
+
+    # The condition's own name (`feed.sources_dropped`), not a row id: there is
+    # exactly one current reading per canary and the name is what asks for it.
+    signal = Column(String, primary_key=True)
+    observed = Column(JSON, nullable=False)
+    streak = Column(Integer, nullable=False, default=0, server_default="0")
+    observed_at = Column(DateTime(timezone=True), server_default=func.now(),
+                         onupdate=func.now(), nullable=False)

@@ -23,6 +23,12 @@ class MangaDexService:
         self.cache_ttl = settings.MANGADEX_CACHE_TTL
         self._redis: Optional[aioredis.Redis] = None
         self._http_client: Optional[httpx.AsyncClient] = None
+        # On the service rather than on `MangaDexChapterProvider`, because the
+        # provider is not the only caller: search, `sync_service`, the rating
+        # seed and the catalogue all hold this same module-level instance. A
+        # ceiling on the provider alone would bound the one caller that already
+        # goes one title at a time and leave the rest unbounded.
+        self._slots = asyncio.Semaphore(settings.MANGADEX_API_CONCURRENCY)
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._http_client is None:
@@ -42,6 +48,21 @@ class MangaDexService:
                 socket_timeout=1.0,
             )
         return self._redis
+
+    async def get_rating(self, manga_id: str) -> tuple[float, int] | None:
+        """Return MangaDex's 10-point average and exact distribution size."""
+        payload = await self._request_json(f"/statistics/manga/{manga_id}")
+        rating = payload.get("statistics", {}).get(manga_id, {}).get("rating", {})
+        average = rating.get("average")
+        distribution = rating.get("distribution") or {}
+        try:
+            count = sum(int(value) for value in distribution.values())
+            value = float(average)
+        except (TypeError, ValueError):
+            return None
+        if count <= 0 or not 0 <= value <= 10:
+            return None
+        return round(value, 4), count
 
     @staticmethod
     def _retry_delay(response: Optional[httpx.Response], attempt: int) -> float:
@@ -66,31 +87,43 @@ class MangaDexService:
         endpoint: str,
         params: Optional[List[Tuple[str, str]]] = None,
     ) -> Dict[str, Any]:
-        """GET JSON with retries limited to network errors, 429 and server errors."""
+        """GET JSON with retries limited to network errors, 429 and server errors.
+
+        The one way out of this service -- every public method below goes
+        through here -- which is what makes a single semaphore around it a real
+        ceiling rather than a ceiling on one caller.
+
+        The retries are inside the slot on purpose. Backing off outside it
+        would release ten throttled callers to sleep in parallel and come back
+        together, which is the backoff arguing with itself; holding the slot
+        while waiting for `Retry-After` is the whole of what makes 429 cost
+        anything.
+        """
         client = await self._get_client()
         last_error: Optional[Exception] = None
-        for attempt in range(1, 4):
-            response: Optional[httpx.Response] = None
-            try:
-                response = await client.get(endpoint, params=params)
-                response.raise_for_status()
-                return response.json()
-            except httpx.RequestError as exc:
-                last_error = exc
-            except httpx.HTTPStatusError as exc:
-                last_error = exc
-                if exc.response.status_code not in {408, 425, 429} and exc.response.status_code < 500:
-                    raise
+        async with self._slots:
+            for attempt in range(1, 4):
+                response: Optional[httpx.Response] = None
+                try:
+                    response = await client.get(endpoint, params=params)
+                    response.raise_for_status()
+                    return response.json()
+                except httpx.RequestError as exc:
+                    last_error = exc
+                except httpx.HTTPStatusError as exc:
+                    last_error = exc
+                    if exc.response.status_code not in {408, 425, 429} and exc.response.status_code < 500:
+                        raise
 
-            if attempt < 3:
-                delay = self._retry_delay(response, attempt)
-                logger.warning(
-                    "MangaDex request %s failed (attempt %s/3); retrying in %.1fs",
-                    endpoint,
-                    attempt,
-                    delay,
-                )
-                await asyncio.sleep(delay)
+                if attempt < 3:
+                    delay = self._retry_delay(response, attempt)
+                    logger.warning(
+                        "MangaDex request %s failed (attempt %s/3); retrying in %.1fs",
+                        endpoint,
+                        attempt,
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
 
         assert last_error is not None
         raise last_error
@@ -230,6 +263,40 @@ class MangaDexService:
 
         await self._cache_set(cache_key, json.dumps(data))
         return data
+
+    async def get_release_feed(
+        self,
+        limit: int = 100,
+        offset: int = 0,
+        translated_language: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """Самые свежие главы во всём MangaDex, для обхода лент источников.
+
+        Не `get_recent_chapters`: тот эндпоинт обслуживает страницу "последние
+        обновления" и кешируется в Redis, потому что сотня читателей просит
+        один и тот же список. Здесь запрос ровно один и делает его планировщик;
+        кеш между ним и MangaDex означал бы проход, который каждые двадцать
+        минут читает свой собственный предыдущий ответ и решает, что ничего не
+        вышло. Тот же довод, что и у `get_chapters` выше.
+
+        `includes[]=manga` -- чтобы из одного ответа собрать и главу, и
+        произведение, к которому она относится: иначе на каждую главу пришёлся
+        бы ещё один запрос к /manga.
+        """
+        if not 1 <= limit <= 100:
+            raise ValueError("MangaDex chapter page limit must be between 1 and 100")
+        if offset < 0:
+            raise ValueError("MangaDex offset must be non-negative")
+        raw_params: List[Tuple[str, Any]] = [
+            ("limit", limit),
+            ("offset", offset),
+            ("includes[]", ["scanlation_group", "manga"]),
+            ("order[readableAt]", "desc"),
+        ]
+        if translated_language:
+            raw_params.append(("translatedLanguage[]", translated_language))
+
+        return await self._request_json("/chapter", self._build_params(raw_params))
 
     async def get_manga_detail(self, manga_id: str) -> Dict[str, Any]:
         """Получить детальную информацию о тайтле"""

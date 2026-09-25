@@ -21,6 +21,7 @@ import secrets
 import time
 from contextlib import asynccontextmanager
 from dataclasses import asdict, is_dataclass
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
@@ -76,6 +77,33 @@ def _load_token_secret() -> bytes:
         return secrets.token_bytes(32)
 
 
+def _parser_concurrency() -> int:
+    """How many parser runs may be in flight at once.
+
+    Four by default, and the number is about this container rather than about
+    any source: every call goes through one synchronous `Nyora` client talking
+    to one `HelperProcess`, so the parsers are not really parallel past the
+    point where that process is busy. Without a ceiling the queue simply moves
+    into the default thread pool, where it is invisible and unbounded -- a
+    catalogue sweep firing a hundred `/details` at the bridge would hold a
+    hundred threads waiting on one helper.
+
+    Four rather than two because `/pages` is on the reader's path: someone
+    opening a chapter asks the bridge for its page list, and that request waits
+    here behind whatever a sweep is doing.
+    """
+    try:
+        configured = int(os.environ.get("NYORA_BRIDGE_CONCURRENCY", "4"))
+    except ValueError:
+        logger.warning(
+            "NYORA_BRIDGE_CONCURRENCY is not a number; using 4",
+        )
+        return 4
+    # A zero would wedge every parser call forever, and a negative number is
+    # rejected outright by `Semaphore`. Neither is worth a failed start.
+    return max(1, configured)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # AsyncNyora requires an independently managed helper URL. The synchronous
@@ -84,6 +112,10 @@ async def lifespan(app: FastAPI):
     client = await asyncio.to_thread(_new_owned_client)
     app.state.client = client
     app.state.client_restart_lock = asyncio.Lock()
+    # Built here and not at import time: a semaphore binds to the loop that
+    # first contends on it, and the loop that matters is the one serving
+    # requests.
+    app.state.parser_slots = asyncio.Semaphore(_parser_concurrency())
     app.state.token_secret = _load_token_secret()
     app.state.http = httpx.AsyncClient(timeout=30.0, follow_redirects=True)
     try:
@@ -94,6 +126,18 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="MangaLibre Nyora bridge", version="0.1.0", lifespan=lifespan)
+
+
+def _sdk_version() -> str | None:
+    """The installed `nyora`, or None if the metadata is not there to read.
+
+    None rather than an exception: a health check that fails because it could
+    not name a version would turn a reporting detail into an outage.
+    """
+    try:
+        return version("nyora")
+    except PackageNotFoundError:
+        return None
 
 
 def _new_owned_client() -> Nyora:
@@ -127,13 +171,32 @@ async def _restart_dead_client(failed_client: Nyora) -> Nyora:
 
 
 async def _call_nyora(operation):
-    """Run an SDK call and retry it once after a dead helper is replaced."""
-    client = app.state.client
-    try:
-        return await asyncio.to_thread(operation, client)
-    except NyoraTransportError:
-        client = await _restart_dead_client(client)
-        return await asyncio.to_thread(operation, client)
+    """Run an SDK call and retry it once after a dead helper is replaced.
+
+    The one door to the parsers, which is why the ceiling is here and nowhere
+    else. `/images/{token}` deliberately stays outside it: that route streams
+    bytes through `app.state.http` without touching the helper client, and
+    putting it under the same ceiling would park a reader with an open chapter
+    behind a catalogue sweep.
+
+    A helper restart happens inside the slot rather than around it, so the
+    order is always slot then `client_restart_lock` and never the reverse.
+    Holding the slot across the restart is the point: the waiters behind it
+    have nothing to talk to until the replacement answers `health`.
+
+    Consequence worth knowing: `/health` comes through here too, so a bridge
+    with every slot busy answers its own healthcheck slowly. That is the
+    honest report -- the parser really is unavailable -- but it means a long
+    enough sweep can colour the container unhealthy without anything being
+    broken.
+    """
+    async with app.state.parser_slots:
+        client = app.state.client
+        try:
+            return await asyncio.to_thread(operation, client)
+        except NyoraTransportError:
+            client = await _restart_dead_client(client)
+            return await asyncio.to_thread(operation, client)
 
 # Nyora serves page images from its bundled helper on 127.0.0.1 inside this
 # container, on a port that changes with every restart. A browser cannot be
@@ -189,9 +252,18 @@ def _is_helper_image_url(url: str) -> bool:
 
 @app.get("/health")
 async def health():
+    """Whether the parser answers, and which SDK is answering.
+
+    The version is here because nothing else says it. The bridge's own
+    `version` is a 0.1.0 that has never moved, the SDK appears in no response,
+    and the only way to find out what an image is running has been to `exec`
+    into it. The contract with the SDK is its field names, so "which one is
+    this" is the first question of any investigation into a title that stopped
+    matching -- and the first line of the report on any upgrade.
+    """
     try:
         result = await _call_nyora(lambda client: client.health())
-        return {"status": "ok", "nyora": serialize(result)}
+        return {"status": "ok", "nyora": serialize(result), "sdk": _sdk_version()}
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Nyora unavailable: {exc}") from exc
 
@@ -251,6 +323,26 @@ async def popular(
         return serialize(result)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Nyora listing failed: {exc}") from exc
+
+
+@app.get("/latest")
+async def latest(
+    source_id: str = Query(..., min_length=1, max_length=200),
+    page: int = Query(1, ge=1, le=100),
+):
+    """The source's updates feed, which is not its popular listing.
+
+    Measured on three sources: the two listings overlap by 0, 0 and 3 entries.
+    A catalogue walk wants /popular -- it names what the source carries; a
+    release walk wants this one -- it names what the source just published.
+    """
+    try:
+        result = await _call_nyora(
+            lambda client: client.manga.latest(source_id, page=page)
+        )
+        return serialize(result)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Nyora latest failed: {exc}") from exc
 
 
 @app.get("/details")

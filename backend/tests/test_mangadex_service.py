@@ -1,3 +1,4 @@
+import asyncio
 import json
 from unittest.mock import AsyncMock
 
@@ -151,3 +152,88 @@ async def test_chapter_feed_is_never_read_from_or_written_to_redis():
     service._cache_get_json.assert_not_awaited()
     service._request_json.assert_awaited_once()
     service._cache_set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_api_never_sees_more_requests_at_once_than_it_was_promised():
+    """Nothing bounded this before: only a backoff once 429 had already come.
+
+    Every background pass asks MangaDex for five languages at a time, and the
+    feed walk and the chapter sweep can be inside this service together, so
+    "five at once" was as easily ten. The ceiling belongs on the service and
+    not on `MangaDexChapterProvider`, because search, `sync_service`, the
+    rating seed and the catalogue all hold this same instance.
+    """
+    service = MangaDexService()
+    service._slots = asyncio.Semaphore(2)
+    live = 0
+    peak = 0
+
+    async def answer(endpoint, params=None):
+        nonlocal live, peak
+        live += 1
+        peak = max(peak, live)
+        await asyncio.sleep(0.01)
+        live -= 1
+        return FakeResponse({"data": []})
+
+    client = AsyncMock()
+    client.get.side_effect = answer
+    service._get_client = AsyncMock(return_value=client)
+
+    await asyncio.gather(*(service._request_json("/manga") for _ in range(12)))
+
+    assert client.get.await_count == 12
+    assert peak == 2
+
+
+@pytest.mark.asyncio
+async def test_a_throttled_request_holds_its_slot_while_it_waits(monkeypatch):
+    """Otherwise the backoff argues with itself.
+
+    A caller that released its slot to sleep off a `Retry-After` would let the
+    next one straight through to the endpoint that just refused, and the ones
+    sleeping would come back together. Holding the slot is the whole of what
+    makes a 429 cost anything.
+    """
+    real_sleep = asyncio.sleep
+    service = MangaDexService()
+    service._slots = asyncio.Semaphore(1)
+    backing_off = asyncio.Event()
+    carry_on = asyncio.Event()
+    entered = 0
+
+    async def answer(endpoint, params=None):
+        nonlocal entered
+        entered += 1
+        request = httpx.Request("GET", "https://api.mangadex.org" + endpoint)
+        raise httpx.HTTPStatusError(
+            "too many requests", request=request,
+            response=httpx.Response(429, request=request),
+        )
+
+    async def sleep(_delay):
+        backing_off.set()
+        await carry_on.wait()
+
+    client = AsyncMock()
+    client.get.side_effect = answer
+    service._get_client = AsyncMock(return_value=client)
+    monkeypatch.setattr("app.services.mangadex_service.asyncio.sleep", sleep)
+
+    throttled = asyncio.create_task(service._request_json("/manga"))
+    await backing_off.wait()
+    waiting = asyncio.create_task(service._request_json("/chapter"))
+    for _ in range(5):
+        await real_sleep(0)
+
+    # The second caller has not reached the API: the first is still backing off
+    # and still holding the only slot.
+    assert entered == 1
+    assert not waiting.done()
+
+    carry_on.set()
+    with pytest.raises(httpx.HTTPStatusError):
+        await throttled
+    with pytest.raises(httpx.HTTPStatusError):
+        await waiting

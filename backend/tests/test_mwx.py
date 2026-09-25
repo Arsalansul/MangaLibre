@@ -89,6 +89,49 @@ def test_mangarawclub_decimal_chapter_comes_from_the_slug():
     assert chapter == ("7.5", None)
 
 
+def test_mangarawclub_ignores_coming_soon_placeholder():
+    provider = MwxChapterProvider({
+        "parser": "mangarawclub", "name": "Manga Geko", "language": "en",
+        "html_hosts": ["www.mgeko.cc"], "image_hosts": ["images.test"],
+        "cover_hosts": ["images.test"], "enabled": True,
+    })
+    chapters = provider.chapters_from_metadata({"chapters": [
+        {
+            "link": "https://www.mgeko.cc/reader/en/work-chapter-coming-soon-eng-li/",
+            "title": "Chapters coming_soon eng li",
+        },
+        {
+            "link": "https://www.mgeko.cc/reader/en/work-chapter-7-eng-li/",
+            "title": "Chapters 7 eng li",
+        },
+    ]})
+
+    assert [chapter.chapter_number for chapter in chapters] == ["7"]
+
+
+def test_mangarawclub_ignores_corrupt_unnumbered_chapter_slug():
+    provider = MwxChapterProvider({
+        "parser": "mangarawclub", "name": "Manga Geko", "language": "en",
+        "html_hosts": ["www.mgeko.cc"], "image_hosts": ["images.test"],
+        "cover_hosts": ["images.test"], "enabled": True,
+    })
+    chapters = provider.chapters_from_metadata({"chapters": [
+        {
+            "link": (
+                "https://www.mgeko.cc/reader/en/the-prime-immortal-magic-chapter-"
+                "https-www-toonix-xyzcdn-mangarawthe-prime-immortal-magicchapter-eng-li/"
+            ),
+            "title": "Chapters https:www.toonix.xyzcdn_mangarawthe prime immortal magicchapter eng li",
+        },
+        {
+            "link": "https://www.mgeko.cc/reader/en/the-prime-immortal-magic-chapter-140-eng-li/",
+            "title": "Chapters 140 eng li",
+        },
+    ]})
+
+    assert [chapter.chapter_number for chapter in chapters] == ["140"]
+
+
 def test_mangakatana_decimal_suffix_is_a_sequence_identifier():
     assert chapter_number({
         "title": "Chapter 315.10: Turn Back the Pendulum 10",
@@ -284,6 +327,7 @@ def test_yagami_reader_url_defines_chapter_identity(path, title, expected):
 @pytest.mark.parametrize("parser,marker", [
     ("mangahere", "No Chapters."),
     ("mangatown", "No Manga Chapter"),
+    ("mangatown", "The series One Piece has been licensed, it is not available in MangaTown."),
 ])
 def test_source_declared_empty_chapter_list_is_not_a_parser_failure(monkeypatch, parser, marker):
     from app.vendor.mwx.engine import Engine
@@ -315,6 +359,24 @@ def test_yaoipoisk_empty_chapter_endpoint_is_not_a_parser_failure(monkeypatch):
     def manga(_engine, _url, *, include_chapters=True):
         if include_chapters:
             raise ParserError("yaoipoisk: главы не найдены; возможно, источник требует адаптер")
+        return {"title": "Empty title"}
+
+    monkeypatch.setattr(Engine, "manga", manga)
+    try:
+        assert engine.manga("https://example.test/manga/empty/")["chapters"] == []
+    finally:
+        engine.close()
+
+
+def test_mangarawclub_empty_all_chapters_page_is_not_a_parser_failure(monkeypatch):
+    from app.vendor.mwx.engine import Engine
+
+    engine = MwxEngine("mangarawclub", hosts=frozenset({"example.test"}))
+    engine.chapter_list_html = '<ul class="chapter-list"></ul>'
+
+    def manga(_engine, _url, *, include_chapters=True):
+        if include_chapters:
+            raise ParserError("mangarawclub: главы не найдены; возможно, источник требует адаптер")
         return {"title": "Empty title"}
 
     monkeypatch.setattr(Engine, "manga", manga)
@@ -368,6 +430,25 @@ def test_yaoipoisk_reversed_chapter_identifier_is_recovered():
         {"link": "https://yaoipoisk.net/manga/honey-bear/chapter/45-4", "title": "Том 45 Глава 4"},
     ]})
     assert [(chapter.chapter_number, chapter.volume_number) for chapter in chapters] == [("45", "2")]
+
+
+def test_yaoipoisk_skips_unnumbered_extra_entries():
+    provider = MwxChapterProvider({
+        "parser": "yaoipoisk", "name": "YaoiPoisk", "language": "ru",
+        "html_hosts": ["yaoipoisk.net"], "image_hosts": ["static2.yaoipoisk.net"],
+        "cover_hosts": ["static2.yaoipoisk.net"], "enabled": True,
+    })
+    chapters = provider.chapters_from_metadata({"chapters": [
+        {
+            "link": "https://yaoipoisk.net/manga/risouteki-renai-no-jouken/chapter/1-extra",
+            "title": 'Том 1 Из тви автора "Отчёт о записи CD-драмы" [extra]',
+        },
+        {
+            "link": "https://yaoipoisk.net/manga/risouteki-renai-no-jouken/chapter/1-1",
+            "title": "Том 1 Глава 1",
+        },
+    ]})
+    assert [(chapter.chapter_number, chapter.volume_number) for chapter in chapters] == [("1", "1")]
 
 
 @pytest.mark.parametrize("parser,host", [
@@ -901,6 +982,20 @@ def test_broken_sources_are_not_registered():
     removed = {"manga-shi", "mangalib", "manganelo", "rawkuma", "wamanga", "yaoilib"}
     assert removed.isdisjoint(spec["parser"] for spec in json.loads(MANIFEST.read_text("utf-8")))
     assert {f"mwx-{parser}" for parser in removed}.isdisjoint(chapter_provider_registry.keys())
+
+
+def test_timing_out_sources_are_disabled_rather_than_removed():
+    """Disabled keeps the parser and the mappings it already matched.
+
+    Removing the spec outright would orphan 986 source_title_mappings and cost
+    another catalogue walk to rediscover them; a flag makes re-enabling free if
+    the site comes back.
+    """
+    disabled = {"yagami"}
+    specs = {spec["parser"]: spec for spec in json.loads(MANIFEST.read_text("utf-8"))}
+    assert disabled <= specs.keys()
+    assert not any(specs[parser]["enabled"] for parser in disabled)
+    assert {f"mwx-{parser}" for parser in disabled}.isdisjoint(chapter_provider_registry.keys())
 
 
 def test_a_source_may_take_its_covers_from_another_sources_cdn():

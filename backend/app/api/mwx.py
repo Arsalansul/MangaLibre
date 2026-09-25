@@ -6,11 +6,9 @@ import httpx
 from fastapi import APIRouter, HTTPException
 from jose import JWTError, jwt
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from fastapi import Depends
 
 from app.core.config import get_settings
-from app.database.session import get_db
+from app.database.session import async_session
 from app.models.models import SourceTitleMapping
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.mwx import MwxChapterProvider
@@ -99,13 +97,45 @@ async def mwx_image(token: str):
     return image_response(content, media_type, _IMAGE_POLICY)
 
 
+def _registered_mwx(source_key: str) -> MwxChapterProvider | None:
+    """The provider behind a stored mapping, or None if it is no longer built."""
+    try:
+        provider = chapter_provider_registry.get(source_key)
+    except LookupError:
+        return None
+    return provider if isinstance(provider, MwxChapterProvider) else None
+
+
 @router.get("/covers/{title_id}")
-async def mwx_cover(title_id: int, db: AsyncSession = Depends(get_db)):
-    mappings = (await db.execute(select(SourceTitleMapping).where(
-        SourceTitleMapping.title_id == title_id,
-        SourceTitleMapping.source_key.like("mwx-%"),
-    ))).scalars().all()
-    mapping = next((row for row in mappings if (row.metadata_snapshot or {}).get("cover_image")), None)
+async def mwx_cover(title_id: int):
+    """Proxy one title's cover from whichever mwx source still has it.
+
+    No `Depends(get_db)`: that session would be held across `fetch_cover`
+    below, and a cold catalogue page asks for about thirty covers at once, so
+    ordinary browsing -- not an outage -- would be enough to empty the request
+    pool while every one of those connections sat idle waiting on a CDN.
+    """
+    async with async_session() as db:
+        mappings = (await db.execute(select(
+            SourceTitleMapping.source_key,
+            SourceTitleMapping.metadata_snapshot,
+            SourceTitleMapping.source_title_id,
+        ).where(
+            SourceTitleMapping.title_id == title_id,
+            SourceTitleMapping.source_key.like("mwx-%"),
+        # Which sibling wins the pick below is a visible decision, so it is
+        # made by an ordering rather than by whatever order the database
+        # happened to return rows in.
+        ).order_by(SourceTitleMapping.id))).all()
+    mapping = next(
+        (row for row in mappings
+         # A row whose source this build no longer registers must not win the
+         # pick: the failure below answers 404, nginx holds that for ten
+         # minutes, and a sibling mwx source with a perfectly good cover would
+         # be hidden behind it for every visitor.
+         if (row.metadata_snapshot or {}).get("cover_image") and _registered_mwx(row.source_key)),
+        None,
+    )
     if mapping is None:
         raise HTTPException(404, "Cover is unavailable")
     try:

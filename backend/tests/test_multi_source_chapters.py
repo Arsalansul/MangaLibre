@@ -255,3 +255,66 @@ async def test_sync_local_title_resolves_active_provider_mapping():
         assert calls == [("provider-title", title.id)]
 
     await engine.dispose()
+
+
+async def _mapping_after(outcome):
+    """Ask one source about one title, and hand back what it left on the row."""
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with factory() as db:
+            title = Title(mangadex_id="legacy-title", title="Title")
+            title.source_mappings.append(SourceTitleMapping(
+                source_key="test-source", source_title_id="provider-title",
+            ))
+            db.add(title)
+            await db.commit()
+
+            service = SyncService(db, chapter_provider=_Provider())
+            service.sync_provider_releases = outcome
+            try:
+                await service.sync_title_chapters(title.id)
+            except Exception:
+                # What every caller does before it decides what the failure
+                # means -- `catalog.py`, `source_feeds.py` and the sweep alike.
+                await db.rollback()
+            return await db.scalar(select(SourceTitleMapping))
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_asking_a_source_about_a_title_records_when_it_was_asked():
+    """The one clock a sweep can order by.
+
+    It was wound in `catalog.py` alone, by the path a reader opening a page
+    takes, and only for MWX. So a title nobody opened carried no mark at all,
+    and a title the feed had just refreshed looked exactly like one that had
+    never been asked about. Ordering a sweep by it needs every path that asks
+    to wind it -- which is here, where the asking is.
+    """
+    async def answered(source_title_id, title_id):
+        return 4
+
+    assert (await _mapping_after(answered)).chapters_refreshed_at is not None
+
+
+@pytest.mark.asyncio
+async def test_a_source_that_did_not_answer_is_not_recorded_as_having_answered():
+    """Otherwise a dead source would quietly report itself up to date.
+
+    The stamp is set before the request and carried out by the commit the sync
+    itself makes, so a failure takes it back with the rollback the caller does
+    anyway. The reader's "refresh pending" flag reads this same column, and it
+    would be a lie on every broken mapping.
+    """
+    async def refused(source_title_id, title_id):
+        raise RuntimeError("source is down")
+
+    assert (await _mapping_after(refused)).chapters_refreshed_at is None

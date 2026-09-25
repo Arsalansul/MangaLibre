@@ -260,6 +260,18 @@ def _mapping(source_key: str, mapping_id: int = 1):
     )
 
 
+@pytest.fixture(autouse=True)
+def _sources_under_test_are_registered(monkeypatch):
+    """These tests name sources no build registers, so say they are built.
+
+    The refresh loop skips a mapping whose provider is gone, and without this
+    the claim and retry behaviour under test would never be reached at all.
+    """
+    monkeypatch.setattr(
+        "app.api.catalog.registered_provider", lambda key: SimpleNamespace(name=key)
+    )
+
+
 @pytest.mark.asyncio
 async def test_a_refresh_that_imported_nothing_lets_the_next_visit_try_again():
     """The claim is taken before the work, so failure must give most of it back.
@@ -371,7 +383,9 @@ async def test_parser_failure_stops_that_source_and_reports_it_once():
     assert mapping.chapter_refresh_failed_at is not None
     db.commit.assert_awaited_once()
     report.assert_awaited_once()
-    keeper.shorten.assert_not_awaited()
+    keeper.shorten.assert_awaited_once_with(
+        "mwx-chapter-refresh:7:mwx-a", MWX_CHAPTER_RETRY_INTERVAL
+    )
 
     # The persisted state prevents another request and another Telegram report.
     service_cls.return_value.sync_title_chapters.reset_mock()
@@ -401,4 +415,30 @@ async def test_permanent_http_failure_stops_source_and_reports_it():
 
     assert mapping.chapter_refresh_error == "missing"
     report.assert_awaited_once()
+    keeper.shorten.assert_awaited_once_with(
+        "mwx-chapter-refresh:7:mwx-a", MWX_CHAPTER_RETRY_INTERVAL
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_mapping_whose_source_is_gone_is_skipped_without_a_retry(monkeypatch):
+    """A source this build no longer registers must cost nothing per page view.
+
+    Its LookupError used to land in the generic handler below, which rolls back,
+    logs a warning and shortens the claim to a minute -- so every visit to every
+    title the dropped source was mapped to hammered the same dead lookup for as
+    long as the mappings lived, which is forever.
+    """
+    monkeypatch.setattr("app.api.catalog.registered_provider", lambda key: None)
+    db = _mock_db()
+    db.execute.return_value = _Result(rows=[_mapping("mwx-yagami")])
+    keeper = _claim_keeper()
+
+    with patch("app.api.catalog.redis_lock_manager", keeper), \
+            patch("app.api.catalog.SyncService") as service_cls:
+        service_cls.return_value.sync_title_chapters = AsyncMock()
+        await _refresh_mwx_chapters(7, db)
+
+    keeper.claim.assert_not_awaited()
     keeper.shorten.assert_not_awaited()
+    service_cls.return_value.sync_title_chapters.assert_not_awaited()

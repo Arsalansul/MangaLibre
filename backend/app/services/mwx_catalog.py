@@ -8,14 +8,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.models.models import MwxCatalogCandidate, MwxCatalogCursor, SourceTitleMapping, Title, TitleGenre
-from app.services.authors import author_keys, link_authors
+from app.services.authors import link_authors
 from app.services.chapter_providers import chapter_provider_registry
+from app.services.chapter_providers.base import CatalogMetadataProvider, may_create_titles
 from app.services.chapter_providers.mwx import MwxChapterProvider, plain
 from app.services.genres import resolve_genre_id
 from app.services.mwx_metadata import cover_proxy_url, enforce_source_age_rating, metadata_snapshot
-from app.services.title_match import (
-    author_index_for, confident_leader, group_key_for, match_local_titles, rank_matches, title_names,
-)
+from app.services.title_index import matching_titles, reconcile_name_keys, remember_names
+from app.services.title_match import confident_leader, group_key_for, rank_matches
 from app.vendor.mwx.engine import EmptyCatalogPage
 
 
@@ -25,6 +25,23 @@ from app.vendor.mwx.engine import EmptyCatalogPage
 # the entire import.
 METADATA_FETCH_CONCURRENCY = 12
 METADATA_SOURCE_DELAY_SECONDS = 1
+
+# How many queued titles this pass answers for before starting its own work.
+# Small on purpose: keeping the keys current is `drain_name_keys_job`'s
+# business, and all this pass needs is that the handful of titles written since
+# it last ran are findable by the matching below. Two thousand of them is a
+# second or two, against a twenty-five minute deadline.
+NAME_KEY_BUDGET = 2000
+
+
+class UnsupportedSource(LookupError):
+    """This source can report chapters but cannot describe a whole title.
+
+    Distinct from a fetch that failed, because the verdict is a property of the
+    build rather than of the site: retrying it three times and then filing it
+    under `failed` buries real failures under rows nothing was ever going to
+    import.
+    """
 
 
 def database_text(value: object | None) -> str | None:
@@ -120,12 +137,23 @@ async def discover_mwx_catalog(db, *, pages_per_source=3) -> dict:
 
 async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
     """Enrich a fair, bounded metadata batch from every MWX source."""
+    # Everything below matches against the stored keys, so the pass begins by
+    # bringing them up to what the name columns currently say.
+    #
+    # Bounded, because this pass has a deadline and the drain does not. An
+    # unbounded drain on a long queue is a livelock: the pass never reaches a
+    # candidate, hits its timeout, and five minutes later starts the same drain
+    # from the same place. With a budget it does what it can and gets on with
+    # the work it exists for; the scheduled drain owns the rest.
+    await reconcile_name_keys(db, budget=NAME_KEY_BUDGET)
     source_keys = (await db.execute(
         select(MwxCatalogCandidate.source_key)
         .where(MwxCatalogCandidate.state.in_(("pending", "retry")))
         .distinct()
         .order_by(MwxCatalogCandidate.source_key)
     )).scalars().all()
+    # Keep a separate bounded queue per source. The waves below draw one item
+    # from each queue, so a slow site cannot occupy the whole pass.
     candidates_by_source = []
     for source_key in source_keys:
         rows = (await db.execute(
@@ -137,40 +165,38 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
             .order_by(MwxCatalogCandidate.created_at)
             .limit(budget_per_source)
         )).scalars().all()
-        # apply_result commits after every candidate. SQLAlchemy expires every
-        # ORM row in the shared session on that commit, so later fetch waves
-        # must not dereference the original objects (that implicit async load
-        # raises MissingGreenlet). The fetch stage only needs these scalars.
+        # apply_result rolls back whenever a candidate fails, and a rollback
+        # expires every ORM row in the shared session -- expire_on_commit=False
+        # does not cover it. Later fetch waves must not dereference the original
+        # objects (that implicit async load raises MissingGreenlet). The fetch
+        # stage only needs these scalars.
+        # `catalog_title` is read here for the same reason: the fetch stage
+        # offers it as a fallback name, and by then the row it came from may
+        # have been expired by another candidate's rollback.
         candidates_by_source.append([
-            (row.id, row.source_key, row.source_title_id)
+            (row.id, row.source_key, row.source_title_id, row.catalog_title)
             for row in rows
         ])
-    # Keep a separate bounded queue per source. The waves below draw one item
-    # from each queue, so a slow site cannot occupy the whole pass.
-    async def load_title_indexes():
-        titles = (await db.execute(
-            select(Title).options(selectinload(Title.genres), selectinload(Title.authors))
-        )).scalars().all()
-        names: dict[str, set[int]] = {}
-        for title in titles:
-            for name in title_names(title):
-                names.setdefault(name, set()).add(title.id)
-        return names, author_index_for(titles), {title.id: title for title in titles}
-
-    name_index, authors_by_title, titles_by_id = await load_title_indexes()
-    report = {"created": 0, "mapped_existing": 0, "ambiguous": 0, "failed": 0, "auto_accepted": 0}
+    report = {"created": 0, "mapped_existing": 0, "ambiguous": 0, "failed": 0,
+              "auto_accepted": 0, "skipped": 0, "unmatched": 0}
 
     async def fetch(candidate):
-        candidate_id, source_key, source_title_id = candidate
+        candidate_id, source_key, source_title_id, catalog_title = candidate
         try:
             provider = chapter_provider_registry.get(source_key)
-            metadata = await provider.get_metadata(source_title_id, include_chapters=False)
-            return candidate_id, metadata_snapshot(provider, metadata), metadata["link"], None
+            if not isinstance(provider, CatalogMetadataProvider):
+                raise UnsupportedSource(
+                    f"{source_key} reports chapters but not whole titles"
+                )
+            found = await provider.catalog_metadata(
+                source_title_id, fallback_title=catalog_title
+            )
+            return (candidate_id, found.snapshot, found.source_title_id,
+                    may_create_titles(provider), None)
         except Exception as exc:  # recorded against this candidate below
-            return candidate_id, None, None, exc
+            return candidate_id, None, None, False, exc
 
-    async def apply_result(candidate_id, snapshot, source_title_id, fetch_error):
-        nonlocal name_index, authors_by_title, titles_by_id
+    async def apply_result(candidate_id, snapshot, source_title_id, may_create, fetch_error):
         try:
             candidate = await db.get(MwxCatalogCandidate, candidate_id)
             if candidate is None or candidate.state not in {"pending", "retry"}:
@@ -188,12 +214,18 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                 report["mapped_existing"] += 1
                 await db.commit()
                 return
-            matches = match_local_titles(snapshot, name_index, authors_by_title)
+            known = await title_by_external_id(db, snapshot)
+            matches = ({known.id} if known is not None
+                       else await matching_titles(db, snapshot))
             if len(matches) > 1:
                 # A shared name opens the question; the rest of the metadata
                 # usually answers it. Only a candidate that is both convincing
                 # and clearly ahead of the others is taken without asking.
-                ranked = rank_matches(snapshot, await scorable_titles(db, sorted(matches), titles_by_id))
+                # A cache of its own, thrown away with the candidate. Carrying
+                # ORM objects from one candidate to the next is what made a
+                # rollback poisonous; `scorable_titles` fetches what it needs,
+                # and a question this expensive is asked of two or three titles.
+                ranked = rank_matches(snapshot, await scorable_titles(db, sorted(matches), {}))
                 leader = confident_leader(ranked)
                 if leader is None:
                     candidate.state = "ambiguous"
@@ -211,16 +243,36 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                 matches = {leader}
                 report["auto_accepted"] += 1
             title = await db.get(Title, next(iter(matches))) if matches else None
+            if title is None and not may_create:
+                # This source describes a work well enough to recognise it among
+                # the titles we already have, but not well enough to be the only
+                # thing the catalogue ever knows about one. Nothing matched, so
+                # there is nothing to attach it to -- and nothing to import.
+                #
+                # A state of its own rather than "failed": no request went wrong
+                # and no attempt is worth spending, and rather than "skipped",
+                # which says the source cannot describe titles at all. What is
+                # kept is the description, so that the day the title arrives
+                # from a source that may create it, this row can be matched
+                # again without asking the site a second time.
+                candidate.state = "unmatched"
+                candidate.error = f"{candidate.source_key} may only map onto titles we already have"
+                candidate.metadata_snapshot = snapshot
+                candidate.group_key = group_key_for(snapshot, candidate.catalog_title)
+                report["unmatched"] += 1
+                await db.commit()
+                return
             if title is None:
-                title = await create_title_from_snapshot(db, snapshot)
-                for name in title_names(title):
-                    name_index.setdefault(name, set()).add(title.id)
+                title = await create_title_from_snapshot(db, snapshot, candidate.source_key)
+                # Before the mapping and the genres, so that a candidate this
+                # one fails ahead of still cannot see a half-made title: both
+                # go back together if it does.
+                await remember_names(db, title)
                 report["created"] += 1
             else:
                 report["mapped_existing"] += 1
             enforce_source_age_rating(title, snapshot)
-            await link_authors(db, title.id, snapshot["authors"])
-            authors_by_title.setdefault(title.id, set()).update(author_keys(snapshot["authors"]))
+            await link_authors(db, title.id, snapshot["authors"], snapshot.get("credits"))
             # A source can expose the same work through more than one catalogue
             # URL. The title already owns this provider, so retain its canonical
             # mapping and mark this duplicate candidate resolved instead of
@@ -242,15 +294,21 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
                 if exists is None:
                     db.add(TitleGenre(title_id=title.id, genre_id=genre_id))
             await db.commit()
+        except UnsupportedSource as exc:
+            # Not a failure and not worth three attempts: the answer will be
+            # the same next pass and the pass after that. Nothing was written
+            # before this point, so there is nothing to roll back either.
+            skipped = await db.get(MwxCatalogCandidate, candidate_id)
+            skipped.state, skipped.error = "skipped", str(exc)[:1000]
+            report["skipped"] += 1
+            await db.commit()
         except Exception as exc:
             await db.rollback()
-            # Rollback expires every ORM instance held by this session even
-            # when expire_on_commit=False. Keeping the old title cache makes
-            # the next candidate perform an implicit async load from ordinary
-            # attribute access, which raises MissingGreenlet and turns an
-            # unrelated title into a permanent failure. Rebuild the cache;
-            # this also drops names added by work the rollback discarded.
-            name_index, authors_by_title, titles_by_id = await load_title_indexes()
+            # Nothing to repair. Nothing is carried from one candidate to the
+            # next any more: the match is read from the database each time, so
+            # what this rollback undid -- including a title it had created and
+            # the names it had recorded for it -- is simply not there to be
+            # found when the next candidate asks.
             retry = await db.get(MwxCatalogCandidate, candidate_id)
             retry.attempts += 1
             retry.state = "retry" if retry.attempts < 3 else "failed"
@@ -274,22 +332,52 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
     return report
 
 
-async def create_title_from_snapshot(db, snapshot: dict) -> Title:
+async def title_by_external_id(db, snapshot: dict) -> Title | None:
+    """The catalogue row this snapshot already names outright, if there is one.
+
+    Only a source whose own identifier is what `titles.mangadex_id` holds fills
+    `external_title_id`, and when it does it beats matching by name: a title
+    `sync_manga` imported carries that id in the column but has no
+    `source_title_mappings` row to be found by, so a candidate for it would
+    otherwise be decided by its name -- or by nothing, and imported twice.
+    """
+    external_id = snapshot.get("external_title_id")
+    if not external_id:
+        return None
+    return await db.scalar(select(Title).where(Title.mangadex_id == external_id))
+
+
+async def create_title_from_snapshot(db, snapshot: dict, source_key: str) -> Title:
     """A new catalogue row for a work nothing in the catalogue matched.
 
     The cover is rewritten to our own proxy path only after the flush, because
-    the path is built from the id the flush hands out.
+    the path is built from the id the flush hands out -- and only for an MWX
+    source, because that path is `/api/mwx/covers/{id}`, which looks the title
+    up among its `mwx-%` mappings alone and answers 404 for anything else. A
+    404 nginx holds for ten minutes, so pointing a MangaDex or nyora title at
+    it would not be a cosmetic mistake but a title with no cover at all.
     """
+    external_id = snapshot.get("external_title_id")
+    if external_id and await title_by_external_id(db, snapshot) is not None:
+        # Reachable only if something created it between the caller's lookup
+        # and this flush. Named rather than left to the unique index, because
+        # an IntegrityError here poisons the whole transaction, including the
+        # candidate row the caller was about to mark.
+        raise ValueError(f"Тайтл с идентификатором {external_id} уже существует")
+    language = snapshot["language"]
     title = Title(
-        mangadex_id="local:" + str(uuid.uuid4()), title=snapshot["title"],
-        localized_titles={snapshot["language"]: snapshot["localized_title"]},
+        mangadex_id=external_id or "local:" + str(uuid.uuid4()), title=snapshot["title"],
+        localized_titles=snapshot.get("localized_titles") or {language: snapshot["localized_title"]},
         alt_titles=snapshot["alt_titles"], description=snapshot["description"],
         cover_image=snapshot["cover_image"], status=snapshot["status"],
-        is_adult=snapshot["is_adult"], available_chapter_languages=[snapshot["language"]],
+        is_adult=snapshot["is_adult"],
+        available_chapter_languages=snapshot.get("languages") or [language],
+        type=snapshot.get("type"), year=snapshot.get("year"),
+        chapter_count_hint=snapshot.get("chapter_count_hint"),
     )
     db.add(title)
     await db.flush()
-    if snapshot["cover_image"]:
+    if snapshot["cover_image"] and source_key.startswith("mwx-"):
         title.cover_image = cover_proxy_url(title.id)
     return title
 
@@ -332,24 +420,36 @@ async def import_mwx_title(
             "is_adult": bool(getattr(provider, "spec", {}).get("adult", False)),
         })
         _remember_searched_title(title, searched_title, provider.language)
+        await remember_names(db, title)
         await db.commit()
         return title
 
+    # The lookup above checked a pooled connection out and opened a read
+    # transaction; below is somebody else's website, under forty-five seconds.
+    # Holding one of the thirty request-pool slots for that is the defect
+    # 64ef240 took out of the two reader routes, arriving here through the
+    # import button instead. Rollback rather than commit: the lookup wrote
+    # nothing of its own, and the administrator's caller
+    # (api/admin.py:_apply_resolution) has an uncommitted match_ids = None
+    # pending here -- committing it would erase the collision list its queue
+    # row is drawn from on an import that then fails. The write below opens
+    # its own transaction and is as atomic as it was.
+    await db.rollback()
     metadata = await provider.get_metadata(source_title_id, include_chapters=False)
     snapshot = metadata_snapshot(provider, metadata)
-    titles = (await db.execute(
-        select(Title).options(selectinload(Title.genres), selectinload(Title.authors))
-    )).scalars().all()
-    name_index: dict[str, set[int]] = {}
-    for existing_title in titles:
-        for name in title_names(existing_title):
-            name_index.setdefault(name, set()).add(existing_title.id)
     # The same rules the catalogue pass uses, so a title an administrator
     # imports by hand lands on the card the automatic pass would have chosen.
-    matches = match_local_titles(snapshot, name_index, author_index_for(titles))
+    # Two indexed lookups, because this runs inside a request that `search.py`
+    # gives forty-five seconds and reading the catalogue took longer than that.
+    known = await title_by_external_id(db, snapshot)
+    matches = ({known.id} if known is not None
+               else await matching_titles(db, snapshot))
     if len(matches) > 1:
-        titles_by_id = {title.id: title for title in titles}
-        leader = confident_leader(rank_matches(snapshot, [titles_by_id[id_] for id_ in sorted(matches)]))
+        # Only the titles actually in question carry their genres here. This
+        # runs inside a request under a deadline, and eager-loading the
+        # catalogue's genres to rank two rows is the rest of that deadline.
+        leader = confident_leader(rank_matches(
+            snapshot, await scorable_titles(db, sorted(matches), {})))
         if leader is None:
             if not force_create:
                 raise ValueError("Найдено несколько тайтлов с таким названием; требуется ручное объединение")
@@ -357,7 +457,7 @@ async def import_mwx_title(
             matches = {leader}
     title = None if force_create else (await db.get(Title, next(iter(matches))) if matches else None)
     if title is None:
-        title = await create_title_from_snapshot(db, snapshot)
+        title = await create_title_from_snapshot(db, snapshot, source_key)
     enforce_source_age_rating(title, snapshot)
     _remember_searched_title(title, searched_title, provider.language)
     mapping = await db.scalar(select(SourceTitleMapping).where(
@@ -370,7 +470,7 @@ async def import_mwx_title(
     mapping.source_title_id = metadata["link"]
     mapping.confirmed = True
     mapping.metadata_snapshot = snapshot
-    await link_authors(db, title.id, snapshot["authors"])
+    await link_authors(db, title.id, snapshot["authors"], snapshot.get("credits"))
     for name in snapshot["genres"]:
         genre_id = await resolve_genre_id(db, name)
         if genre_id is None:
@@ -380,5 +480,9 @@ async def import_mwx_title(
         ))
         if exists is None:
             db.add(TitleGenre(title_id=title.id, genre_id=genre_id))
+    # `_remember_searched_title` has just written names the search result gave,
+    # which is the point of the two lines above it -- and the next import from
+    # this page should find the title by them rather than create it again.
+    await remember_names(db, title)
     await db.commit()
     return title

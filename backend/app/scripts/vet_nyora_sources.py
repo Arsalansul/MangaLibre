@@ -23,17 +23,18 @@ import argparse
 import asyncio
 import json
 import logging
-import re
 from dataclasses import dataclass, field
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core.config import get_settings
 from app.database.session import async_session
-from app.models.models import LogicalChapter, SourceRelease, Title
+from app.models.models import LogicalChapter, SourceRelease, TitleNameKey
 from app.services.chapter_providers.base import SourceTitleCandidate
 from app.services.chapter_providers.nyora import NyoraChapterProvider, NyoraSourceSpec
+from app.services.title_index import matching_titles
+from app.services.title_match import name_snapshot
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -69,19 +70,6 @@ def describe(exc: Exception) -> str:
     return str(exc).strip().splitlines()[0] if str(exc).strip() else exc.__class__.__name__
 
 
-def normalize_title(value: str) -> str:
-    return re.sub(r"\s+", " ", value.casefold()).strip()
-
-
-def title_names(title: Title) -> set[str]:
-    names = {title.title}
-    if isinstance(title.localized_titles, dict):
-        names.update(value for value in title.localized_titles.values() if isinstance(value, str))
-    if isinstance(title.alt_titles, list):
-        names.update(value for value in title.alt_titles if isinstance(value, str))
-    return {normalize_title(name) for name in names if normalize_title(name)}
-
-
 @dataclass
 class Report:
     source_id: str
@@ -92,7 +80,14 @@ class Report:
     chapters: int = 0
     pages: int = 0
     image_bytes: int = 0
+    # How many of the listed cards the catalogue recognised as exactly one
+    # title. Reported because it is the only number that says whether the
+    # numbering check had anything to choose from: a source whose listing
+    # matched nothing is "unchecked" for a reason that has nothing to do with
+    # the source.
+    matched: int = 0
     probe_title: str | None = None
+    probe_title_id: int | None = None
     numbering: str = "unchecked"
     notes: list[str] = field(default_factory=list)
 
@@ -101,15 +96,34 @@ class Report:
         return f"{self.source_id}@{self.language}"
 
 
-async def load_catalogue_index() -> dict[str, set[int]]:
-    """Normalized local title names to the title ids carrying them."""
+async def match_listing(
+    listing: list[SourceTitleCandidate],
+) -> list[tuple[SourceTitleCandidate, int]]:
+    """The listed cards the catalogue recognises, each with its one title.
+
+    Through `matching_titles`, which is the catalogue's own answer to this
+    question -- stored name keys, the weak-name rule, an author as a tiebreak
+    -- rather than the casefold-and-collapse index this script used to build
+    for itself. Two reasons, and the second is the one that mattered: the index
+    was every title as a full ORM object, 1.2 GB at 166k titles and killed
+    outright somewhere past 262k; and a script that decides what a name means
+    by its own rules is a second opinion nobody asked for.
+
+    Cards matching two titles or none are dropped rather than reported: a probe
+    has to be one title, and an ambiguity found here is not news -- the
+    catalogue has a queue for those, and the vet script is not it.
+
+    One session for the whole listing. `matching_titles` is a handful of
+    indexed lookups per card and a listing is twenty cards, so the cost is in
+    opening connections, not in the queries.
+    """
+    matches: list[tuple[SourceTitleCandidate, int]] = []
     async with async_session() as db:
-        titles = (await db.execute(select(Title))).scalars().all()
-    index: dict[str, set[int]] = {}
-    for title in titles:
-        for name in title_names(title):
-            index.setdefault(name, set()).add(title.id)
-    return index
+        for candidate in listing:
+            found = await matching_titles(db, name_snapshot(candidate.title))
+            if len(found) == 1:
+                matches.append((candidate, next(iter(found))))
+    return matches
 
 
 async def titles_with_mangadex(title_ids: set[int]) -> set[int]:
@@ -142,7 +156,6 @@ async def mangadex_chapter_numbers(title_id: int) -> set[str]:
 
 async def vet_source(
     entry: dict,
-    index: dict[str, set[int]],
     client: httpx.AsyncClient,
     args: argparse.Namespace,
 ) -> Report:
@@ -188,17 +201,15 @@ async def vet_source(
     # recognises: taking the first unique match instead leaves the numbering
     # unverified whenever that title happens to have no MangaDex releases, which
     # quietly turns the one check worth running into an "unchecked" verdict.
-    matches: list[tuple[SourceTitleCandidate, int]] = []
-    for candidate in listing:
-        matched = index.get(normalize_title(candidate.title), set())
-        if len(matched) == 1:
-            matches.append((candidate, next(iter(matched))))
+    matches = await match_listing(listing)
+    report.matched = len(matches)
     comparable = await titles_with_mangadex({title_id for _, title_id in matches})
     probe, probe_title_id = next(
         ((candidate, title_id) for candidate, title_id in matches if title_id in comparable),
         matches[0] if matches else (listing[0], None),
     )
     report.probe_title = probe.title
+    report.probe_title_id = probe_title_id
 
     try:
         batch = await provider.get_chapters(
@@ -291,18 +302,24 @@ async def main() -> None:
             candidates = candidates[: args.limit]
         logger.info("Vetting %s of %s catalogued sources", len(candidates), len(catalogue))
 
-        index = await load_catalogue_index()
-        logger.info("Indexed %s distinct catalogue names", len(index))
+        # Not an index this script built, but the one it is about to read. A
+        # count of zero here is the whole explanation for a run in which every
+        # source matched nothing: the keys are written by a background job, and
+        # a database that has never drained its queue recognises no names at
+        # all.
+        async with async_session() as db:
+            stored = await db.scalar(select(func.count()).select_from(TitleNameKey))
+        logger.info("Catalogue name keys on hand: %s", stored)
 
         reports: list[Report] = []
         for position, entry in enumerate(candidates, start=1):
-            report = await vet_source(entry, index, client, args)
+            report = await vet_source(entry, client, args)
             reports.append(report)
             logger.info(
-                "[%s/%s] %s (%s): %s -- listing=%s chapters=%s pages=%s image=%sB; %s",
+                "[%s/%s] %s (%s): %s -- listing=%s matched=%s chapters=%s pages=%s image=%sB; %s",
                 position, len(candidates), report.source_id, report.language,
-                report.verdict, report.listed, report.chapters, report.pages,
-                report.image_bytes,
+                report.verdict, report.listed, report.matched, report.chapters,
+                report.pages, report.image_bytes,
                 "; ".join(report.notes) or report.numbering,
             )
             if args.delay:

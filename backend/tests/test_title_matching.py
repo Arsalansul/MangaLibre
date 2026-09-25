@@ -6,7 +6,6 @@ from app.services.title_match import (
     AUTHOR_AGREE,
     AUTO_ACCEPT_SCORE,
     NAME_EXACT,
-    author_index_for,
     comparable_text,
     confident_leader,
     dominant_script,
@@ -53,6 +52,31 @@ def test_a_source_saying_nothing_produces_no_author():
     assert author_names("Updating") == []
     assert author_names("-") == []
     assert author_names(None) == []
+
+
+def test_a_source_describing_the_work_in_the_author_field_produces_no_author():
+    # MANGAFREAK fills the field with the publication status for every title it
+    # has. Kept, it would make one prolific "author" of a few thousand works
+    # that have nothing to do with each other -- the same false signal as a
+    # placeholder, only harder to notice because it reads like a sentence.
+    assert author_names("This is ON-GOING series") == []
+    for status in ["Ongoing", "ON-GOING", "on going", "Completed", "Hiatus",
+                   "Cancelled", "Выходит", "Завершён"]:
+        assert author_names(status) == [], status
+    # The status survives being mixed in with real people: the field is split
+    # first, so only the fragment that is not a name is dropped.
+    assert author_names("WATANABE Jun, ongoing") == ["WATANABE Jun"]
+
+
+def test_the_filter_for_sentences_does_not_reach_people():
+    # Every one of these is somebody. A rule matching on substrings would take
+    # `ONE` out of `finished`, and one matching single words would take a
+    # scanlation group called after an ordinary word.
+    for name in ["ONE", "Boichi", "WATANABE Jun", "MATSUMOTO Naoya",
+                 "Isa Yuki", "Ono Natsume", "Ise Katsura", "Manga Club",
+                 "Art of War", "The Seriesly Good Scans"]:
+        assert author_names(name) == [name], name
+    assert author_names("Story: Oda, Art & Nakamura") == ["Oda", "Nakamura"]
 
 
 def test_a_name_compares_the_same_in_either_order():

@@ -1,0 +1,1 @@
+\copy (SELECT id AS title_id, rating_seed, rating_seed_count, rating_seed_source, rating_seed_source_url, rating_seed_checked_at FROM titles WHERE rating_seed_checked_at IS NOT NULL ORDER BY id) TO STDOUT WITH (FORMAT csv, HEADER true)

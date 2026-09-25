@@ -162,6 +162,7 @@ export interface CatalogParams {
   title_language?: string;
   age?: "safe" | "adult";
   min_rating?: number;
+  min_rating_count?: number;
   min_chapters?: number;
 }
 
@@ -260,13 +261,6 @@ export async function fetchChapterSources(titleId: number, chapterId: number): P
 export async function fetchNextChapter(titleId: number, chapterId: number): Promise<Chapter | null> {
   const { data } = await api.get<Chapter | null>(`/api/catalog/${titleId}/chapters/${chapterId}/next`);
   return data ?? null;
-}
-
-export async function syncTitleChapters(titleId: number): Promise<{ synced_chapters: number; total_chapters: number }> {
-  const { data } = await api.post<{ synced_chapters: number; total_chapters: number }>(
-    `/api/catalog/${titleId}/chapters/sync`,
-  );
-  return data;
 }
 
 export async function fetchChapterPages(chapterMangadexId: string): Promise<ChapterPages> {

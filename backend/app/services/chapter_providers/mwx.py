@@ -14,7 +14,7 @@ import httpx
 from jose import jwt
 
 from app.core.config import get_settings
-from app.services.chapter_providers.base import ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter, SourceLimits, SourceTitleCandidate
+from app.services.chapter_providers.base import CatalogMetadata, ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter, SourceLimits, SourceTitleCandidate
 from app.services.mwx_transport import (
     HostAllowList, SourceImageClient, fetch_public, fetch_public_async, normalize_public_url,
     source_headers,
@@ -28,10 +28,67 @@ VOLUME_LOCAL_CHAPTER_SOURCES = frozenset({
     "mangabuff", "mangahere", "mangakatana", "mangatown", "yaoipoisk",
 })
 DUPLICATE_CHAPTER_SOURCES = frozenset({"mangapoisk", "weebcentral"})
+UNNUMBERED_EXTRA_SOURCES = frozenset({"mangapoisk", "yaoipoisk"})
 
 
 def plain(value: str) -> str:
     return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", value or "")).split())
+
+
+def is_unnumbered_extra(item: dict, parser: str) -> bool:
+    return parser in UNNUMBERED_EXTRA_SOURCES and "[extra]" in plain(item.get("title", "")).casefold()
+
+
+def is_placeholder_chapter(item: dict, parser: str) -> bool:
+    """Identify source UI rows that are not published chapters."""
+    if parser != "mangarawclub":
+        return False
+    label = plain(item.get("title", "")).casefold()
+    if re.search(r"\bcoming[_\s-]*soon\b", label):
+        return True
+    path = urlsplit(item.get("link", "")).path.casefold()
+    if "-chapter-" not in path:
+        return False
+    chapter_slug = path.rsplit("-chapter-", 1)[1]
+    chapter_slug = re.sub(r"-(?:eng|raw)-li/?$", "", chapter_slug)
+    # A damaged Manga Geko row can contain an image/CDN path where the chapter
+    # number belongs. Real reader routes always retain at least one digit.
+    return not bool(re.search(r"[0-9]", chapter_slug))
+
+
+def aggregate_rating_from_html(page: str) -> tuple[float, int] | None:
+    """Read schema.org/JSON aggregate ratings and normalize them to 10."""
+    decoded = page
+    for _ in range(3):
+        decoded = html.unescape(decoded)
+    decoded = decoded.replace(r"\/", "/").replace(r'\"', '"')
+
+    values: dict[str, float] = {}
+    for tag in re.findall(r"<meta\b[^>]*>", decoded, re.I):
+        prop = re.search(r"itemprop=[\"'](ratingValue|ratingCount|bestRating)[\"']", tag, re.I)
+        content = re.search(r"content=[\"']([0-9]+(?:[.,][0-9]+)?)[\"']", tag, re.I)
+        if prop and content:
+            values[prop.group(1).casefold()] = float(content.group(1).replace(",", "."))
+
+    if "ratingvalue" not in values or "ratingcount" not in values:
+        for field in ("ratingValue", "ratingCount", "bestRating"):
+            match = re.search(
+                rf'[\"\']?{field}[\"\']?\s*:\s*[\"\']?([0-9]+(?:[.,][0-9]+)?)',
+                decoded,
+                re.I,
+            )
+            if match:
+                values[field.casefold()] = float(match.group(1).replace(",", "."))
+
+    value = values.get("ratingvalue")
+    count = int(values.get("ratingcount", 0))
+    best = values.get("bestrating", 10.0)
+    if value is None or count <= 0 or best <= 0:
+        return None
+    normalized = value * 10.0 / best
+    if not 0 <= normalized <= 10:
+        return None
+    return round(normalized, 4), count
 
 
 def chapter_number(item: dict, *, single: bool = False, parser: str | None = None) -> tuple[str, str | None]:
@@ -178,11 +235,15 @@ class MwxEngine(Engine):
         text = data.decode(self.source.data.get("encoding") or "utf-8", errors="replace")
         # Kept from the title page only: the chapter-list pages fetched
         # afterwards would otherwise overwrite it. See manga() below.
-        if self.parser in {"mangabuff", "mangahere", "mangatown"} and re.fullmatch(
+        if self.parser in {"mangabuff", "mangahere", "mangatown", "mangarawclub"} and re.fullmatch(
             r"/manga/[^/]+/?", urlsplit(final).path
         ):
             self.title_html = text
         if self.parser == "yaoipoisk" and urlsplit(final).path.endswith("/chaptersList"):
+            self.chapter_list_html = text
+        if self.parser == "mangarawclub" and re.fullmatch(
+            r"/manga/[^/]+/all-chapters/?", urlsplit(final).path
+        ):
             self.chapter_list_html = text
         return text, final
 
@@ -195,21 +256,34 @@ class MwxEngine(Engine):
             # successful answer, not a broken recipe worth disabling and
             # reporting to Telegram.
             empty_markers = {
-                "mangahere": "No Chapters.",
-                "mangatown": "No Manga Chapter",
+                "mangahere": ("No Chapters.",),
+                "mangatown": (
+                    "No Manga Chapter",
+                    "has been licensed, it is not available in MangaTown",
+                ),
             }
-            marker = empty_markers.get(self.parser)
+            title_html = getattr(self, "title_html", "").casefold()
+            source_declares_empty = any(
+                marker.casefold() in title_html
+                for marker in empty_markers.get(self.parser, ())
+            )
             yaoipoisk_empty = (
                 self.parser == "yaoipoisk"
                 and "chapters-infinite-pagination" in getattr(self, "chapter_list_html", "")
                 and "chapter-item" not in getattr(self, "chapter_list_html", "")
             )
+            mangarawclub_empty = (
+                self.parser == "mangarawclub"
+                and 'class="chapter-list"' in getattr(self, "chapter_list_html", "")
+                and "data-chapterno" not in getattr(self, "chapter_list_html", "")
+            )
             if (
                 include_chapters
                 and "главы не найдены" in str(exc)
                 and (
-                    marker and marker.casefold() in getattr(self, "title_html", "").casefold()
+                    source_declares_empty
                     or yaoipoisk_empty
+                    or mangarawclub_empty
                 )
             ):
                 result = super().manga(url, include_chapters=False)
@@ -271,6 +345,12 @@ class MwxEngine(Engine):
 
 
 class MwxChapterProvider:
+    # An MWX source reports a title's name, cover, authors, status and tags off
+    # its own catalogue page, which is everything a catalogue row is made of --
+    # and the cover, the part a reader actually sees missing, is re-served from
+    # our own proxy rather than hotlinked, so it survives the source.
+    may_create_titles = True
+
     def __init__(self, spec: dict):
         self.spec = spec
         self.parser = spec["parser"]
@@ -336,6 +416,42 @@ class MwxChapterProvider:
                 timeout=MWX_OPERATION_TIMEOUT_SECONDS,
             )
 
+    async def catalog_metadata(self, source_title_id, *, fallback_title=None):
+        # Imported here and not at module scope because `mwx_metadata` imports
+        # this class to recognise its own providers, and the snapshot builder
+        # reaches into `self.language` and `self.spec`.
+        from app.services.mwx_metadata import metadata_snapshot
+
+        metadata = await self.get_metadata(source_title_id, include_chapters=False)
+        # The parser's normalized `link`, not the URL we asked with: the two
+        # differ for a source that redirects, and the mapping has to be keyed
+        # by the one `get_chapters` will be handed back later.
+        return CatalogMetadata(
+            source_title_id=metadata["link"],
+            snapshot=metadata_snapshot(self, metadata),
+            raw=metadata,
+        )
+
+    def _rating(self, url):
+        engine = MwxEngine(self.parser, hosts=self.html_hosts)
+        try:
+            section = engine.source.data.get("manga_complete")
+            if isinstance(section, list):
+                section = section[0]
+            if not isinstance(section, dict):
+                return None
+            page, _ = engine.fetch(normalize_public_url(url, self.html_hosts), section)
+            return aggregate_rating_from_html(page)
+        finally:
+            engine.close()
+
+    async def get_rating(self, url):
+        async with self.limits.html_slots:
+            return await asyncio.wait_for(
+                asyncio.to_thread(self._rating, url),
+                timeout=MWX_OPERATION_TIMEOUT_SECONDS,
+            )
+
     def _catalog(self, max_pages, start_page):
         engine = MwxEngine(self.parser, hosts=self.html_hosts)
         try:
@@ -383,18 +499,28 @@ class MwxChapterProvider:
             for candidate in chapters:
                 path = urlsplit(candidate.get("link", "")).path
                 if not re.search(r"/chapter/([1-9][0-9]+)-([1-9])/?$", path):
-                    yaoipoisk_regular_numbers.add(chapter_number(
-                        candidate, single=len(chapters) == 1, parser=self.parser,
-                    )[0])
+                    try:
+                        yaoipoisk_regular_numbers.add(chapter_number(
+                            candidate, single=len(chapters) == 1, parser=self.parser,
+                        )[0])
+                    except ParserError:
+                        if is_unnumbered_extra(candidate, self.parser):
+                            continue
+                        raise
         for item in chapters:
+            # Manga Geko includes a `coming_soon` card in the same collection
+            # as real releases. It has no chapter identity and must not turn a
+            # healthy title into a permanent parser failure.
+            if is_placeholder_chapter(item, self.parser):
+                continue
             url = normalize_public_url(item["link"], self.html_hosts)
             try:
                 number, volume = chapter_number(item, single=len(chapters) == 1, parser=self.parser)
             except ParserError:
-                # MangaPoisk publishes unnumbered prose/bonus entries as
+                # MangaPoisk and YaoiPoisk publish unnumbered prose/bonus entries as
                 # `[extra]`. They cannot be merged or ordered reliably, but one
                 # such row must not discard hundreds of normal chapters.
-                if self.parser == "mangapoisk" and "[extra]" in plain(item.get("title", "")).casefold():
+                if is_unnumbered_extra(item, self.parser):
                     continue
                 raise
             if self.parser == "yaoipoisk":

@@ -6,13 +6,29 @@ from urllib.parse import urljoin
 
 import httpx
 
+from app.services.authors import author_names
 from app.services.chapter_providers.base import (
+    CatalogMetadata,
     ChapterBatch,
     ChapterPages,
+    FeedEntry,
     ProviderCapabilities,
     SourceChapter,
     SourceTitleCandidate,
 )
+from app.services.chapter_providers.mwx import plain
+from app.services.genres import normalize_genre_name
+
+# What the bridge calls a title's state, in the catalogue's own words. An entry
+# missing here -- Kotatsu also has UPCOMING and RESTRICTED -- is left as None
+# rather than guessed at: "we do not know" is a value the catalogue understands,
+# and a wrong "completed" stops a reader waiting for the next chapter.
+_STATES = {
+    "ONGOING": "ongoing",
+    "FINISHED": "completed",
+    "ABANDONED": "cancelled",
+    "PAUSED": "hiatus",
+}
 
 _KEY_SEPARATORS = re.compile(r"[^a-z0-9]+")
 _LANGUAGE = re.compile(r"^[a-z]{2,3}(?:-[a-z]{2,4})?$")
@@ -149,6 +165,43 @@ class NyoraChapterProvider:
         """
         return await self._candidates("/popular", page=page)
 
+    async def list_latest(self, *, page: int = 1) -> tuple[SourceTitleCandidate, ...]:
+        """What the source just published, as opposed to what it carries.
+
+        A separate method rather than a flag on `list_popular`, because a caller
+        that confused the two would look like it was working: on the sources
+        measured the two listings share nothing, so a release walk handed the
+        popular listing makes a full pass and never sees a new chapter.
+        """
+        try:
+            return await self._candidates("/latest", page=page)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 404:
+                raise
+            # A bridge image older than this backend -- the only way a routed
+            # path answers 404, since an unknown source comes back as a 502.
+            # Deliberately not a fallback to /popular and not an empty tuple:
+            # either would turn a half-finished deploy into a walk that reports
+            # success and finds nothing.
+            raise LookupError(
+                f"The Nyora bridge at {self.base_url} does not serve /latest; "
+                "deploy the bridge before the backend"
+            ) from exc
+
+    async def latest_releases(self, *, page: int = 1) -> tuple[FeedEntry, ...]:
+        """The updates page in the shape every feed walker reads.
+
+        `chapters` stays empty because the bridge's own listing is a list of
+        works: Kotatsu's `manga.latest` names what a source just published to,
+        not which chapter it published. So a walker cannot tell from this alone
+        whether a title has something new, and falls back to asking -- which is
+        what it does for this source today anyway.
+        """
+        return tuple(
+            FeedEntry(candidate=candidate)
+            for candidate in await self.list_latest(page=page)
+        )
+
     async def get_chapters(
         self,
         source_title_id: str,
@@ -189,6 +242,99 @@ class NyoraChapterProvider:
             if item.get("url")
         )
         return ChapterBatch(items=items[offset:offset + limit], total=len(items))
+
+    async def catalog_metadata(
+        self, source_title_id: str, *, fallback_title: str | None = None
+    ) -> CatalogMetadata:
+        """One title as the candidate queue needs to see it.
+
+        The same `/details` call `get_chapters` makes, because the bridge
+        answers with the work and its chapter list together and there is no
+        cheaper half to ask for.
+
+        `cover_image` is deliberately dropped rather than passed through. The
+        bridge reports covers as `http://127.0.0.1:<port>/image?u=...` into a
+        helper process whose port is chosen afresh on every start, so the value
+        is not an address anything else can resolve -- least of all a browser.
+        That is the whole reason this provider does not set
+        `may_create_titles`: a row created from this snapshot would have no
+        cover and no way to grow one, while a row it is *matched* to already
+        has one from the source that created it.
+        """
+        response = await self.client.get(
+            f"{self.base_url}/details",
+            params={"source_id": self.source_id, "url": source_title_id},
+        )
+        response.raise_for_status()
+        payload = response.json()
+        manga = payload.get("manga") or {}
+        title = plain(str(manga.get("title") or "")).strip()
+        if not title:
+            # MANGAFREAK answers in full -- description, tags, cover, the whole
+            # chapter list -- and leaves this one field empty for every work.
+            # Refusing the answer costs the work entirely, so the name the
+            # queue filed the candidate under stands in. Raising when there is
+            # no name at all stays: a title imported under "" is worse than a
+            # candidate that failed.
+            title = plain(str(fallback_title or "")).strip()
+        if not title:
+            raise LookupError(f"{self.key} не описывает тайтл {source_title_id}")
+        # Every alternative name the bridge reports, under either spelling of
+        # the field: Kotatsu renamed `altTitle` to `altTitles` mid-life and a
+        # bridge is not guaranteed to be newer than this backend.
+        alternatives = manga.get("alt_titles") or manga.get("alt_title") or []
+        if isinstance(alternatives, str):
+            alternatives = [alternatives]
+        names = list(dict.fromkeys(
+            cleaned for name in [title, *alternatives]
+            if (cleaned := plain(str(name))).strip()
+        ))
+        # One string per entry, each of which may name several people
+        # ("Bibi, GOJI Shouji"), so they are rejoined and split once by the
+        # rules the rest of the catalogue already uses.
+        authors = author_names(", ".join(
+            str(author) for author in manga.get("authors") or [] if author
+        ))
+        genres = list(dict.fromkeys(
+            normalized for tag in manga.get("tags") or []
+            if isinstance(tag, dict) and (normalized := normalize_genre_name(
+                plain(str(tag.get("title") or ""))
+            ))
+        ))
+        language = self.spec.language
+        return CatalogMetadata(
+            # The bridge's own identifier for the work, not the one we asked
+            # with: it is what `get_chapters` takes, and a source that
+            # normalizes or redirects would otherwise be mapped under an
+            # address its own chapter lookup rejects.
+            source_title_id=str(manga.get("url") or source_title_id),
+            snapshot={
+                "title": names[0],
+                "language": language,
+                "localized_title": names[0],
+                "alt_titles": names,
+                "description": plain(str(manga.get("description") or "")) or None,
+                "cover_image": None,
+                "status": _STATES.get(str(manga.get("state") or "").upper()),
+                "is_adult": bool(manga.get("is_nsfw")),
+                "genres": genres,
+                "authors": authors,
+                # Nyora identifies a work by an opaque id of its own, which is
+                # already the mapping key and is not what `titles.mangadex_id`
+                # holds, so there is nothing to carry here.
+                "external_title_id": None,
+                "localized_titles": {language: names[0]},
+                "languages": [language],
+                "type": None,
+                "year": None,
+                # Free: the chapter list came back in the same response, so the
+                # count costs nothing beyond reading it.
+                "chapter_count_hint": len(payload.get("chapters") or []) or None,
+                # The bridge reports who made a work but not who did what.
+                "credits": [],
+            },
+            raw=manga,
+        )
 
     async def get_pages(self, source_chapter_id: str) -> ChapterPages:
         response = await self.client.get(

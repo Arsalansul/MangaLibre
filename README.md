@@ -164,7 +164,6 @@ APScheduler создаёт следующие задачи:
 | POST | `/api/admin/sync/recent?limit=50` | admin JWT | Новые тайтлы |
 | POST | `/api/admin/sync/full-catalog?limit_per_page=100&max_pages=10` | admin JWT | Полный/ограниченный проход |
 | POST | `/api/admin/sync/titles/{title_id}/chapters?provider=mangapdf` | admin JWT | Главы локального тайтла через выбранный/активный источник |
-| POST | `/api/catalog/{title_id}/chapters/sync` | без auth | Главы локального тайтла |
 | GET | `/api/admin/chapter-providers` | admin JWT | Активный провайдер и его возможности |
 | GET | `/api/admin/chapter-providers/{provider}/titles/{title_id}/candidates` | admin JWT | Кандидаты для сопоставления тайтла |
 | PUT | `/api/admin/chapter-providers/{provider}/titles/{title_id}/mapping` | admin JWT | Подтвердить `source_title_id` из JSON-тела |
@@ -174,7 +173,7 @@ APScheduler создаёт следующие задачи:
 Внутренний экран сопоставления доступен по `/admin/sources` и показывается в
 шапке только пользователю с `is_admin=true`.
 
-Варианты этих ручек без аутентификации (`/sync/popular/no-auth` и другие) удалены: они меняли базу и обращались к MangaDex без всякой проверки. Синхронизацию запускает админ через JWT либо планировщик внутри backend.
+Варианты этих ручек без аутентификации (`/sync/popular/no-auth` и другие) удалены: они меняли базу и обращались к MangaDex без всякой проверки. Ту же чистку пережил `POST /api/catalog/{title_id}/chapters/sync` — он лежал не в `admin.py` и назывался иначе — и удалён теперь: анонимный вызов открывал запись в базе и держал соединение из пула всё время обхода источника. Синхронизацию запускает админ через JWT либо планировщик внутри backend.
 
 ## Redis
 

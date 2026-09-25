@@ -221,6 +221,12 @@ async def import_external_title(payload: ExternalImportRequest, db: AsyncSession
     """Import the result the reader explicitly selected and return its local ID."""
     try:
         if payload.source == "mangadex":
+            # Nothing above this line has touched `db`: the handler takes no
+            # authenticating dependency, so the session has emitted no
+            # statement and holds no pooled connection while MangaDex is
+            # waited on. `sync_manga` below is the first. A query added above
+            # here silently puts a connection back across the fetch -- see
+            # 64ef240 and services/mwx_catalog.py:import_mwx_title.
             detail = await asyncio.wait_for(mangadex_service.get_manga_detail(payload.source_id), timeout=12)
             title = await SyncService(db).sync_manga(detail["data"])
             await db.commit()

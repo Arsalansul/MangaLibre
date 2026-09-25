@@ -26,12 +26,12 @@ are removed and never forwarded.
 
 ## Current result
 
-Eighteen sources passed metadata, chapter numbering, source-picker API, page
+Seventeen sources passed metadata, chapter numbering, source-picker API, page
 extraction, and real proxy downloads for the first, middle and last sample page:
 
 - Hentai2Read, Manga-shi, MangaBuff, MangaHere, MangaKatana, MangaLib;
 - MangaNato, MangaPoisk, Manga Geko, MangaTown, Rawkuma, SeiManga;
-- UniComics, WaManga, Weeb Central, Yagami, YaoiLib and YaoiPoisk.
+- UniComics, WaManga, Weeb Central, YaoiLib and YaoiPoisk.
 
 MangaBuff was the pilot source and had its own provider class until it was
 folded into the manifest; `docs/mangabuff-pilot.md` described that arrangement
@@ -42,6 +42,10 @@ Disabled after live checks:
 - `mangahub_cc`: initially passed, but repeated TLS handshake timeouts made the
   final proxy verification unreliable. Its stored releases remain hidden until
   the source is re-enabled and the backend restarts.
+- `yagami`: passed the original sweep and has since stopped answering --
+  repeated ReadTimeout on two separate probes, and no usable updates listing.
+  Disabled rather than removed, so the 986 mappings it already matched survive
+  and re-enabling costs nothing if the site comes back.
 - `baozimh`: image CDN fails its TLS handshake.
 - `mangachan`: returned bytes that were not a valid image.
 - `mangafox`: current page parser found no images.

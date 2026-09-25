@@ -1,3 +1,18 @@
 fastapi==0.115.0
 uvicorn[standard]==0.30.6
-nyora
+# Pinned to the version the running image was built with, confirmed by
+# `pip show nyora` in the container rather than from memory.
+#
+# The contract with this SDK is the field names of its dataclasses: the bridge
+# flattens them with `asdict` and `nyora.py` reads every field with `.get()`,
+# so a rename does not fail -- it becomes `None`. A lost `alt_titles` is a
+# title that quietly stops matching, with nothing in any log. There is already
+# a monument to one such rename in `nyora.py`. Worse, `source_title_id` is the
+# item URL the SDK returned, so a parser that normalises URLs differently
+# detaches every stored mapping at once, and `may_create_titles=False` means
+# nothing rebuilds them.
+#
+# Hence `==` and not `~=`: a minor release is exactly what renames such a
+# field. Acceptance for any bump is `python -m app.scripts.vet_nyora_sources`,
+# which walks the whole path down to the image bytes.
+nyora==2.1.4
