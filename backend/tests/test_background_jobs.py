@@ -20,20 +20,24 @@ import pytest
 from apscheduler import events
 
 from app import main
+from app.services import heartbeat
 
 
 class _Scheduler:
-    """Records `add_job` and `add_listener`, and nothing else."""
+    """Records `add_job` and `add_listener`, and nothing else.
+
+    `**trigger_args` rather than the named keywords the interval jobs use,
+    because the digest is a `cron` job and passes `hour`, `minute` and
+    `timezone` instead. Keeping the signature exact would mean this stub
+    decided which triggers `register_background_jobs` is allowed to use.
+    """
 
     def __init__(self):
         self.jobs = []
         self.listeners = []
 
-    def add_job(self, func, trigger, *, id, minutes, next_run_time):
-        self.jobs.append({
-            "func": func, "trigger": trigger, "id": id,
-            "minutes": minutes, "next_run_time": next_run_time,
-        })
+    def add_job(self, func, trigger, *, id, **trigger_args):
+        self.jobs.append({"func": func, "trigger": trigger, "id": id, **trigger_args})
 
     def add_listener(self, callback, mask):
         self.listeners.append((callback, mask))
@@ -54,6 +58,20 @@ def _registered(now=None):
     return {job["id"]: job for job in scheduler.jobs}
 
 
+def _interval(now=None):
+    """The repeating jobs only.
+
+    Everything below about intervals and first-run offsets is about these.
+    The digest is a `cron` job with neither, and folding it in would mean
+    weakening assertions that exist to catch a pass losing its stagger.
+    """
+    return {
+        job_id: job
+        for job_id, job in _registered(now=now).items()
+        if job["trigger"] == "interval"
+    }
+
+
 def test_every_recurring_pass_is_registered():
     jobs = _registered()
     assert set(jobs) == {
@@ -64,8 +82,11 @@ def test_every_recurring_pass_is_registered():
         "source_chapter_sweep",
         "orphaned_release_check",
         "process_memory_check",
+        "heartbeat",
+        "daily_digest",
     }
-    assert all(job["trigger"] == "interval" for job in jobs.values())
+    assert all(job["trigger"] == "interval" for job in _interval().values())
+    assert jobs["daily_digest"]["trigger"] == "cron"
 
 
 def test_each_pass_repeats_at_its_own_interval():
@@ -80,6 +101,7 @@ def test_each_pass_repeats_at_its_own_interval():
             == main.ORPHAN_CHECK_INTERVAL_MINUTES)
     assert (jobs["process_memory_check"]["minutes"]
             == main.MEMORY_CHECK_INTERVAL_MINUTES)
+    assert jobs["heartbeat"]["minutes"] == main.HEARTBEAT_INTERVAL_MINUTES
 
 
 def test_each_pass_calls_the_job_it_is_named_after():
@@ -92,6 +114,8 @@ def test_each_pass_calls_the_job_it_is_named_after():
     assert (jobs["orphaned_release_check"]["func"]
             is main.check_orphaned_releases_job)
     assert jobs["process_memory_check"]["func"] is main.check_process_memory_job
+    assert jobs["heartbeat"]["func"] is main.heartbeat_job
+    assert jobs["daily_digest"]["func"] is main.send_daily_digest_job
 
 
 def test_no_two_passes_start_at_the_same_moment():
@@ -102,7 +126,7 @@ def test_no_two_passes_start_at_the_same_moment():
     of them at once, in the same minute the process is also serving its first
     readers.
     """
-    starts = [job["next_run_time"] for job in _registered().values()]
+    starts = [job["next_run_time"] for job in _interval().values()]
     assert len(set(starts)) == len(starts)
 
 
@@ -150,7 +174,7 @@ def test_no_pass_fires_the_moment_the_process_comes_up():
     every one of those restarts.
     """
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    assert all(job["next_run_time"] > now for job in _registered(now=now).values())
+    assert all(job["next_run_time"] > now for job in _interval(now=now).values())
 
 
 def test_the_httpx_logger_stays_above_info_because_its_lines_carry_the_bot_token():
@@ -161,6 +185,12 @@ def test_the_httpx_logger_stays_above_info_because_its_lines_carry_the_bot_token
     on every send. The docstring of `configure_logging` explains the pin by
     noise, and noise is a reason somebody eventually decides to accept -- this
     is what makes that decision fail loudly instead.
+
+    It now guards a second secret. `HEARTBEAT_PING_URL` is a credential too --
+    whoever holds it can suppress the page by calling it themselves -- and it
+    is fetched every five minutes through the same library. `telegram.redact`
+    does not cover it, and it cannot: that knows about the bot token and
+    nothing else, and it is not on the path httpx's own logger takes.
     """
     import logging
 
@@ -304,3 +334,87 @@ async def test_the_memory_check_takes_no_lock_and_opens_no_session(monkeypatch):
 
 async def _noop():
     return None
+
+
+def test_the_digest_goes_out_at_a_fixed_hour_in_a_stated_timezone():
+    """The only `cron` job here, and the only one that has to say `timezone`.
+
+    An APScheduler cron trigger takes the scheduler's timezone when none is
+    given, and the scheduler's is the machine's -- so a container moved
+    between regions would quietly move the digest with it, and the one
+    message whose absence is the signal would arrive at a new time without
+    anything in this file changing. `next_run_time` is deliberately absent:
+    a fixed hour already knows when the first one is, and supplying one would
+    put a digest at whatever minute the container happened to boot.
+    """
+    digest = _registered()["daily_digest"]
+    assert digest["hour"] == main.DIGEST_HOUR_UTC
+    assert digest["minute"] == main.DIGEST_MINUTE
+    assert digest["timezone"] is timezone.utc
+    assert "next_run_time" not in digest
+
+
+def test_the_heartbeat_is_registered_even_with_no_switch_to_call():
+    """`HEARTBEAT_PING_URL` ships empty, and this is registered regardless.
+
+    A job list that changes with configuration is a job list that cannot be
+    read off `register_background_jobs`, and being readable is that
+    function's whole purpose. The check still runs and logs what it would
+    have done, so the decision cannot rot before somebody buys a switch.
+    """
+    assert main.settings.HEARTBEAT_PING_URL == ""
+    assert main.settings.heartbeat_enabled is False
+    assert "heartbeat" in _registered()
+
+
+def test_the_heartbeat_watches_exactly_the_passes_that_leave_a_row():
+    """The drift guard, in place of plumbing the intervals through.
+
+    `heartbeat.WATCHED_PASSES` is a constant, so nothing but this keeps it in
+    step with the scheduler: a seventh pass added without an expectation
+    would be watched by nothing, and a renamed job would be watched for ever
+    under a name that never reports again. Three jobs are excluded and each
+    for its own reason -- the memory canary writes no row, and the heartbeat
+    and the digest are not passes.
+    """
+    writes_no_row = {"process_memory_check", "heartbeat", "daily_digest"}
+    assert set(_interval()) - writes_no_row == set(heartbeat.WATCHED_PASSES)
+
+
+@pytest.mark.asyncio
+async def test_the_heartbeat_takes_no_lock_but_does_open_a_session(monkeypatch):
+    """The opposite asymmetry from the memory check, and deliberate in both.
+
+    The session is needed because the question is what the six passes wrote
+    down. The lock is not, because this writes nothing -- and a ping that
+    depended on Redis would stop the moment Redis did, which is not this
+    signal's question. `redis_lock_manager` is fail-open, so the passes keep
+    running and keep writing rows without it.
+    """
+    opened = []
+
+    def unavailable(*args, **kwargs):
+        raise AssertionError("the heartbeat must not reach for this")
+
+    class _Session:
+        async def __aenter__(self):
+            opened.append(True)
+            return None
+
+        async def __aexit__(self, *exc):
+            return False
+
+    async def nothing_is_wrong(db):
+        return []
+
+    async def ping():
+        return True
+
+    monkeypatch.setattr(main.redis_lock_manager, "lock", unavailable)
+    monkeypatch.setattr(main, "background_session", lambda: _Session())
+    monkeypatch.setattr(main.heartbeat, "check", nothing_is_wrong)
+    monkeypatch.setattr(main.heartbeat, "ping", ping)
+
+    await main.heartbeat_job()
+
+    assert opened == [True]

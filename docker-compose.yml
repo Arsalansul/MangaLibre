@@ -109,6 +109,13 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_BUG_CHAT_ID: ${TELEGRAM_BUG_CHAT_ID:-}
       TELEGRAM_ALERT_CHAT_ID: ${TELEGRAM_ALERT_CHAT_ID:-}
+      # The other direction: a URL an external dead-man's switch watches, which
+      # pages somebody when this stack stops calling it. Every alert above
+      # travels over the channel it reports about, so none of them can report
+      # that this container died. Empty is a working state -- the check still
+      # runs and logs what it would have withheld. A credential too: whoever
+      # holds it can suppress the page, so it lives in .env like the token.
+      HEARTBEAT_PING_URL: ${HEARTBEAT_PING_URL:-}
       BUG_REPORT_RATE_LIMIT: ${BUG_REPORT_RATE_LIMIT:-3}
       BUG_REPORT_RATE_WINDOW_SECONDS: ${BUG_REPORT_RATE_WINDOW_SECONDS:-3600}
       # Transactional mail stays server-side. Never expose the API key through

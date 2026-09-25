@@ -47,7 +47,26 @@ _client_lock = asyncio.Lock()
 # moment it went out. In memory on purpose -- a restart is itself news, and the
 # first pass after one should say where things stand rather than stay silent
 # because the process before it had already complained.
+#
+# Worth saying out loud, because it has already misled one design: this is a
+# module-level dict, so it is empty in every new process. Nothing sent once per
+# process is ever deduplicated by it, and a container restarting in a loop
+# sends its first message every single time. Anything that has to be throttled
+# across restarts needs a row in `canary_snapshots`, not this.
 _alerts_said: dict[str, tuple[str, float]] = {}
+
+# When the alert channel last refused to carry something, or None if the last
+# thing attempted went through. Read by `heartbeat.check`, which withholds its
+# ping when the bot cannot reach anyone -- because an alerting system that has
+# gone mute looks, from the outside, exactly like one with nothing to report.
+#
+# Only two outcomes touch it, and that is the `Alert` docstring's promise kept
+# literally: SENT clears it, FAILED sets it. REPEATED and DISABLED leave it
+# alone, because in neither case was a request made and so nothing was learned
+# about the channel. It is set where the enum is decided rather than in
+# `_post`, so that a bug report -- a different chat, a different consequence --
+# cannot be mistaken for the alert channel going down.
+_alert_delivery_failed_at: float | None = None
 
 
 def redact(text: str) -> str:
@@ -205,7 +224,22 @@ class Alert(enum.StrEnum):
 
 def forget_alerts() -> None:
     """Drop what has already been said, so the next call says it again."""
+    global _alert_delivery_failed_at
     _alerts_said.clear()
+    # Cleared here too, or a test that made one send fail leaves every later
+    # test's heartbeat withholding its ping for a reason it cannot see.
+    _alert_delivery_failed_at = None
+
+
+def delivery_is_failing() -> bool:
+    """Whether the last thing this channel actually attempted was refused.
+
+    A function rather than the variable, because the heartbeat is in another
+    module and the one thing worse than a global is a global read from across
+    a module boundary -- the accessor is what lets this become a timestamp
+    comparison later without touching the caller.
+    """
+    return _alert_delivery_failed_at is not None
 
 
 async def send_alert(key: str, text: str) -> Alert:
@@ -241,6 +275,7 @@ async def send_alert(key: str, text: str) -> Alert:
         logger.debug("Alert %s repeats what was sent %.0fs ago", key, now - said[1])
         return Alert.REPEATED
 
+    global _alert_delivery_failed_at
     if not await _post(
         settings.TELEGRAM_ALERT_CHAT_ID,
         {"text": f"⚠️ {text}"},
@@ -248,7 +283,48 @@ async def send_alert(key: str, text: str) -> Alert:
     ):
         # Not recorded, so the next pass tries again rather than falling silent
         # about a condition nobody has actually been told about.
+        _alert_delivery_failed_at = now
         return Alert.FAILED
 
     _alerts_said[key] = (digest, now)
+    _alert_delivery_failed_at = None
+    return Alert.SENT
+
+
+async def send_notice(text: str) -> Alert:
+    """Say one routine thing in the alert chat: no warning mark, no cooldown.
+
+    The daily digest and the message announcing that this process came up are
+    not faults, and putting them through `send_alert` would cost both of its
+    properties. The warning mark would train the reader that it means nothing,
+    and the cooldown -- which is keyed on the text -- would suppress a digest
+    whose numbers happened not to move, which is precisely the digest that
+    proves the channel still works while nothing is happening.
+
+    Rejected in favour of this: a `routine=True` flag on `send_alert`. A
+    boolean that changes the prefix *and* switches off the deduplication is
+    two functions sharing a name, and the sentence `send_alert`'s docstring is
+    built on -- at most once per cooldown -- would stop being true of it.
+
+    Returns the same enum, so the caller can be told the channel is off rather
+    than guess. REPEATED is unreachable here; nothing is remembered to repeat.
+    """
+    global _alert_delivery_failed_at
+    settings = get_settings()
+    if not settings.alerts_enabled:
+        logger.debug("Notice not sent: no alert chat is configured")
+        return Alert.DISABLED
+
+    if len(text) > MESSAGE_LIMIT:
+        # Cut rather than dropped, for the reason a report is: a digest that
+        # names four of six passes is still proof that the bot can speak.
+        text = text[: MESSAGE_LIMIT - 1] + "…"
+
+    if not await _post(
+        settings.TELEGRAM_ALERT_CHAT_ID, {"text": text}, what="A notice"
+    ):
+        _alert_delivery_failed_at = monotonic()
+        return Alert.FAILED
+
+    _alert_delivery_failed_at = None
     return Alert.SENT

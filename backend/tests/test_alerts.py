@@ -225,3 +225,121 @@ def test_health_reports_whether_this_deploy_can_speak_at_all():
     # The token is the other half, and it is shared with the report path -- so
     # a deploy that turned bug reports off turns alerts off with them.
     assert _configured(TELEGRAM_BOT_TOKEN="").alerts_enabled is False
+    # And the same question about the other channel, which is reported next
+    # to it in `/api/health` because the two fail independently: a deploy can
+    # be able to page an operator and unable to tell a machine it is alive.
+    assert _configured().heartbeat_enabled is False
+    assert _configured(HEARTBEAT_PING_URL="https://hc-ping.test/0").heartbeat_enabled is True
+    # Whitespace is not a URL. An operator who pasted an empty line into the
+    # env file has configured nothing, and a switch that believed otherwise
+    # would spend every tick failing to call an address that is one space.
+    assert _configured(HEARTBEAT_PING_URL="   ").heartbeat_enabled is False
+
+
+@pytest.mark.asyncio
+async def test_a_notice_carries_no_warning_mark_and_is_never_deduplicated(
+    monkeypatch, telegram_transport
+):
+    """The digest is routine, and the two things `send_alert` does would hurt it.
+
+    The warning mark on a message that is not a warning trains the reader to
+    ignore the mark. And the cooldown is keyed on the text, so a digest whose
+    numbers happened not to move would be suppressed -- which is precisely
+    the digest that proves the channel still works while nothing is going on.
+    """
+    monkeypatch.setattr(telegram, "get_settings", _configured)
+    seen = telegram_transport()
+
+    for _ in range(3):
+        assert await telegram.send_notice("nothing has changed") is Alert.SENT
+
+    assert len(seen) == 3
+    body = json.loads(seen[0].content)
+    assert body["text"] == "nothing has changed"
+    assert not body["text"].startswith("⚠")
+
+
+@pytest.mark.asyncio
+async def test_a_refused_message_is_remembered_and_an_accepted_one_forgets_it(
+    monkeypatch, telegram_transport
+):
+    """What the heartbeat reads, and the only record that the channel is down.
+
+    A healthy deployment sends nothing, so the bot's ability to reach anybody
+    is learned only by trying. Both senders keep the same book, because a
+    refused notice says exactly as much about the channel as a refused alert.
+    """
+    monkeypatch.setattr(telegram, "get_settings", _configured)
+    answers = [
+        httpx.Response(403, text="bot was kicked"),
+        httpx.Response(200, json={"ok": True}),
+        httpx.Response(403, text="bot was kicked"),
+        httpx.Response(200, json={"ok": True}),
+    ]
+    telegram_transport(lambda request: answers.pop(0))
+
+    assert await telegram.send_alert("canary.example", "down") is Alert.FAILED
+    assert telegram.delivery_is_failing() is True
+    assert await telegram.send_alert("canary.other", "also down") is Alert.SENT
+    assert telegram.delivery_is_failing() is False
+
+    assert await telegram.send_notice("the daily digest") is Alert.FAILED
+    assert telegram.delivery_is_failing() is True
+    assert await telegram.send_notice("the daily digest") is Alert.SENT
+    assert telegram.delivery_is_failing() is False
+
+
+@pytest.mark.asyncio
+async def test_a_deploy_with_no_alert_chat_records_no_failure(
+    monkeypatch, telegram_transport
+):
+    """Nothing was attempted, so nothing was learned about the channel.
+
+    Treating DISABLED as a failure would withhold the heartbeat for ever on
+    every deployment that chose not to configure Telegram, which is a switch
+    that pages about a decision somebody already made on purpose.
+    """
+    monkeypatch.setattr(
+        telegram, "get_settings", lambda: _configured(TELEGRAM_ALERT_CHAT_ID="")
+    )
+    telegram_transport()
+
+    assert await telegram.send_alert("canary.example", "nobody to tell") is Alert.DISABLED
+    assert await telegram.send_notice("nobody to tell") is Alert.DISABLED
+    assert telegram.delivery_is_failing() is False
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_alert_records_no_failure(monkeypatch, telegram_transport):
+    """Suppressed on purpose is not the same as swallowed by a network.
+
+    This is the other half of why `Alert` has four members rather than being
+    a boolean, and it is checked here because a REPEATED that cleared the
+    flag would be just as wrong as one that set it -- both would report on a
+    request that was never made.
+    """
+    monkeypatch.setattr(telegram, "get_settings", _configured)
+    telegram_transport()
+
+    assert await telegram.send_alert("canary.example", "same words") is Alert.SENT
+    assert await telegram.send_alert("canary.example", "same words") is Alert.REPEATED
+    assert telegram.delivery_is_failing() is False
+
+
+@pytest.mark.asyncio
+async def test_a_bug_report_telegram_refused_is_not_the_alert_channel_going_down(
+    monkeypatch, telegram_transport
+):
+    """A different chat, and a different consequence.
+
+    The bot can be removed from the bug group while the alert group still
+    works, so a failed report says nothing about whether an operator can be
+    reached. Counting it would withhold the heartbeat over a visitor's
+    misrouted message -- which is why the bookkeeping lives where the `Alert`
+    is decided rather than in `_post`, which both paths share.
+    """
+    monkeypatch.setattr(telegram, "get_settings", _configured)
+    telegram_transport(lambda request: httpx.Response(403, text="bot was kicked"))
+
+    assert await telegram.send_bug_report("a reader's report") is False
+    assert telegram.delivery_is_failing() is False

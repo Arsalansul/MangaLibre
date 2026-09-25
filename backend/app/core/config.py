@@ -229,6 +229,23 @@ class Settings(BaseSettings):
     TELEGRAM_ALERT_COOLDOWN_SECONDS: float = 3600.0
     TELEGRAM_API_BASE_URL: str = "https://api.telegram.org"
     TELEGRAM_TIMEOUT_SECONDS: float = 10.0
+    # The other half of being told: an external dead-man's switch, which pages
+    # somebody when this process stops calling it. Every alert above travels
+    # over the one channel it is reporting about, so none of them can report
+    # that the scheduler died, the loop wedged or the bot token was revoked --
+    # in all three the site goes quiet, and quiet is what healthy looks like.
+    #
+    # Empty is a working state, not a disabled one: the job is registered, the
+    # check runs every tick, and it logs whenever it would have withheld. What
+    # is missing is only somebody to tell.
+    #
+    # A wrong value fails in the worst direction there is. A URL that is not
+    # the switch's means the switch hears from nothing and pages for ever, or
+    # hears from something else and never pages at all. And it is a credential
+    # in its own right -- anyone holding it can suppress your page by calling
+    # it themselves -- so it belongs in `.env`, never as a literal in compose,
+    # and never under a `NEXT_PUBLIC_` name.
+    HEARTBEAT_PING_URL: str = ""
     # Reports accepted from one address per window. Telegram itself throttles a
     # bot at roughly 20 messages a minute into one group, so without a limit of
     # our own the first spammer costs everyone else their reports.
@@ -268,6 +285,11 @@ class Settings(BaseSettings):
     def alerts_enabled(self) -> bool:
         """Both halves or nothing, the same way bug reports are."""
         return bool(self.TELEGRAM_BOT_TOKEN.strip() and self.TELEGRAM_ALERT_CHAT_ID.strip())
+
+    @property
+    def heartbeat_enabled(self) -> bool:
+        """Whether there is anybody to hear the ping. Mirrors `alerts_enabled`."""
+        return bool(self.HEARTBEAT_PING_URL.strip())
 
     @property
     def mail_enabled(self) -> bool:

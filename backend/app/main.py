@@ -20,7 +20,7 @@ from app.services.chapter_providers import chapter_provider_registry
 from app.services.catalog_cache import catalog_cache
 from app.services.page_cache import page_list_cache
 from app.services.rate_limit import rate_limiter
-from app.services import canaries, telegram
+from app.services import canaries, heartbeat, telegram
 from app.services.transactional_email import close_email_sender
 from app.services.redis_lock import redis_lock_manager
 from app.services.mwx_catalog import discover_mwx_catalog, enrich_mwx_metadata
@@ -151,6 +151,35 @@ MEMORY_CHECK_INTERVAL_MINUTES = 15
 # touches no network -- so the stagger buys nothing here except log lines that
 # can be read without being interleaved with a pass doing real work.
 MEMORY_CHECK_FIRST_RUN_MINUTES = 4
+
+# Telling an external switch that this deployment is still alive.
+#
+# Five minutes because the operator sets the switch's grace period to a small
+# multiple of this, so this is the resolution of "the process stopped
+# entirely". Longer and every such outage is discovered that much later.
+# Shorter improves nothing: for every failure except a dead process, the
+# latency is dominated by `heartbeat.PASS_MAX_SILENCE` at forty-five minutes.
+HEARTBEAT_INTERVAL_MINUTES = 5
+# Six minutes, into the one gap left between the catalogue pass at +5 and the
+# orphan check at +7. The stagger buys what it buys for the others, and the
+# first ping has to land well inside any grace period a person would set.
+HEARTBEAT_FIRST_RUN_MINUTES = 6
+
+# The one message a day that is not about anything being wrong.
+#
+# A fixed hour rather than `interval, hours=24` from boot, for three reasons in
+# ascending order of weight: an interval digest drifts a little further from
+# the deploy hour with every restart and eventually arrives at four in the
+# morning; a deploy near its boundary produces two digests in five minutes, or
+# none for a day; and a digest that fails to arrive at a *known* hour is itself
+# something a person notices, which is half of what the message is for.
+#
+# 06:00 UTC is 09:00 in Moscow. Stated in UTC and pinned with an explicit
+# timezone on the trigger, because APScheduler's cron default is the
+# scheduler's own timezone -- so a `TZ` set in compose later would silently
+# move the one message whose arrival time is the signal.
+DIGEST_HOUR_UTC = 6
+DIGEST_MINUTE = 0
 
 
 async def sync_mwx_catalog_job() -> None:
@@ -343,6 +372,78 @@ async def check_process_memory_job() -> None:
     await canaries.check_process_memory()
 
 
+async def heartbeat_job() -> None:
+    """Tell the external switch this deployment is alive -- or say nothing.
+
+    Opens a session and takes no lock, which is the opposite asymmetry from
+    `check_process_memory_job` above and is deliberate in both halves. The
+    session is needed because the question is what the six passes wrote down;
+    the lock is not, because this writes nothing, and a ping that depended on
+    Redis would stop the moment Redis did -- and Redis stopping is not this
+    signal's question. `redis_lock_manager` is fail-open, so the passes keep
+    running and keep writing rows without it.
+
+    Sends nothing to Telegram, at any point, on any path. A heartbeat that
+    alerted through the very channel whose death it exists to detect would be
+    worthless in exactly the case it was built for.
+
+    Fails closed: any exception is a withheld ping. See `heartbeat.check`.
+
+    With no URL configured the check still runs and this logs only when it
+    would have withheld, so the decision is exercised in production from the
+    first day and an operator can see what the switch would have done before
+    paying for one.
+    """
+    configured = settings.heartbeat_enabled
+    try:
+        async with background_session() as db:
+            reasons = await heartbeat.check(db)
+    except Exception:
+        logger.exception("The heartbeat could not decide, so no ping was sent")
+        return
+
+    if reasons:
+        # WARNING rather than an alert, and it is the log that carries this
+        # for the reason the docstring gives. A withheld ping is silence: no
+        # request of any kind, and in particular no "fail" call -- see the
+        # module docstring for why an explicit failure signal is the wrong
+        # mechanism here.
+        logger.warning(
+            "The heartbeat was withheld: %s", "; ".join(reasons)
+        )
+        return
+    if not configured:
+        logger.debug("The heartbeat would have been sent, but no switch is configured")
+        return
+    await heartbeat.ping()
+
+
+async def send_daily_digest_job() -> None:
+    """Say once a day what the passes have been doing, whatever they have been.
+
+    Sent unconditionally, including on a day when everything is wrong: this
+    message is the alert channel's only regular proof of life, and one that
+    went quiet when things looked bad would go missing at the one moment its
+    absence would be read as calm. `heartbeat.digest_lines` carries the rest
+    of the argument.
+
+    Locked like every other pass that speaks once per tick.
+    """
+    async with redis_lock_manager.lock("daily-digest", ttl=300) as acquired:
+        if not acquired:
+            return
+        try:
+            async with background_session() as db:
+                lines = await heartbeat.digest_lines(db)
+            await telegram.send_notice("\n".join(lines))
+        except Exception:
+            # Swallowed like a canary's, not failed closed like the
+            # heartbeat's: a digest that could not be assembled is a missing
+            # report, and the next tick of `heartbeat_job` is what notices
+            # that the channel stopped working.
+            logger.exception("The daily digest could not be sent")
+
+
 async def check_orphaned_releases_job() -> None:
     """Ask whether any chapter has gone away and not been replaced.
 
@@ -470,7 +571,7 @@ def report_job_trouble(event) -> None:
 
 
 def register_background_jobs(scheduler, *, now=None) -> None:
-    """Put the seven recurring jobs on the scheduler.
+    """Put the nine recurring jobs on the scheduler.
 
     A function rather than a stretch of `lifespan`, because this is the only
     statement of what this deployment does on its own, and while it lived
@@ -534,6 +635,31 @@ def register_background_jobs(scheduler, *, now=None) -> None:
         id="process_memory_check",
         next_run_time=now + timedelta(minutes=MEMORY_CHECK_FIRST_RUN_MINUTES),
     )
+    scheduler.add_job(
+        heartbeat_job,
+        "interval",
+        minutes=HEARTBEAT_INTERVAL_MINUTES,
+        id="heartbeat",
+        next_run_time=now + timedelta(minutes=HEARTBEAT_FIRST_RUN_MINUTES),
+    )
+    # Registered unconditionally, although `HEARTBEAT_PING_URL` ships empty.
+    # A job list that changes with configuration is a job list that cannot be
+    # read off this function, and being readable is this function's whole
+    # reason for existing. The precedent is already here: the canaries are
+    # always registered and `send_alert` is what decides.
+    #
+    # The only `cron` job, and `timezone` is given explicitly rather than
+    # inherited -- see `DIGEST_HOUR_UTC`. No `next_run_time`: a fixed hour
+    # means the trigger already knows when the first one is, and passing one
+    # would put a digest at whatever minute the container happened to boot.
+    scheduler.add_job(
+        send_daily_digest_job,
+        "cron",
+        hour=DIGEST_HOUR_UTC,
+        minute=DIGEST_MINUTE,
+        timezone=timezone.utc,
+        id="daily_digest",
+    )
     # Registered here rather than in `lifespan` for the reason the jobs are:
     # this function is the one statement of what the deployment does on its
     # own, and a watch that lives somewhere else is a watch nothing reads back.
@@ -567,6 +693,19 @@ async def lifespan(app: FastAPI):
     scheduler = AsyncIOScheduler(job_defaults={"coalesce": True, "max_instances": 1})
     register_background_jobs(scheduler)
     scheduler.start()
+
+    # Awaited, not handed to `asyncio.create_task`. The thing this reports is
+    # a container that keeps restarting, and a loop that comes back round in
+    # two seconds collects the task long before a Telegram POST finishes --
+    # so the one message about a crash loop would be the one message a crash
+    # loop reliably loses. Bounded and swallowed instead, because a boot that
+    # hangs on its own announcement is a worse outage than a missing one.
+    try:
+        async with asyncio.timeout(heartbeat.STARTUP_REPORT_DEADLINE):
+            async with background_session() as db:
+                await heartbeat.report_start(db)
+    except Exception:
+        logger.exception("This process could not announce that it had started")
 
     try:
         yield
@@ -647,6 +786,10 @@ async def health():
         # from outside after a rollout: a server that is healthy and silent
         # looks exactly like a server that is healthy and cannot speak.
         "alerts": settings.alerts_enabled,
+        # And whether anything would notice if it could not. The line above
+        # says the server can speak; this one says somebody is listening for
+        # it to stop -- and with no switch configured, nothing is.
+        "heartbeat": settings.heartbeat_enabled,
         "db_pools": {
             "requests": _pool_usage(
                 engine, settings.DB_POOL_SIZE + settings.DB_MAX_OVERFLOW
