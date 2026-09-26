@@ -14,10 +14,11 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import get_settings
 from app.api import mwx
-from app.api import catalog, covers, feedback, search, users, library, ratings, social, reviews, admin, recommendations, nyora, teams, uploads
+from app.api import catalog, covers, feedback, search, users, library, ratings, social, reviews, admin, recommendations, mangadex, nyora, teams, uploads
 from app.database.session import background_engine, background_session, engine
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.catalog_cache import catalog_cache
+from app.services.image_proxy import close_image_clients
 from app.services.page_cache import page_list_cache
 from app.services.rate_limit import rate_limiter
 from app.services import canaries, heartbeat, telegram
@@ -740,7 +741,7 @@ async def lifespan(app: FastAPI):
         await redis_lock_manager.close()
         await page_list_cache.close()
         await catalog_cache.close()
-        await covers.close_client()
+        await close_image_clients()
         await rate_limiter.close()
         await telegram.close_client()
         await close_email_sender()
@@ -779,6 +780,7 @@ app.include_router(ratings.router, prefix="/api/ratings", tags=["ratings"])
 app.include_router(social.router, prefix="/api/social", tags=["social"])
 app.include_router(reviews.router, prefix="/api/social", tags=["reviews"])
 app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
+app.include_router(mangadex.router, prefix="/api/mangadex", tags=["mangadex"])
 app.include_router(nyora.router, prefix="/api/nyora", tags=["nyora"])
 app.include_router(covers.router, prefix="/api/covers", tags=["covers"])
 app.include_router(feedback.router, prefix="/api/feedback", tags=["feedback"])

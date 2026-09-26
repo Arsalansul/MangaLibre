@@ -1,9 +1,10 @@
 """The cache policy lives in nginx, so the test that guards it reads nginx.
 
-Chapter pages must never be cached: every page URL carries a JWT whose `exp` is
-minted per request, so a cache would hit exactly never while evicting the cover
-set it shares a keys zone with. That is easy to undo by accident with one
-broader location block, and nothing else in the suite would notice.
+Chapter pages must never be cached. For MWX and Nyora a page URL carries a
+per-request token, so a cache would hit exactly never; MangaDex page URLs are
+stable but are gigabytes a day, and caching them would evict the cover set they
+share a keys zone with. That is easy to undo by accident with one broader
+location block, and nothing else in the suite would notice.
 """
 import re
 from pathlib import Path
@@ -17,12 +18,13 @@ CANDIDATES = [parent / "nginx" / "includes" / "app.conf"
               for parent in Path(__file__).resolve().parents[1:3]]
 
 
-def location(prefix: str) -> str:
+def location(matcher: str) -> str:
+    """`matcher` is written exactly as the file spells it, regex marker and all."""
     config = next((path for path in CANDIDATES if path.exists()), None)
     if config is None:
         pytest.skip("nginx/includes/app.conf is not mounted")
     text = config.read_text("utf-8")
-    start = text.index(f"location {prefix} {{")
+    start = text.index(f"location {matcher} {{")
     depth = 0
     for index, character in enumerate(text[start:], start):
         depth += (character == "{") - (character == "}")
@@ -32,9 +34,15 @@ def location(prefix: str) -> str:
 
 
 def test_chapter_pages_are_never_cached():
-    block = location("/api/mwx/images/")
+    block = location("~ ^/api/(mangadex|mwx|nyora)/images/")
     assert "proxy_cache off;" in block
     assert "proxy_cache covers" not in block
+
+
+def test_page_images_are_not_buffered():
+    """A buffered relay holds a whole chapter page before forwarding a byte."""
+    block = location("~ ^/api/(mangadex|mwx|nyora)/images/")
+    assert "proxy_buffering off;" in block
 
 
 def test_mwx_covers_are_cached_for_a_week():

@@ -9,6 +9,7 @@ from app.services.chapter_providers.base import (
     SourceChapter,
     SourceTitleCandidate,
 )
+from app.services.image_proxy import public_image_url
 from app.services.mangadex_service import MangaDexService, mangadex_service
 
 
@@ -24,7 +25,9 @@ class MangaDexChapterProvider:
     capabilities = ProviderCapabilities(
         provides_pages=True,
         allows_embedding=True,
-        allows_proxying=False,
+        # Pages reach the reader through this site now, not from an
+        # At-Home node their browser talks to directly.
+        allows_proxying=True,
         supported_languages=frozenset({"ru", "en", "ja", "ko", "zh"}),
     )
 
@@ -156,11 +159,14 @@ class MangaDexChapterProvider:
 
     async def get_pages(self, source_chapter_id: str) -> ChapterPages:
         payload = await self.client.get_chapter_pages(source_chapter_id)
-        base_url = payload.get("baseUrl", "")
         chapter = payload.get("chapter", {})
-        content_hash = chapter.get("hash", "")
+        # Only the chapter id and the file name go into the URL. The
+        # baseUrl and hash in this same payload are what At-Home hands out
+        # for the next quarter of an hour; /api/mangadex/images/ looks them
+        # up again per request, so a page list that outlives them -- cached,
+        # bookmarked, or just read slowly -- still resolves.
         pages = tuple(
-            f"{base_url}/data/{content_hash}/{filename}"
+            public_image_url(f"/api/mangadex/images/{source_chapter_id}/{filename}")
             for filename in chapter.get("data", [])
         )
         return ChapterPages(source_chapter_id=source_chapter_id, pages=pages)

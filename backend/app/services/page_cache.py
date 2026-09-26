@@ -5,10 +5,13 @@ site's own uploads that means parsing the source live -- once per reader, every
 time the chapter is opened. The list is a few hundred bytes of URLs, so caching
 it holds no image data and removes the slowest step of opening a chapter.
 
-The TTL has to stay well under the lifetime of the links inside the list, or a
-cached answer hands the reader URLs that are already dead: MWX page tokens are
-signed for six hours, and MangaDex At-Home gives out a base URL good for roughly
-fifteen minutes. The default of ten minutes clears the shorter of the two.
+The TTL has to stay under the lifetime of the links inside the list, or a
+cached answer hands the reader URLs that are already dead. Every list now
+holds paths on this API rather than source URLs, so the shortest-lived thing
+in one is an MWX page token, signed for an hour; MangaDex used to set the
+real bound with a fifteen-minute At-Home base URL, and no longer appears here
+at all because /api/mangadex/images/ looks that node up per request. The
+default of ten minutes clears what is left with room to spare.
 
 Fail-open throughout, like the rest of the Redis use here: a Redis outage and a
 cache miss have to look the same to the caller.
@@ -46,7 +49,14 @@ class PageListCache:
     def _key(source_key: str, source_chapter_id: str) -> str:
         # The source is part of the key: two providers can hand out the same
         # chapter id, and their page URLs have nothing in common.
-        return f"webmanga:pages:{source_key}:{source_chapter_id}"
+        #
+        # v2 retires every list written before MangaDex pages moved behind
+        # this origin. Those hold absolute mangadex.network URLs whose node
+        # has since expired, and a deploy must not serve them for the ten
+        # minutes they have left. Bumping the version costs one cold fetch
+        # per chapter and needs no FLUSHALL, which would take the catalogue
+        # and rate-limit state with it.
+        return f"webmanga:pages:v2:{source_key}:{source_chapter_id}"
 
     async def get_or_fetch(
         self,

@@ -103,6 +103,12 @@ async def test_mangadex_provider_maps_release_and_translator():
 
 @pytest.mark.asyncio
 async def test_mangadex_provider_builds_page_urls():
+    """Addresses on this site, not on the At-Home node it just asked.
+
+    The node and the content hash expire in about fifteen minutes; a page list
+    outlives them. app/api/mangadex.py resolves the pair again per request,
+    and tests/test_mangadex_page_proxy.py covers that end of the seam.
+    """
     client = AsyncMock()
     client.get_chapter_pages.return_value = {
         "baseUrl": "https://uploads.example",
@@ -113,6 +119,6 @@ async def test_mangadex_provider_builds_page_urls():
     result = await provider.get_pages("chapter-1")
 
     assert result.pages == (
-        "https://uploads.example/data/abc/1.jpg",
-        "https://uploads.example/data/abc/2.jpg",
+        "/api/mangadex/images/chapter-1/1.jpg",
+        "/api/mangadex/images/chapter-1/2.jpg",
     )

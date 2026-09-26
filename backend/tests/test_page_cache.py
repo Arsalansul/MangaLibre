@@ -31,7 +31,7 @@ async def test_a_cached_list_is_served_without_asking_the_source():
 
     assert result.pages == PAGES
     fetch.assert_not_awaited()
-    redis.get.assert_awaited_once_with("webmanga:pages:mangadex:chapter-1")
+    redis.get.assert_awaited_once_with("webmanga:pages:v2:mangadex:chapter-1")
 
 
 @pytest.mark.asyncio
@@ -46,7 +46,7 @@ async def test_a_fetched_list_is_stored_with_a_ttl():
 
     assert result.pages == PAGES
     set_args = redis.set.await_args
-    assert set_args.args[0] == "webmanga:pages:mangadex:chapter-1"
+    assert set_args.args[0] == "webmanga:pages:v2:mangadex:chapter-1"
     assert json.loads(set_args.args[1]) == list(PAGES)
     assert 0 < set_args.kwargs["ex"] <= 900
 
@@ -103,6 +103,6 @@ async def test_two_sources_sharing_a_chapter_id_do_not_share_a_list():
 
     keys = [call.args[0] for call in redis.set.await_args_list]
     assert keys == [
-        "webmanga:pages:mangadex:chapter-1",
-        "webmanga:pages:mwx-mangabuff:chapter-1",
+        "webmanga:pages:v2:mangadex:chapter-1",
+        "webmanga:pages:v2:mwx-mangabuff:chapter-1",
     ]

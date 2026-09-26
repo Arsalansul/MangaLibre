@@ -241,9 +241,10 @@ class SourceImageClient:
     would otherwise be reused -- and hang -- under the next one.
     """
 
-    def __init__(self, *, connections: int, keepalive: int):
+    def __init__(self, *, connections: int, keepalive: int, timeout: float = 30.0):
         self._connections = connections
         self._keepalive = keepalive
+        self._timeout = timeout
         self._client: httpx.AsyncClient | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -255,7 +256,7 @@ class SourceImageClient:
                 # many requests can exist, and a PoolTimeout would be
                 # classified as a retryable CDN failure and answered with more
                 # load -- a queue signal turned into a retry storm.
-                timeout=httpx.Timeout(30, connect=30, pool=None),
+                timeout=httpx.Timeout(self._timeout, connect=self._timeout, pool=None),
                 follow_redirects=False,
                 limits=httpx.Limits(
                     max_connections=self._connections,

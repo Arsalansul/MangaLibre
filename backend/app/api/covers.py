@@ -10,22 +10,27 @@ Only the exact shape MangaDex uses is accepted, so this cannot be turned into an
 open proxy for arbitrary URLs: a manga id that parses as a UUID, and a file name
 that is itself a UUID plus the extension and optional thumbnail suffix the API
 hands out (`<uuid>.jpg`, `<uuid>.png.256.jpg`).
+
+The transfer is `image_proxy.stream_image`. It used to be a buffered read with
+a size check after it, which is the one shape a size limit cannot take: by the
+time `len(content)` was compared against the ceiling, the whole body had
+already been pulled into this process.
 """
 from __future__ import annotations
 
 import asyncio
-import logging
 import re
 import uuid
-from typing import Optional
 
-import httpx
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import Response
 
 from app.core.config import get_settings
-
-logger = logging.getLogger(__name__)
+from app.services.image_proxy import (
+    ImagePolicy,
+    UpstreamImageError,
+    image_client,
+    stream_image,
+)
 
 router = APIRouter()
 
@@ -40,32 +45,20 @@ _MAX_COVER_BYTES = 8 * 1024 * 1024
 # covers at once, and every one of them is a request MangaDex did not ask for.
 _fetch_slots = asyncio.Semaphore(16)
 
-_client: Optional[httpx.AsyncClient] = None
-_client_lock = asyncio.Lock()
+_POLICY = ImagePolicy(
+    name="mangadex-cover",
+    max_bytes=_MAX_COVER_BYTES,
+    # The file name is the cover's own UUID, so a changed cover is a changed
+    # URL and this body never becomes stale. Public, unlike the page routes:
+    # a cover is the same bytes for every visitor and nginx caches it for a
+    # week, which is what keeps a cold catalogue page off MangaDex entirely.
+    cache_control="public, max-age=2592000, immutable",
+    # No fallback: uploads.mangadex.org always labels its covers, and a reply
+    # that does not is not a reply this route should be relaying.
+    fallback_media_type=None,
+)
 
-
-async def _get_client() -> httpx.AsyncClient:
-    global _client
-    if _client is None:
-        async with _client_lock:
-            if _client is None:
-                _client = httpx.AsyncClient(
-                    base_url=get_settings().MANGADEX_UPLOADS_URL.rstrip("/"),
-                    timeout=20.0,
-                    follow_redirects=False,
-                    headers={
-                        "Accept": "image/avif,image/webp,image/*",
-                        "User-Agent": get_settings().APP_NAME,
-                    },
-                )
-    return _client
-
-
-async def close_client() -> None:
-    global _client
-    if _client is not None:
-        await _client.aclose()
-        _client = None
+_client = image_client("mangadex-covers", connections=20, keepalive=16, timeout=20.0)
 
 
 @router.get("/mangadex/{manga_id}/{file_name}")
@@ -77,32 +70,21 @@ async def mangadex_cover(manga_id: str, file_name: str):
     if not _COVER_FILE.match(file_name):
         raise HTTPException(404, "Cover is unavailable")
 
+    settings = get_settings()
+    url = f"{settings.MANGADEX_UPLOADS_URL.rstrip('/')}/covers/{manga_id}/{file_name}"
     try:
-        client = await _get_client()
-        async with _fetch_slots:
-            upstream = await client.get(f"/covers/{manga_id}/{file_name}")
-    except httpx.HTTPError as exc:
-        logger.warning("Cover fetch failed for %s/%s: %s", manga_id, file_name, exc)
-        raise HTTPException(502, "Cover source is unavailable") from exc
-
-    if upstream.status_code != 200:
+        return await stream_image(
+            _client.get(),
+            url,
+            policy=_POLICY,
+            slots=(_fetch_slots,),
+            headers={
+                "Accept": "image/avif,image/webp,image/*",
+                "User-Agent": settings.APP_NAME,
+            },
+        )
+    except UpstreamImageError as exc:
         # 404 upstream is a cover MangaDex has replaced; anything else is their
-        # outage. Neither is worth a body of its own.
-        raise HTTPException(404 if upstream.status_code == 404 else 502, "Cover is unavailable")
-    if len(upstream.content) > _MAX_COVER_BYTES:
-        raise HTTPException(502, "Cover is unavailable")
-
-    media_type = upstream.headers.get("Content-Type", "")
-    if not media_type.startswith("image/"):
-        raise HTTPException(502, "Cover is unavailable")
-
-    return Response(
-        upstream.content,
-        media_type=media_type,
-        headers={
-            # The file name is the cover's own UUID, so a changed cover is a
-            # changed URL and this body never becomes stale.
-            "Cache-Control": "public, max-age=2592000, immutable",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+        # outage. Neither is worth a body of its own, and the message stays the
+        # one this route has always sent.
+        raise HTTPException(exc.status, "Cover is unavailable") from exc
