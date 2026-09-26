@@ -140,26 +140,64 @@ def _inspect(name: str, data: bytes) -> tuple[str, int, int]:
     return content_type, width, height
 
 
-def _storage_key(release_id: int, position: int, content_hash: str, name: str) -> str:
+@dataclass(frozen=True, slots=True)
+class StoredPage:
+    """A page whose bytes are in the bucket and whose row is not yet written.
+
+    Plain data on purpose: no session, no `SourceRelease`. The gap this
+    crosses is the whole point of the split, and a signature that took an ORM
+    object is how a later edit would sneak a query back into the upload loop.
+    """
+
+    position: int
+    storage_key: str
+    content_hash: str
+    content_type: str
+    byte_size: int
+    width: int
+    height: int
+
+
+def storage_key(prefix: str, position: int, content_hash: str, name: str) -> str:
+    """Where one page's bytes live.
+
+    A prefix rather than a release id because `store_chapter_pages` runs
+    before the release exists -- which is exactly what lets the bytes be
+    written with no transaction open. `upload_chapter` passes the uuid it is
+    about to store as `source_chapter_id`; `add_release_pages` has a real row
+    already and passes its id, so no release ever ends up split across two
+    prefixes.
+
+    Nothing reads this layout back. `_repack` renumbers `position` without
+    renaming objects, so the number in the key is already a lie about any
+    chapter whose pages were reordered, and every delete path passes keys read
+    out of rows.
+    """
     suffix = PurePosixPath(name).suffix.lower()
-    return f"pages/{release_id}/{position:04d}-{content_hash[:16]}{suffix}"
+    return f"pages/{prefix}/{position:04d}-{content_hash[:16]}{suffix}"
 
 
-async def ingest_chapter_archive(
-    db: AsyncSession,
-    release: SourceRelease,
+async def store_chapter_pages(
     archive_bytes: bytes,
+    prefix: str,
     *,
     storage: StorageBackend | None = None,
     settings: Settings | None = None,
-) -> list[ChapterPage]:
-    """Store every page of `archive_bytes` and add its rows to `release`.
+) -> list[StoredPage]:
+    """Unpack the archive and put every page in the bucket. No database.
 
-    Rows are flushed, never committed: the caller creates the release, its
-    logical chapter and its mapping in the same transaction and owns the commit.
-    Objects are written to storage before any row exists, so an interrupted
-    upload leaves unreferenced bytes rather than rows pointing at nothing --
-    orphaned objects cost disk, orphaned rows serve broken pages.
+    Taking no session is the feature, not an omission. A session holds a
+    pooled connection from its first query until its transaction ends, and
+    this is one round trip to the bucket per page -- the longest wait in an
+    upload by far. Keeping the database out of the signature is what makes it
+    impossible to hold a connection across it; see `release_connection` in
+    `app/database/session.py`.
+
+    Objects are written before any row exists, so an interrupted upload leaves
+    unreferenced bytes rather than rows pointing at nothing -- orphaned
+    objects cost disk, orphaned rows serve broken pages. The split makes that
+    more true than it was, not less: there is no longer a transaction open to
+    lose.
     """
     settings = settings or get_settings()
     storage = storage or get_storage()
@@ -176,17 +214,13 @@ async def ingest_chapter_archive(
     except zipfile.BadZipFile as exc:
         raise UploadRejected("Файл не является zip/cbz-архивом") from exc
 
-    if release.id is None:
-        await db.flush()
-
-    pages: list[ChapterPage] = []
+    stored: list[StoredPage] = []
     for position, (entry, data) in enumerate(payloads):
         content_type, width, height = _inspect(entry.name, data)
         content_hash = hashlib.sha256(data).hexdigest()
-        key = _storage_key(release.id, position, content_hash, entry.name)
+        key = storage_key(prefix, position, content_hash, entry.name)
         await storage.put(key, data, content_type)
-        pages.append(ChapterPage(
-            release_id=release.id,
+        stored.append(StoredPage(
             position=position,
             storage_key=key,
             content_hash=content_hash,
@@ -195,7 +229,37 @@ async def ingest_chapter_archive(
             width=width,
             height=height,
         ))
+    return stored
 
+
+async def record_chapter_pages(
+    db: AsyncSession,
+    release: SourceRelease,
+    stored: Sequence[StoredPage],
+) -> list[ChapterPage]:
+    """Write the rows for pages already in the bucket. No storage.
+
+    Rows are flushed, never committed: the caller creates the release, its
+    logical chapter and its mapping in the same transaction and owns the
+    commit. The flush below is this function's own precondition -- the rows
+    need an id to point at.
+    """
+    if release.id is None:
+        await db.flush()
+
+    pages = [
+        ChapterPage(
+            release_id=release.id,
+            position=page.position,
+            storage_key=page.storage_key,
+            content_hash=page.content_hash,
+            content_type=page.content_type,
+            byte_size=page.byte_size,
+            width=page.width,
+            height=page.height,
+        )
+        for page in stored
+    ]
     db.add_all(pages)
     release.pages_count = len(pages)
     await db.flush()

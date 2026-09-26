@@ -25,6 +25,7 @@ connection-free only because the commit above it happens to be last, and
 that accident is pinned where the catalogue fixtures already live.
 """
 import io
+import zipfile
 
 import pytest
 from PIL import Image
@@ -32,7 +33,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
 from app.api import uploads as uploads_api
-from app.api.teams import add_release_pages, upload_team_avatar
+from app.api.teams import add_release_pages, upload_chapter, upload_team_avatar
 from app.api.uploads import get_page_bytes
 from app.core.config import Settings
 from app.core.team_auth import require_team_member
@@ -58,6 +59,14 @@ def _settings() -> Settings:
 def _image(size=(4, 6)) -> bytes:
     buffer = io.BytesIO()
     Image.new("RGB", size).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def _archive(pages: int) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
+        for index in range(pages):
+            zip_file.writestr(f"{index}.png", _image())
     return buffer.getvalue()
 
 
@@ -199,6 +208,40 @@ async def test_appending_pages_holds_no_transaction_across_the_uploads(tmp_path)
 
             assert storage.in_transaction == [False, False, False]
             assert (await db.get(SourceRelease, release.id)).pages_count == 3
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_chapter_upload_holds_no_transaction_across_the_archive(tmp_path):
+    """The worst case in this file, and the reason for the rest of it.
+
+    An archive is twenty-odd round trips to the bucket, and the route around
+    them writes a logical chapter, a release, a mapping and the page rows --
+    so the obvious fix, releasing the connection and getting on with it, is
+    the one thing that cannot be done here: a commit before the pages exist
+    publishes a chapter with no pages in it. The bytes go to storage first
+    instead, and the rows are written afterwards in one transaction.
+
+    Three pages rather than one: a release that happens once and then a query
+    inside the loop taking the connection back out is exactly the shape this
+    is watching for.
+    """
+    engine, factory = await _factory()
+    try:
+        async with factory() as db:
+            team, member, title = await _fixture(db)
+            storage = _Watching(tmp_path, db)
+            await require_team_member(team.slug, member, db)
+
+            result = await upload_chapter(
+                _upload(_archive(3), "chapter.cbz"),
+                title.id, "1", "ru", None, team, db, storage, _settings(),
+            )
+
+            assert storage.in_transaction == [False, False, False]
+            assert result["pages_count"] == 3
+            assert (await db.get(SourceRelease, result["release_id"])).pages_count == 3
     finally:
         await engine.dispose()
 

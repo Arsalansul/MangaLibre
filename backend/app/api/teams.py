@@ -63,12 +63,17 @@ from app.services.chapter_providers.local import SOURCE_KEY
 from app.services.genres import resolve_genre_id
 from app.services.storage import LocalDiskStorage, StorageBackend, absolute_media_url, get_storage
 from app.services.title_metadata import ShikimoriCatalogue
-from app.services.upload_service import UploadRejected, ingest_chapter_archive
+from app.services.upload_service import (
+    UploadRejected,
+    record_chapter_pages,
+    storage_key,
+    store_chapter_pages,
+)
 
 # Imported rather than reimplemented: the loose-image route has to apply exactly
 # the same rules as the archive route, and two copies of image validation would
 # drift the moment one of them is fixed.
-from app.services.upload_service import _inspect, _storage_key  # noqa: PLC2701
+from app.services.upload_service import _inspect  # noqa: PLC2701
 
 router = APIRouter()
 
@@ -814,35 +819,62 @@ async def upload_chapter(
     if title is None:
         raise HTTPException(status_code=404, detail="Тайтл не найден")
 
-    logical = await _logical_chapter_for(db, title_id, chapter_number.strip())
+    # Whether the title exists is the only question worth a pooled connection
+    # before the bucket gets the archive. Everything else this route writes is
+    # cheap, and none of it can be published until the pages are stored.
+    await release_connection(db)
 
-    release = SourceRelease(
-        logical_chapter_id=logical.id,
-        source_key=SOURCE_KEY,
-        source_chapter_id=uuid.uuid4().hex,
-        language=language,
-        # The credit the reader sees under the chapter. The local provider passes
-        # this field through untouched, so it has to be right at upload time.
-        translator=team.name,
-        name=(name or "").strip() or None,
-        team_id=team.id,
-        is_available=True,
-    )
-    db.add(release)
-    await db.flush()
-
-    await _ensure_local_mapping(db, title_id)
-
+    # The external id doubles as the bucket prefix. It has to: no release row
+    # exists yet, so there is no id to key the objects on -- which is the whole
+    # reason the bytes can be written outside a transaction. Using one value
+    # for both also means a path in the bucket maps back to a row by eye.
+    prefix = uuid.uuid4().hex
     try:
-        pages = await ingest_chapter_archive(
-            db, release, await file.read(), storage=storage, settings=settings
+        stored = await store_chapter_pages(
+            await file.read(), prefix, storage=storage, settings=settings
         )
     except UploadRejected as exc:
-        await db.rollback()
+        # No rollback, and that is the point: nothing has been written to the
+        # database at all, so a rejected archive can no longer leave even a
+        # rolled-back logical chapter behind it.
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    await _refresh_local_chapter_counts(db, title)
-    await db.commit()
+    try:
+        logical = await _logical_chapter_for(db, title_id, chapter_number.strip())
+        release = SourceRelease(
+            logical_chapter_id=logical.id,
+            source_key=SOURCE_KEY,
+            source_chapter_id=prefix,
+            language=language,
+            # The credit the reader sees under the chapter. The local provider
+            # passes this field through untouched, so it has to be right at
+            # upload time.
+            translator=team.name,
+            name=(name or "").strip() or None,
+            team_id=team.id,
+            is_available=True,
+        )
+        db.add(release)
+        await db.flush()
+        await _ensure_local_mapping(db, title_id)
+        pages = await record_chapter_pages(db, release, stored)
+        await _refresh_local_chapter_counts(db, title)
+        await db.commit()
+    except IntegrityError as exc:
+        # Nothing held a lock while the archive went to the bucket, so in that
+        # window somebody else can have taken this chapter number, or an admin
+        # merge can have taken the title away. Before the split the loser of
+        # that race blocked on the index for the length of the winner's upload
+        # and then got a 500; now it finds out at once.
+        await db.rollback()
+        # The rows lost, so the bytes are garbage. The session is idle here,
+        # so this holds no connection either.
+        await storage.delete([page.storage_key for page in stored])
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Эта глава уже загружена, обновите страницу",
+        ) from exc
+
     return {"release_id": release.id, "pages_count": len(pages)}
 
 
@@ -1016,7 +1048,9 @@ async def add_release_pages(
         except UploadRejected as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         content_hash = hashlib.sha256(data).hexdigest()
-        key = _storage_key(release.id, position, content_hash, filename)
+        # The release's own id, so every page of a chapter uploaded before
+        # the prefix change stays under the one prefix it started with.
+        key = storage_key(str(release.id), position, content_hash, filename)
         await storage.put(key, data, content_type)
         added.append(ChapterPage(
             release_id=release.id,

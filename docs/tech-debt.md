@@ -19,46 +19,7 @@ of the site the failure takes with it, times how ordinary the conditions are
 that trigger it. Where the fix is cheap enough that the ranking is the wrong
 reason to skip it, the entry says so.
 
-### 1. `upload_chapter` holds its transaction across every page it stores
-
-Most of this entry is fixed, and most of what it used to say was wrong. Both
-halves are worth keeping, because the wrong half is the intuition anyone
-reading these routes arrives with.
-
-The mechanism, measured on the site's own engine rather than reasoned about: a
-session does not hold a pooled connection because it is open. It holds one from
-its first query until the transaction ends, and checks another out on the next
-query. The lever is the transaction boundary, not the session object.
-
-That retires most of the sites this entry used to list. All four
-`storage.delete` calls in `teams.py` already sit immediately after a commit and
-hold nothing; the cover mirror in `create_team_title` is safe too, but only
-because the commit above it happens to be the last thing that touches the
-database -- an accident, so it now has a test. What the entry missed instead was `require_team_member`:
-every route in the file sits behind it, it takes `Depends(get_db)` and runs two
-queries, and FastAPI hands the route that same session -- so a connection was
-already checked out before any handler's first line, however careful the handler
-was. `core/team_auth.py` now ends that transaction before the route body runs,
-which is what made the rest of the file's uploads connection-free.
-
-What is left is `teams.py:837`. `ingest_chapter_archive` writes every page of
-the archive to the bucket with a flushed release and its rows pending: the
-longest hold in the file, one transaction across N round trips, and the one
-place `release_connection` must not be used, because committing there would
-publish a half-built chapter. The fix is to store the bytes before the
-transaction exists -- split `ingest_chapter_archive` into a phase that writes
-files and a phase that writes rows, and key the objects on the `uuid4().hex`
-the route already generates at `:822` rather than on `release.id`. Existing
-rows keep their `storage_key`, so there is no migration.
-
-Still first because this is the shape that has already taken the site down
-once. The release pages route held a pooled connection across an outbound
-scrape; thirty readers on a source that had stopped answering emptied the
-request pool, and everyone behind them got a pool timeout rendered as a 500.
-Nothing about that was specific to scraping -- any slow thing on the far side
-of a held transaction does it, and a bucket is a slow thing.
-
-### 2. `teams.py:750` selects and then inserts
+### 1. `teams.py:750` selects and then inserts
 
 Two requests arriving together both see "no row", both insert, and the second
 gets an `IntegrityError` that reaches the client as a 500. Wants an upsert, or
@@ -67,7 +28,16 @@ the `IntegrityError` caught and turned into a re-select.
 No unusual conditions required -- two people clicking at once is the whole of
 it -- and it is a 500 to a signed-in user every time it happens.
 
-### 3. The memory canary still prices the allocator it no longer runs on
+`upload_chapter` is the worked example of the second option and is already
+done: it catches the `IntegrityError`, rolls back, deletes the objects the
+losing attempt had already put in the bucket, and answers 409. That route also
+shows why this entry matters more than it used to. It no longer holds a lock
+on the chapter number while the archive goes to storage, so the loser of the
+race finds out immediately instead of blocking for the length of the winner's
+upload and then getting a 500 -- the race is more likely to be reached and much
+cheaper when it is.
+
+### 2. The memory canary still prices the allocator it no longer runs on
 
 Half fixed, and the remaining half cannot be done from a development machine.
 
@@ -79,7 +49,7 @@ allocator. A full pool now buys about 750 MiB of allowance for a process that
 should not need it, the limit clamps at `RSS_HARD_LIMIT`, and the memory
 canary on a saturated container is that one constant and nothing finer.
 
-Third rather than first because it breaks nothing by itself: it is the alarm,
+Second rather than first because it breaks nothing by itself: it is the alarm,
 not the fire. But it is the alarm for the failure that has no other detector,
 and it is currently set to go off long after the container would have died.
 
@@ -124,7 +94,7 @@ threads: `M_ARENA_MAX=4` retained 63 MiB against 48 for doing nothing, because
 fewer arenas means each one's high-water mark is larger. `M_ARENA_MAX=16` gave
 37 MiB. Freezing the threshold gave 5 MiB.
 
-### 4. `CHAPTER_PROVIDER` is not checked against the registry at boot
+### 3. `CHAPTER_PROVIDER` is not checked against the registry at boot
 
 A typo in the setting boots cleanly and surfaces at first use, once per reader:
 `api/catalog.py` turns it into a 503, and `services/sync_service.py:114` turns
@@ -142,7 +112,7 @@ do it when you are next in that file. Doing it makes the `LookupError` branch
 in `get_chapter_pages` dead code; delete it in the same commit, or the runtime
 catch becomes the permanent answer by default.
 
-### 5. An unregistered source is offered as available, then 404s
+### 4. An unregistered source is offered as available, then 404s
 
 `is_available` is computed without checking that `source_key` is in the provider
 registry, so the catalogue offers the reader a source that cannot be opened.
@@ -150,7 +120,7 @@ Either filter it out of the picker or make `is_available` ask the registry.
 
 Reader-visible and reader-confusing, but it costs one dead link, not a page.
 
-### 6. `source_feeds.py` never stamps a title it failed to find
+### 5. `source_feeds.py` never stamps a title it failed to find
 
 A title that 404s on a source is asked for again every single pass, forever,
 because nothing records that the source was already asked. The cost is one
@@ -161,17 +131,17 @@ Nothing is broken for a reader today. It is here because the cost is unbounded
 in the catalogue's size and lands as request volume on sources that have
 already shown they will drop us for it.
 
-### 7. `admin.py` error handling gaps
+### 6. `admin.py` error handling gaps
 
 - `:322` and `:412` -- an `IntegrityError` reaches the client as a 500.
 - `:315` and `:552` -- no `wait_for` around a call that can hang.
 - `:528`, `:622`, `:634`, `:647`, `:660` -- no dedup claim, so two admins
   clicking at once both do the work.
 
-Same defects as items 1 and 2 in kind, one tier lower in consequence: the
+Same defect as item 1 in kind, one tier lower in consequence: the
 surface is admin-only, and the people who hit it can be told what happened.
 
-### 8. Four settings documented in `.env.example` cannot actually be set
+### 7. Four settings documented in `.env.example` cannot actually be set
 
 `docker-compose.yml` passes an explicit allowlist under `environment:` -- there
 is no `env_file:` -- so a variable set in `.env` but not listed there never
