@@ -509,10 +509,52 @@ async def get_mangadex_chapters(manga_id: str):
 @router.get("/chapter/{chapter_mangadex_id}/pages")
 async def get_chapter_pages(chapter_mangadex_id: str):
     """Получить страницы главы через активный источник."""
-    provider = chapter_provider_registry.get(settings.CHAPTER_PROVIDER)
-    chapter_pages = await page_list_cache.get_or_fetch(
-        provider.key, chapter_mangadex_id, lambda: provider.get_pages(chapter_mangadex_id)
-    )
+    try:
+        provider = chapter_provider_registry.get(settings.CHAPTER_PROVIDER)
+    except LookupError as exc:
+        # Unlike the release route below, this key is a setting and not a stored
+        # row: nothing is missing, the deployment is wrong, and every reader on
+        # the site is getting it at once. So the log carries both halves of the
+        # diagnosis -- the name of the setting, and, through the exception, the
+        # keys the registry does have: you wrote `mangadx`, the build has
+        # `mangadex`.
+        logger.error(
+            "CHAPTER_PROVIDER=%r is not a registered chapter provider",
+            settings.CHAPTER_PROVIDER,
+            exc_info=True,
+        )
+        raise HTTPException(
+            status_code=503, detail="Источник страниц временно недоступен"
+        ) from exc
+    try:
+        # Twelve, the same as the release route below. Both are awaited while
+        # the reader page is server rendered, so an unbounded call here is not
+        # a failed background request, it is a tab that stays blank.
+        #
+        # What it bounds on the default provider: `mangadex_service` makes
+        # three attempts at a 30 second per-phase timeout and backs off between
+        # them, so a source that accepts the connection and then stalls costs
+        # 90 seconds, or 150 behind a `Retry-After`, and a source that trickles
+        # under the per-phase timeout costs no bound at all.
+        #
+        # What breaks if it is tuned down: those twelve seconds include time
+        # spent queued on that service's four slots, because the backoff sleeps
+        # while holding one. Shorten this and readers merely standing behind a
+        # throttled request start getting 502s that are nobody's fault.
+        chapter_pages = await asyncio.wait_for(
+            page_list_cache.get_or_fetch(
+                provider.key,
+                chapter_mangadex_id,
+                lambda: provider.get_pages(chapter_mangadex_id),
+            ),
+            timeout=12,
+        )
+    except (httpx.HTTPError, ValueError, OSError, asyncio.TimeoutError) as exc:
+        logger.warning("Chapter page provider failed for chapter_id=%s source=%s",
+                       chapter_mangadex_id, provider.key, exc_info=True)
+        raise HTTPException(
+            status_code=502, detail="Источник страниц временно недоступен"
+        ) from exc
     pages = list(chapter_pages.pages)
     return {
         "pages": pages,

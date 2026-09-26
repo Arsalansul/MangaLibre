@@ -67,31 +67,20 @@ threads: `M_ARENA_MAX=4` retained 63 MiB against 48 for doing nothing, because
 fewer arenas means each one's high-water mark is larger. `M_ARENA_MAX=16` gave
 37 MiB. Freezing the threshold gave 5 MiB.
 
-### 2. `get_chapter_pages` has no timeout
-
-`api/catalog.py:513` calls `page_list_cache.get_or_fetch` with nothing bounding
-it, while its neighbour `get_source_release_pages` (`:559`) wraps the same call
-in `asyncio.wait_for(..., 12)`. A source that hangs holds the request open for
-as long as the provider's own deadline allows -- 90 seconds for an MWX walk.
-
-Its own commit. It is not the same defect as the one fixed in `f49c359`: since
-that commit the walk's result is kept whether or not the reader is still there,
-so adding the bound here now costs nothing.
-
-### 3. `source_feeds.py` never stamps a title it failed to find
+### 2. `source_feeds.py` never stamps a title it failed to find
 
 A title that 404s on a source is asked for again every single pass, forever,
 because nothing records that the source was already asked. The cost is one
 wasted request per permanently-missing title per pass, and it grows with the
 catalogue.
 
-### 4. `teams.py:750` selects and then inserts
+### 3. `teams.py:750` selects and then inserts
 
 Two requests arriving together both see "no row", both insert, and the second
 gets an `IntegrityError` that reaches the client as a 500. Wants an upsert, or
 the `IntegrityError` caught and turned into a re-select.
 
-### 5. Four settings documented in `.env.example` cannot actually be set
+### 4. Four settings documented in `.env.example` cannot actually be set
 
 `docker-compose.yml` passes an explicit allowlist under `environment:` -- there
 is no `env_file:` -- so a variable set in `.env` but not listed there never
@@ -106,25 +95,40 @@ were knobs, and are not:
 Either pass them through or stop documenting them. `docker-compose.prod.yml` is
 not to be edited as part of this.
 
-### 6. `admin.py` error handling gaps
+### 5. `admin.py` error handling gaps
 
 - `:322` and `:412` -- an `IntegrityError` reaches the client as a 500.
 - `:315` and `:552` -- no `wait_for` around a call that can hang.
 - `:528`, `:622`, `:634`, `:647`, `:660` -- no dedup claim, so two admins
   clicking at once both do the work.
 
-### 7. Authenticated writes hold the DB session across object storage I/O
+### 6. Authenticated writes hold the DB session across object storage I/O
 
 A Tier 4 write keeps its session open while `storage.put` / `storage.delete`
 talks to the bucket, so a slow bucket occupies a connection from a small pool.
 Sites: `teams.py:312`, `:322`, `:472`, `:558`, `:893`, `:964`, `:1040`, and
 `uploads.py:48`.
 
-### 8. An unregistered source is offered as available, then 404s
+### 7. An unregistered source is offered as available, then 404s
 
 `is_available` is computed without checking that `source_key` is in the provider
 registry, so the catalogue offers the reader a source that cannot be opened.
 Either filter it out of the picker or make `is_available` ask the registry.
+
+### 8. `CHAPTER_PROVIDER` is not checked against the registry at boot
+
+A typo in the setting boots cleanly and surfaces at first use, once per reader:
+`api/catalog.py` turns it into a 503, and `services/sync_service.py:114` turns
+it into a 500 on the admin sync routes. `core/config.py`'s own validator is
+titled "Fail the boot instead of the visitor" and this is exactly that class of
+defect -- but it cannot go there, because `config.py` cannot import the
+registry that would answer the question; the registry imports `config`. It
+belongs at the bottom of `services/chapter_providers/__init__.py`, after
+registration, where both are already in hand.
+
+Small. Doing it makes the `LookupError` branch in `get_chapter_pages` dead
+code -- delete it in the same commit, or the runtime catch becomes the
+permanent answer by default.
 
 ---
 
