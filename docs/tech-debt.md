@@ -14,7 +14,36 @@ touching.
 
 ## Next up, in order
 
-### 1. The memory canary still prices the allocator it no longer runs on
+Ranked by what it costs if it goes wrong, not by what it costs to fix: how much
+of the site the failure takes with it, times how ordinary the conditions are
+that trigger it. Where the fix is cheap enough that the ranking is the wrong
+reason to skip it, the entry says so.
+
+### 1. Authenticated writes hold the DB session across object storage I/O
+
+A Tier 4 write keeps its session open while `storage.put` / `storage.delete`
+talks to the bucket, so a slow bucket occupies a connection from a small pool.
+Sites: `teams.py:312`, `:322`, `:472`, `:558`, `:893`, `:964`, `:1040`, and
+`uploads.py:48`.
+
+First because this is the shape that has already taken the site down once. The
+release pages route held a pooled connection across an outbound scrape; thirty
+readers on a source that had stopped answering emptied the request pool, and
+everyone behind them got a pool timeout rendered as a 500. Nothing about that
+was specific to scraping -- any slow thing on the far side of a held session
+does it, and a bucket is a slow thing. The fix is the same one that route got:
+read, close, then go out to the network.
+
+### 2. `teams.py:750` selects and then inserts
+
+Two requests arriving together both see "no row", both insert, and the second
+gets an `IntegrityError` that reaches the client as a 500. Wants an upsert, or
+the `IntegrityError` caught and turned into a re-select.
+
+No unusual conditions required -- two people clicking at once is the whole of
+it -- and it is a 500 to a signed-in user every time it happens.
+
+### 3. The memory canary still prices the allocator it no longer runs on
 
 Half fixed, and the remaining half cannot be done from a development machine.
 
@@ -25,6 +54,10 @@ removes the mechanism behind the 660 MiB, but it leaves `RSS_THREAD_COST` in
 allocator. A full pool now buys about 750 MiB of allowance for a process that
 should not need it, the limit clamps at `RSS_HARD_LIMIT`, and the memory
 canary on a saturated container is that one constant and nothing finer.
+
+Third rather than first because it breaks nothing by itself: it is the alarm,
+not the fire. But it is the alarm for the failure that has no other detector,
+and it is currently set to go off long after the container would have died.
 
 Do not tighten `RSS_THREAD_COST` by guessing, and do not measure it here. The
 number is the slope of a ramp taken on production under a known load, and what
@@ -67,20 +100,54 @@ threads: `M_ARENA_MAX=4` retained 63 MiB against 48 for doing nothing, because
 fewer arenas means each one's high-water mark is larger. `M_ARENA_MAX=16` gave
 37 MiB. Freezing the threshold gave 5 MiB.
 
-### 2. `source_feeds.py` never stamps a title it failed to find
+### 4. `CHAPTER_PROVIDER` is not checked against the registry at boot
+
+A typo in the setting boots cleanly and surfaces at first use, once per reader:
+`api/catalog.py` turns it into a 503, and `services/sync_service.py:114` turns
+it into a 500 on the admin sync routes. `core/config.py`'s own validator is
+titled "Fail the boot instead of the visitor" and this is exactly that class of
+defect -- but it cannot go there, because `config.py` cannot import the
+registry that would answer the question; the registry imports `config`. It
+belongs at the bottom of `services/chapter_providers/__init__.py`, after
+registration, where both are already in hand.
+
+Ranked here on blast radius -- a wrong value means nobody on the site can open
+a chapter -- and it needs a bad deploy to happen at all, which is why it is not
+higher. But it is a few lines, so the ranking is the wrong reason to skip it:
+do it when you are next in that file. Doing it makes the `LookupError` branch
+in `get_chapter_pages` dead code; delete it in the same commit, or the runtime
+catch becomes the permanent answer by default.
+
+### 5. An unregistered source is offered as available, then 404s
+
+`is_available` is computed without checking that `source_key` is in the provider
+registry, so the catalogue offers the reader a source that cannot be opened.
+Either filter it out of the picker or make `is_available` ask the registry.
+
+Reader-visible and reader-confusing, but it costs one dead link, not a page.
+
+### 6. `source_feeds.py` never stamps a title it failed to find
 
 A title that 404s on a source is asked for again every single pass, forever,
 because nothing records that the source was already asked. The cost is one
 wasted request per permanently-missing title per pass, and it grows with the
 catalogue.
 
-### 3. `teams.py:750` selects and then inserts
+Nothing is broken for a reader today. It is here because the cost is unbounded
+in the catalogue's size and lands as request volume on sources that have
+already shown they will drop us for it.
 
-Two requests arriving together both see "no row", both insert, and the second
-gets an `IntegrityError` that reaches the client as a 500. Wants an upsert, or
-the `IntegrityError` caught and turned into a re-select.
+### 7. `admin.py` error handling gaps
 
-### 4. Four settings documented in `.env.example` cannot actually be set
+- `:322` and `:412` -- an `IntegrityError` reaches the client as a 500.
+- `:315` and `:552` -- no `wait_for` around a call that can hang.
+- `:528`, `:622`, `:634`, `:647`, `:660` -- no dedup claim, so two admins
+  clicking at once both do the work.
+
+Same defects as items 1 and 2 in kind, one tier lower in consequence: the
+surface is admin-only, and the people who hit it can be told what happened.
+
+### 8. Four settings documented in `.env.example` cannot actually be set
 
 `docker-compose.yml` passes an explicit allowlist under `environment:` -- there
 is no `env_file:` -- so a variable set in `.env` but not listed there never
@@ -95,46 +162,15 @@ were knobs, and are not:
 Either pass them through or stop documenting them. `docker-compose.prod.yml` is
 not to be edited as part of this.
 
-### 5. `admin.py` error handling gaps
-
-- `:322` and `:412` -- an `IntegrityError` reaches the client as a 500.
-- `:315` and `:552` -- no `wait_for` around a call that can hang.
-- `:528`, `:622`, `:634`, `:647`, `:660` -- no dedup claim, so two admins
-  clicking at once both do the work.
-
-### 6. Authenticated writes hold the DB session across object storage I/O
-
-A Tier 4 write keeps its session open while `storage.put` / `storage.delete`
-talks to the bucket, so a slow bucket occupies a connection from a small pool.
-Sites: `teams.py:312`, `:322`, `:472`, `:558`, `:893`, `:964`, `:1040`, and
-`uploads.py:48`.
-
-### 7. An unregistered source is offered as available, then 404s
-
-`is_available` is computed without checking that `source_key` is in the provider
-registry, so the catalogue offers the reader a source that cannot be opened.
-Either filter it out of the picker or make `is_available` ask the registry.
-
-### 8. `CHAPTER_PROVIDER` is not checked against the registry at boot
-
-A typo in the setting boots cleanly and surfaces at first use, once per reader:
-`api/catalog.py` turns it into a 503, and `services/sync_service.py:114` turns
-it into a 500 on the admin sync routes. `core/config.py`'s own validator is
-titled "Fail the boot instead of the visitor" and this is exactly that class of
-defect -- but it cannot go there, because `config.py` cannot import the
-registry that would answer the question; the registry imports `config`. It
-belongs at the bottom of `services/chapter_providers/__init__.py`, after
-registration, where both are already in hand.
-
-Small. Doing it makes the `LookupError` branch in `get_chapter_pages` dead
-code -- delete it in the same commit, or the runtime catch becomes the
-permanent answer by default.
+Last because nothing fails: the operator turns a knob and the knob is not
+connected. It ranks at all because the way that is discovered is during an
+incident, by someone trying to turn one of them.
 
 ---
 
 ## Data and catalogue
 
-- **Candidate backlog: ~181,661 rows** in `mwx_catalog_candidates`. A scheduler
+- **Candidate backlog: ~181,700 rows** in `mwx_catalog_candidates`. A scheduler
   job works through them; whether it can ever catch up at the current rate has
   not been measured.
 - **`mwx_catalog_candidates` should be `source_catalog_candidates`.** The table
@@ -179,27 +215,24 @@ permanent answer by default.
 - **weebcentral allowlist gap:** `scans-hot.planeptune.us` serves pages the host
   allowlist refuses.
 - **The tags-only recipe** has no source that implements it.
-- **MWX `latest_link`** is parsed and then used nowhere.
 
 ## Cleanup
 
-- **`sync_mangapdf_catalog.py` carries a third verbatim copy** of
-  `normalize_title` / `title_names`. Three copies is where it stops being a
-  coincidence.
+- **`sync_mangapdf_catalog.py` still carries its own `normalize_title` /
+  `title_names`.** It is the last copy -- the others are gone, and
+  `title_match.name_snapshot` exists precisely so callers holding only a name
+  stop writing one. Point the script at it.
 - **`source_sweep.py:5` says "eighteen MWX sources"** and the number has since
-  changed.
-- **MWX builds absolute page URLs out of `NYORA_IMAGE_PUBLIC_URL`**, a setting
-  named for something else, with a JWT `exp` of `+3600`. MangaDex now uses
-  `public_image_url` for the same job; MWX should too.
-- **`MWX_IMAGE_TOKEN_SECRET` should be split** from the value it currently
-  shares.
+  changed; `vendor/mwx/sources.json` carries twelve.
+- **MWX builds absolute page URLs out of `NYORA_IMAGE_PUBLIC_URL`**
+  (`chapter_providers/mwx.py:813`), a setting named for something else, with a
+  JWT `exp` of `+3600`. MangaDex now uses `public_image_url` for the same job;
+  MWX should too.
 - **Genre labels keep trailing punctuation** from the source.
 - **`.env.example`'s getUpdates recipe** for finding a Telegram chat id does not
   work when the bot has privacy mode on, which is the default.
 - **Traffic reaches the backend through more than one gateway.** Reducing that
   to one is the precondition for several other things on this list.
-- **The idle worktree `.claude/worktrees/epic-jones-a794d0`** -- decide whether
-  to remove it.
 
 ## To verify on production
 
