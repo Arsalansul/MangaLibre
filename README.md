@@ -277,6 +277,7 @@ MangaLibre/
 ├── docker-compose.yml
 ├── docker-compose.prod.yml
 ├── docs/deploy.html       # чек-лист выката
+├── docs/tech-debt.md      # что осталось починить, и что чинить не надо
 └── .env.example
 ```
 
