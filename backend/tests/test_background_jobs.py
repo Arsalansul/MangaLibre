@@ -1,8 +1,9 @@
 """What this deployment does when nobody is looking at it.
 
-The five recurring passes are the whole of the automatic side of the site --
-catalogue discovery, metadata enrichment, the feed walk, the name-key drain and
-the chapter sweep -- and until this file they were asserted by nothing at all.
+The recurring passes are the whole of the automatic side of the site --
+catalogue discovery, metadata enrichment, the feed walk, the name-key drain,
+the rating seed and the chapter sweep, plus the three that watch rather than
+work -- and until this file they were asserted by nothing at all.
 They were registered inside `lifespan`, which no test enters, so a job that
 silently stopped being scheduled, or that came back at the wrong interval,
 would have been discovered by a reader noticing that chapters had stopped

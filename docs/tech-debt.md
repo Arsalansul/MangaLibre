@@ -107,6 +107,28 @@ Either filter it out of the picker or make `is_available` ask the registry.
 
 ## Parsers and sources
 
+- **A rating seed is read once and never re-read.** The scheduled pass drains
+  `rating_seed_checked_at IS NULL` and stamps every title it looks at, which is
+  what keeps the queue moving and also makes "asked once" permanent. Three
+  things only a second stage can fix: a mapping that arrives *after* the check
+  (6 titles today, and it grows); a title whose every source raised that day is
+  stamped as if it had been answered; and `rating_seed_count` is the weight
+  `rebuild_title_rating` uses, so a seed captured at 50 MangaDex votes
+  permanently mis-weights a title that now has 5000. Shape when it is done: a
+  second stage on the `source_sweep.due_mappings` pattern -- stage 1 as today,
+  stage 2 `rating_seed_checked_at < now() - RATING_SEED_RETRY_AFTER ORDER BY
+  rating_seed_checked_at`, with its own index. An `EXISTS` predicate is
+  defensible in stage 2 and **not** in stage 1, where it would destroy the
+  self-emptying partial index for the ~71000 titles that have no rating source.
+- **`aggregate_rating_from_html`'s fallback runs three whole-page regexes.**
+  When the `<meta itemprop>` pass finds nothing it looks for `ratingValue`,
+  `ratingCount` and `bestRating` independently across the entire document, so
+  the three numbers need not belong to the same `aggregateRating` object. No
+  evidence it misfires on any source today -- the Manga Geko defect fixed in
+  `03e96bf` looked like this and was not; the site publishes a real placeholder
+  in real `<meta>` tags. Deliberately left alone because scoping the regexes to
+  one object could silently drop sources that currently work, and nothing would
+  report it.
 - **mangahere parser correctness** -- known wrong, extent not established.
 - **mangarawclub returns 6 rows** where a full chapter list is expected.
 - **mangapdf's feed** was dropped after repeated failures and has not been
