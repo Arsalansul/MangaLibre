@@ -61,3 +61,29 @@ background_session = async_sessionmaker(
 async def get_db() -> AsyncSession:
     async with async_session() as session:
         yield session
+
+
+async def release_connection(db: AsyncSession) -> None:
+    """Hand the pooled connection back before a slow call that is not the DB's.
+
+    A session does not hold a connection because it is open; it holds one from
+    its first query until the transaction ends, and checks another out on the
+    next query. So a handler that reads a row and then waits on a bucket, or on
+    somebody else's website, spends that entire wait occupying one of
+    DB_POOL_SIZE slots while doing nothing with it. Enough of those at once and
+    readers get DB_POOL_TIMEOUT rendered as a 500, which is the shape of the
+    outage app/api/catalog.py's `get_source_release_pages` was rewritten for.
+
+    A bare `await db.commit()` at such a point reads like a mistake, which is
+    the whole reason this has a name.
+
+    Only safe where nothing is pending: this commits, so a half-built row would
+    be published rather than held. Where writes are already flushed the fix is
+    to move them after the I/O instead -- see `upload_chapter`.
+
+    `commit`, never `rollback`: rollback expires every object loaded so far, and
+    the next attribute read would become a lazy load on an async session, which
+    raises instead of waiting. That it does not expire depends on
+    `expire_on_commit=False` above.
+    """
+    await db.commit()

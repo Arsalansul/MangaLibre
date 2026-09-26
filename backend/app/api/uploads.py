@@ -10,10 +10,9 @@ from __future__ import annotations
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.teams import STORED_IMAGE_FILENAME, team_image_key, title_cover_key
-from app.database.session import get_db
+from app.database.session import async_session
 from app.models.models import ChapterPage
 from app.services.storage import IMMUTABLE_CACHE_CONTROL, LocalDiskStorage, StorageBackend, get_storage
 
@@ -45,18 +44,31 @@ async def _serve(storage: LocalDiskStorage, key: str, content_type: str) -> Resp
 async def get_page_bytes(
     page_id: int,
     content_hash: str,
-    db: AsyncSession = Depends(get_db),
     storage: StorageBackend = Depends(get_storage),
 ):
+    """One row, then the file -- and not the two at once.
+
+    No `Depends(get_db)`, for the reason `get_source_release_pages` has none
+    (app/api/catalog.py): a session holds its pooled connection from its first
+    query until the transaction ends, so reading the row through a
+    request-scoped session would keep that connection for the whole disk read
+    as well. This is the busiest route in the file -- every page of every
+    chapter a team uploaded here -- and the one a reader is waiting on, so it
+    is also where holding a slot costs the most. Nothing else in the request
+    touches the database, which is what makes the short read possible.
+    """
     disk = _local(storage)
     if not _HEX64.match(content_hash):
         raise HTTPException(status_code=404, detail="Not found")
-    page = await db.get(ChapterPage, page_id)
-    # A stale hash must never be answered with the current bytes: the path is the
-    # cache key, so doing that would pin the wrong image at that address forever.
-    if page is None or page.content_hash != content_hash:
-        raise HTTPException(status_code=404, detail="Not found")
-    return await _serve(disk, page.storage_key, page.content_type)
+    async with async_session() as db:
+        page = await db.get(ChapterPage, page_id)
+        # A stale hash must never be answered with the current bytes: the path
+        # is the cache key, so doing that would pin the wrong image at that
+        # address forever.
+        if page is None or page.content_hash != content_hash:
+            raise HTTPException(status_code=404, detail="Not found")
+        key, content_type = page.storage_key, page.content_type
+    return await _serve(disk, key, content_type)
 
 
 @router.get("/teams/{team_id}/{kind}/{filename}")

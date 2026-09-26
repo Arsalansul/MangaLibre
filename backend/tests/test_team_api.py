@@ -34,6 +34,7 @@ from app.api.teams import (
     update_release,
     upload_chapter,
 )
+from app.api import uploads as uploads_api
 from app.api.uploads import get_page_bytes, get_team_image_bytes
 from app.api.users import get_me
 from app.core.config import Settings
@@ -330,9 +331,20 @@ async def test_renumbering_repoints_the_release_at_another_logical_chapter(tmp_p
 
 
 @pytest.mark.asyncio
-async def test_page_bytes_need_the_matching_hash(tmp_path):
+async def test_page_bytes_need_the_matching_hash(monkeypatch, tmp_path):
+    """The route opens its own session, so the fixture's must be shut first.
+
+    `get_page_bytes` takes no `db`: it reads one row and then reads a file, and
+    a request-scoped session would hold a pooled connection for both (see
+    `tests/test_connection_lifetime.py`). That makes the module-level
+    `async_session` the thing under test, which is why it is patched here --
+    otherwise the route reaches whatever DATABASE_URL the environment carries.
+    StaticPool is also why the fixture session is closed before the call: left
+    open, it would hand the route its own connection and hide the difference.
+    """
     engine, factory = await _factory()
     storage = LocalDiskStorage(tmp_path, public_origin="https://example.org")
+    monkeypatch.setattr(uploads_api, "async_session", factory)
     try:
         async with factory() as db:
             team, _, title = await _fixture(db)
@@ -350,21 +362,22 @@ async def test_page_bytes_need_the_matching_hash(tmp_path):
             page = await db.scalar(
                 select(ChapterPage).where(ChapterPage.release_id == created["release_id"])
             )
+            page_id, content_hash = page.id, page.content_hash
 
-            served = await get_page_bytes(page.id, page.content_hash, db, storage)
-            assert served.status_code == 200
-            assert served.media_type == "image/png"
-            assert served.headers["Cache-Control"] == "public, max-age=31536000, immutable"
+        served = await get_page_bytes(page_id, content_hash, storage)
+        assert served.status_code == 200
+        assert served.media_type == "image/png"
+        assert served.headers["Cache-Control"] == "public, max-age=31536000, immutable"
 
-            # The path is the cache key, so a stale hash must never be answered
-            # with the current bytes.
-            with pytest.raises(HTTPException) as mismatch:
-                await get_page_bytes(page.id, "0" * 64, db, storage)
-            assert mismatch.value.status_code == 404
+        # The path is the cache key, so a stale hash must never be answered
+        # with the current bytes.
+        with pytest.raises(HTTPException) as mismatch:
+            await get_page_bytes(page_id, "0" * 64, storage)
+        assert mismatch.value.status_code == 404
 
-            with pytest.raises(HTTPException) as unknown:
-                await get_page_bytes(page.id + 999, page.content_hash, db, storage)
-            assert unknown.value.status_code == 404
+        with pytest.raises(HTTPException) as unknown:
+            await get_page_bytes(page_id + 999, content_hash, storage)
+        assert unknown.value.status_code == 404
     finally:
         await engine.dispose()
 

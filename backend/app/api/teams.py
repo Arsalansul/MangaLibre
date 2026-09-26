@@ -27,7 +27,7 @@ import httpx
 
 from app.core.config import Settings, get_settings
 from app.core.team_auth import get_team_by_slug, require_team_member
-from app.database.session import get_db
+from app.database.session import get_db, release_connection
 from app.models.models import (
     LOCAL_TITLE_PREFIX,
     ChapterPage,
@@ -293,6 +293,10 @@ async def _store_team_image(
     if previous and previous != key:
         # After the commit: a replaced image nobody points at any more is worth
         # reclaiming, but not at the risk of deleting the one still in the row.
+        # The commit also hands the pooled connection back, so this one needs
+        # no `release_connection` -- true of every `storage.delete` in this
+        # file, and only because each sits after a commit. Move one above its
+        # commit and it starts holding a slot across the bucket.
         await storage.delete([previous])
     return _absolute_image_url(storage, getattr(team, f"{kind}_url")) or ""
 
@@ -545,6 +549,11 @@ async def create_team_title(
         ) from exc
 
     if payload.cover_url:
+        # Load-bearing that the commit above is the last thing to touch the
+        # database: `_mirror_cover` downloads somebody else's image and then
+        # uploads it, and a query added between here and there would hold a
+        # pooled connection for both. Pinned by a test rather than left to
+        # whoever edits this next.
         await _mirror_cover(db, storage, settings, title, payload.cover_url)
 
     return await _title_response(db, title.id)
@@ -572,6 +581,9 @@ async def upload_title_cover(
     data = await file.read()
     content_type, filename = _inspect_stored_image(data)
     key = title_cover_key(title.id, filename)
+    # Nothing is pending here, so this publishes nothing; it only ends the
+    # transaction the lookup above opened, before the bucket gets the bytes.
+    await release_connection(db)
     await storage.put(key, data, content_type)
     previous = _previous_cover_key(title)
     title.cover_image = _title_cover_url(storage, title.id, key, filename)
@@ -902,7 +914,9 @@ async def delete_release(
     await _refresh_local_chapter_counts(db, title)
     await db.commit()
     # Objects go after the rows: the other order can leave rows serving pages
-    # that no longer exist, which is worse than bytes nobody points at.
+    # that no longer exist, which is worse than bytes nobody points at. It also
+    # means no connection is held across the bucket, since the commit above
+    # gave it back.
     if keys:
         await storage.delete(keys)
     return None
@@ -974,6 +988,17 @@ async def add_release_pages(
             detail=f"В главе не может быть больше {settings.MAX_UPLOAD_PAGES} страниц",
         )
 
+    # Before the loop, not inside it: the puts are one per file and each is a
+    # round trip to the bucket, so this is the longest a route in this file
+    # holds a connection short of `upload_chapter`.
+    #
+    # The cost is that the window between reading the positions above and
+    # inserting at them below is now as long as the upload, so two appends to
+    # the same release can collide on (release_id, position) -- which is why
+    # the commit below answers 409 instead of dying. A SELECT takes no lock, so
+    # the collision was already possible; this only makes it likelier.
+    await release_connection(db)
+
     added: list[ChapterPage] = []
     position = len(existing)
     for upload in files:
@@ -1007,7 +1032,14 @@ async def add_release_pages(
 
     db.add_all(added)
     release.pages_count = len(existing) + len(added)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Страницы главы изменились, откройте её заново",
+        ) from exc
     return _pages_response(existing + added, storage)
 
 

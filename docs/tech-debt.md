@@ -19,20 +19,44 @@ of the site the failure takes with it, times how ordinary the conditions are
 that trigger it. Where the fix is cheap enough that the ranking is the wrong
 reason to skip it, the entry says so.
 
-### 1. Authenticated writes hold the DB session across object storage I/O
+### 1. `upload_chapter` holds its transaction across every page it stores
 
-A Tier 4 write keeps its session open while `storage.put` / `storage.delete`
-talks to the bucket, so a slow bucket occupies a connection from a small pool.
-Sites: `teams.py:312`, `:322`, `:472`, `:558`, `:893`, `:964`, `:1040`, and
-`uploads.py:48`.
+Most of this entry is fixed, and most of what it used to say was wrong. Both
+halves are worth keeping, because the wrong half is the intuition anyone
+reading these routes arrives with.
 
-First because this is the shape that has already taken the site down once. The
-release pages route held a pooled connection across an outbound scrape; thirty
-readers on a source that had stopped answering emptied the request pool, and
-everyone behind them got a pool timeout rendered as a 500. Nothing about that
-was specific to scraping -- any slow thing on the far side of a held session
-does it, and a bucket is a slow thing. The fix is the same one that route got:
-read, close, then go out to the network.
+The mechanism, measured on the site's own engine rather than reasoned about: a
+session does not hold a pooled connection because it is open. It holds one from
+its first query until the transaction ends, and checks another out on the next
+query. The lever is the transaction boundary, not the session object.
+
+That retires most of the sites this entry used to list. All four
+`storage.delete` calls in `teams.py` already sit immediately after a commit and
+hold nothing; the cover mirror in `create_team_title` is safe too, but only
+because the commit above it happens to be the last thing that touches the
+database -- an accident, so it now has a test. What the entry missed instead was `require_team_member`:
+every route in the file sits behind it, it takes `Depends(get_db)` and runs two
+queries, and FastAPI hands the route that same session -- so a connection was
+already checked out before any handler's first line, however careful the handler
+was. `core/team_auth.py` now ends that transaction before the route body runs,
+which is what made the rest of the file's uploads connection-free.
+
+What is left is `teams.py:837`. `ingest_chapter_archive` writes every page of
+the archive to the bucket with a flushed release and its rows pending: the
+longest hold in the file, one transaction across N round trips, and the one
+place `release_connection` must not be used, because committing there would
+publish a half-built chapter. The fix is to store the bytes before the
+transaction exists -- split `ingest_chapter_archive` into a phase that writes
+files and a phase that writes rows, and key the objects on the `uuid4().hex`
+the route already generates at `:822` rather than on `release.id`. Existing
+rows keep their `storage_key`, so there is no migration.
+
+Still first because this is the shape that has already taken the site down
+once. The release pages route held a pooled connection across an outbound
+scrape; thirty readers on a source that had stopped answering emptied the
+request pool, and everyone behind them got a pool timeout rendered as a 500.
+Nothing about that was specific to scraping -- any slow thing on the far side
+of a held transaction does it, and a bucket is a slow thing.
 
 ### 2. `teams.py:750` selects and then inserts
 

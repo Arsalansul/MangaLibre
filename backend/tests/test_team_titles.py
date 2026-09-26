@@ -337,6 +337,44 @@ async def test_the_cover_is_mirrored_rather_than_hotlinked(monkeypatch, tmp_path
 
 
 @pytest.mark.asyncio
+async def test_the_cover_mirror_runs_after_the_title_is_committed(monkeypatch, tmp_path):
+    """Connection-free by accident, so pinned rather than trusted.
+
+    `create_team_title` commits and only then mirrors the cover -- which
+    downloads somebody else's image and uploads it to our own storage. A
+    session holds its pooled connection from its first query until the
+    transaction ends, so the commit is what keeps that whole round trip off the
+    pool. Nothing in the code says it has to stay last: a query added between
+    the commit and the mirror would hold a slot across both halves, and no
+    other test in this suite would notice.
+
+    See `tests/test_connection_lifetime.py` for the rest of this argument.
+    """
+    monkeypatch.setattr(teams_api, "_catalogue", lambda settings: _catalogue(_answers))
+    engine, factory = await _factory()
+    try:
+        async with factory() as db:
+            in_transaction = []
+
+            class _Watching(LocalDiskStorage):
+                async def put(self, key, data, content_type):
+                    in_transaction.append(db.in_transaction())
+                    await super().put(key, data, content_type)
+
+            storage = _Watching(tmp_path, public_origin="https://example.org")
+            team = await _team(db)
+
+            await create_team_title(
+                _draft(cover_url=f"{BASE}/system/mangas/original/4088.jpg"),
+                team, db, storage, Settings(SECRET_KEY="test-only"),
+            )
+
+            assert in_transaction == [False]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_a_cover_from_anywhere_but_the_catalogue_is_ignored(monkeypatch, tmp_path):
     monkeypatch.setattr(teams_api, "_catalogue", lambda settings: _catalogue(_answers))
     engine, factory = await _factory()
