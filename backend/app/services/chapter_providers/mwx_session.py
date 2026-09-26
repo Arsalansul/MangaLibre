@@ -28,6 +28,13 @@ Three pieces, and each of them is load-bearing:
   mapping, immediately, for as long as the process runs -- thirty attempts a
   pass, which is indistinguishable from credential stuffing.
 
+Every acquisition of the lock is bounded by the caller's deadline, because
+every caller is a worker thread holding one of its source's two html slots --
+see `MwxEngine.deadline`. Three of the four degrade rather than fail, and each
+degrade costs nothing or one extra sign-in; `sign_in` is the one that cannot,
+and it raises `SourceDeadlineExceeded`. Never `SourceLoginRefused`: that arms
+an hour-long cooldown, and a slow neighbour is not a wrong password.
+
 Cookies and three scalars are all this may ever hold. Response bodies stay on
 the engine and die with it: moving `title_html` here to "save a request" would
 make it a cache of somebody else's page, across readers, which is the one thing
@@ -39,10 +46,13 @@ from __future__ import annotations
 import copy
 import threading
 import time
+from contextlib import contextmanager
 from http.cookiejar import CookieJar
 from typing import Callable
 
-from app.services.source_failures import SourceFailure, SourceLoginRefused, classify
+from app.services.source_failures import (
+    SourceDeadlineExceeded, SourceFailure, SourceLoginRefused, classify,
+)
 
 # Long enough to outlive the canary. `sources_dropped` has to name the source on
 # two consecutive sweep passes before Telegram says anything, which is forty
@@ -74,13 +84,42 @@ class MwxSession:
         self._minted = 0.0
         self._refused_until = 0.0
 
-    def adopt(self) -> tuple[int, CookieJar]:
+    @contextmanager
+    def _held(self, deadline: float | None):
+        """The lock, or nothing, when the caller's budget runs out first.
+
+        `perform` is two HTTP requests long and runs under this lock, so a
+        waiter can be stuck here for a minute. Every caller is a worker thread
+        holding one of its source's two html slots, and a thread that blocks
+        past its deadline goes on holding that slot while doing nothing --
+        which is the whole thing the deadline exists to stop. `deadline` is a
+        `time.monotonic()` stamp; None blocks forever, as before.
+        """
+        timeout = -1 if deadline is None else max(0.0, deadline - time.monotonic())
+        # -1 is "block", and 0.0 is a legal non-blocking poll, so the clamp is
+        # never an accidental infinite wait.
+        if not self._lock.acquire(timeout=timeout):
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            self._lock.release()
+
+    def adopt(self, *, deadline: float | None = None) -> tuple[int, CookieJar]:
         """A private jar seeded with whoever signed in last."""
-        with self._lock:
+        with self._held(deadline) as mine:
+            if not mine:
+                # Generation zero and an empty jar costs nothing: the engine
+                # goes on to call sign_in(0, ...), which sees the newer
+                # generation and hands back the winner's cookies without
+                # performing a login of its own.
+                return 0, CookieJar()
             return self._generation, self._fill(CookieJar())
 
     def sign_in(
-        self, seen: int, perform: Callable[[], None], jar: CookieJar
+        self, seen: int, perform: Callable[[], None], jar: CookieJar,
+        *, deadline: float | None = None,
     ) -> int:
         """Sign in unless somebody already has, and report the generation.
 
@@ -88,7 +127,20 @@ class MwxSession:
         `jar`, so this class never learns what a login looks like. It raises
         `SourceLoginRefused` when the site said no.
         """
-        with self._lock:
+        with self._held(deadline) as mine:
+            if not mine:
+                # Emphatically not SourceLoginRefused: that arms the hour, and
+                # taking a source dark because another thread was slow to
+                # finish its own login is the opposite of what it is for.
+                raise SourceDeadlineExceeded(
+                    "sign-in lock was still held when the budget ran out"
+                )
+            if deadline is not None and time.monotonic() >= deadline:
+                # Checked after the acquire as well as before it: waiting out
+                # the budget on the lock must not then buy a fresh two-request
+                # login that runs past it. Ahead of the generation fast path
+                # below so there is one rule here and not two.
+                raise SourceDeadlineExceeded("no budget left to sign in")
             if self._generation > seen:
                 # Somebody signed in while this caller was waiting for the
                 # lock. Taking their cookies is the whole point of the
@@ -122,7 +174,7 @@ class MwxSession:
             self._cookies = self._snapshot(jar)
             return self._generation
 
-    def remember(self, generation: int, jar) -> None:
+    def remember(self, generation: int, jar, *, deadline: float | None = None) -> None:
         """Keep the jar an operation ended with, if it is still the current one.
 
         Laravel pushes the session's expiry forward on every response, so the
@@ -132,16 +184,23 @@ class MwxSession:
         """
         if generation <= 0:
             return
-        with self._lock:
-            if generation != self._generation:
+        with self._held(deadline) as mine:
+            # Dropped rather than waited for: it is a refreshed expiry on an
+            # identity that stays valid without it. This runs from close(), in
+            # the `finally` of every operation, so blocking here would hold the
+            # slot past the deadline that had just fired.
+            if not mine or generation != self._generation:
                 return
             cookies = self._snapshot(jar)
             if cookies:
                 self._cookies = cookies
 
-    def minted_within(self, seconds: float) -> bool:
-        with self._lock:
-            return self._generation > 0 and time.monotonic() - self._minted < seconds
+    def minted_within(self, seconds: float, *, deadline: float | None = None) -> bool:
+        with self._held(deadline) as mine:
+            # False rather than waited for: it costs at most one renewal
+            # sign-in, and that sign-in is bounded by the same deadline.
+            return (mine and self._generation > 0
+                    and time.monotonic() - self._minted < seconds)
 
     @staticmethod
     def _snapshot(jar) -> tuple:

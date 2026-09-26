@@ -26,14 +26,34 @@ from app.services.mwx_transport import (
     HostAllowList, SourceImageClient, fetch_public, fetch_public_async, normalize_public_url,
     source_headers,
 )
-from app.services.source_failures import SourceLoginRefused
+from app.services.source_failures import (
+    SourceDeadlineExceeded, SourceLoginRefused,
+)
 from app.vendor.mwx.engine import Engine, ParserError, load_source
 
 logger = logging.getLogger(__name__)
 
 PARSER_DIR = Path(__file__).resolve().parents[2] / "vendor" / "mwx" / "parsers"
 MANIFEST = PARSER_DIR.parent / "sources.json"
+# How long a caller waits for one operation. A different quantity from the
+# thread's own budget below, and deliberately related to chapter_refresh's
+# SOURCE_REFRESH_TIMEOUT_SECONDS = 90, which sits above it so the source's own
+# timeout wins the race and names the source that failed.
 MWX_OPERATION_TIMEOUT_SECONDS = 60
+# How long a worker thread may hold one of a source's two html slots. A thread
+# cannot be cancelled, so without this the slot is held for as long as the
+# source's own socket timeouts allow: a unicomics chapter is up to five hundred
+# sequential page fetches, which is hours, and two of those take the source to
+# zero capacity for every reader and every sweep pass meanwhile.
+#
+# Above every caller's own bound -- 60s here, 90s in mwx_catalog, 12s for a
+# reader's pages -- so nothing a caller would have waited for is truncated.
+# Below that, a walk that would have landed is thrown away instead.
+MWX_WALK_BUDGET_SECONDS = 90
+# Search and rating issue exactly one fetch each, so nothing legitimate there
+# costs the walk budget, and a hung one must not rent half a source's html
+# capacity long after the searcher gave up at twelve seconds.
+MWX_SINGLE_FETCH_BUDGET_SECONDS = 45
 VOLUME_LOCAL_CHAPTER_SOURCES = frozenset({
     "mangabuff", "mangahere", "mangakatana", "mangatown", "yaoipoisk",
 })
@@ -176,7 +196,8 @@ def chapter_number(item: dict, *, single: bool = False, parser: str | None = Non
 
 class MwxEngine(Engine):
     def __init__(self, parser: str, *, hosts: frozenset[str] | None, timeout=20,
-                 session: MwxSession | None = None):
+                 session: MwxSession | None = None,
+                 deadline: float | None = None, clock=time.monotonic):
         super().__init__(load_source(parser, PARSER_DIR), timeout=timeout,
                          max_iterator_pages=100, allow_sensitive_headers=False)
         self.parser = parser
@@ -186,7 +207,18 @@ class MwxEngine(Engine):
         # outside MwxChapterProvider gets and exactly today's behaviour: one
         # sign-in per engine, discarded with it.
         self.session = session or MwxSession()
-        self._generation, jar = self.session.adopt()
+        # A `time.monotonic()` stamp after which this engine starts nothing
+        # new. None means unbounded, which is what a script or a test building
+        # an engine directly gets -- today's behaviour unchanged. The clock is
+        # injectable so a test can prove a walk stops without sleeping through
+        # one -- it has to share time.monotonic()'s origin, because the clamp
+        # inside fetch_public reads the same stamp against the real clock.
+        # Stamped by the caller *inside* the thread: run_blocking waits
+        # for the slot before the thread starts, and a budget already spent on
+        # that queue would truncate work that had not begun.
+        self.deadline = deadline
+        self._clock = clock
+        self._generation, jar = self.session.adopt(deadline=deadline)
         # Already signed in if somebody else did it: a fresh engine that starts
         # out believing itself anonymous would sign in again, which is the
         # whole defect.
@@ -210,7 +242,8 @@ class MwxEngine(Engine):
         # already won -- in which case it hands back cookies and asks for no
         # requests at all.
         self._generation = self.session.sign_in(
-            self._generation, self._perform_mangabuff_login, self.client.cookies.jar
+            self._generation, self._perform_mangabuff_login,
+            self.client.cookies.jar, deadline=self.deadline,
         )
         self._mangabuff_authenticated = True
 
@@ -251,6 +284,7 @@ class MwxEngine(Engine):
         logger.info("Signed in to %s", self.parser)
 
     def fetch(self, url, section=None):
+        self._check_deadline()
         if self._needs_sign_in(url):
             self._authenticate_mangabuff()
         text, final = self._fetch_once(url, section)
@@ -264,6 +298,23 @@ class MwxEngine(Engine):
             text, final = self._fetch_once(url, section)
         self._keep_page(text, final)
         return text, final
+
+    def _check_deadline(self) -> None:
+        """Checked before each request, which is where a walk can still stop.
+
+        The number of requests is the term that runs away -- five hundred
+        pages of a unicomics chapter, a hundred pages of a chapter-list
+        iterator -- and every one of them arrives here first, because the four
+        recipe walks in the vendored engine reach the network only through
+        `fetch`. What a single request then does is bounded further down, by
+        the per-hop clamp in `fetch_public`.
+        """
+        if self.deadline is not None and self._clock() >= self.deadline:
+            # Names the parser and nothing else: source_sweep records the text
+            # of a failure and the alert bot forwards it.
+            raise SourceDeadlineExceeded(
+                f"{self.parser}: source walk ran past its time budget"
+            )
 
     def _needs_sign_in(self, url) -> bool:
         return bool(self.parser == "mangabuff" and re.fullmatch(
@@ -280,7 +331,8 @@ class MwxEngine(Engine):
         """
         if not self._mangabuff_authenticated or not self._needs_sign_in(url):
             return False
-        if self.session.minted_within(SESSION_TRUST_SECONDS):
+        if self.session.minted_within(SESSION_TRUST_SECONDS,
+                                      deadline=self.deadline):
             # Signed in seconds ago, so the list really is empty. Without this
             # floor a genuinely chapterless title buys a sign-in every refresh.
             return False
@@ -311,7 +363,8 @@ class MwxEngine(Engine):
             if self.parser == "mangahere":
                 headers["cookie"] = "isAdult=1"
             data, final, _ = fetch_public(self.client, url, hosts=self.hosts,
-                                         headers=headers, visited=self.visited)
+                                         headers=headers, visited=self.visited,
+                                         deadline=self.deadline)
         except httpx.HTTPStatusError as exc:
             if (self.parser == "manga-shi" and exc.response.status_code == 404
                     and "/chapters/" in url and re.search(r"[?&]page=(?:[2-9]|[1-9][0-9]+)(?:&|$)", url)):
@@ -429,7 +482,11 @@ class MwxEngine(Engine):
     def close(self):
         # The jar this engine ends with is worth more than the one it started
         # with: the site pushes the session's expiry forward on every response.
-        self.session.remember(self._generation, self.client.cookies.jar)
+        # With the deadline, so an operation that has already run out of time
+        # drops the refreshed expiry instead of waiting for the lock: this runs
+        # in the `finally` of every entry point, still holding the slot.
+        self.session.remember(self._generation, self.client.cookies.jar,
+                              deadline=self.deadline)
         self.client.close()
 
 
@@ -496,9 +553,18 @@ class MwxChapterProvider:
             self._config = load_source(self.parser, PARSER_DIR).data
         return self._config
 
+    def _engine(self, *, budget: float) -> MwxEngine:
+        """Every entry point below runs in a thread, so every one gets a budget.
+
+        Built here rather than four times over: the fifth entry point is the
+        one that would forget, and an engine without a deadline is exactly the
+        thread that holds a source's slot for hours.
+        """
+        return MwxEngine(self.parser, hosts=self.html_hosts, session=self.session,
+                         deadline=time.monotonic() + budget)
+
     def _run(self, operation, url, **kwargs):
-        engine = MwxEngine(self.parser, hosts=self.html_hosts,
-                           session=self.session)
+        engine = self._engine(budget=MWX_WALK_BUDGET_SECONDS)
         try:
             return getattr(engine, operation)(normalize_public_url(url, self.html_hosts), **kwargs)
         finally:
@@ -527,8 +593,7 @@ class MwxChapterProvider:
         )
 
     def _rating(self, url):
-        engine = MwxEngine(self.parser, hosts=self.html_hosts,
-                           session=self.session)
+        engine = self._engine(budget=MWX_SINGLE_FETCH_BUDGET_SECONDS)
         try:
             section = engine.source.data.get("manga_complete")
             if isinstance(section, list):
@@ -547,8 +612,7 @@ class MwxChapterProvider:
         )
 
     def _catalog(self, max_pages, start_page):
-        engine = MwxEngine(self.parser, hosts=self.html_hosts,
-                           session=self.session)
+        engine = self._engine(budget=MWX_WALK_BUDGET_SECONDS)
         try:
             return engine.catalog(max_pages=max_pages, start_page=start_page)
         finally:
@@ -581,8 +645,7 @@ class MwxChapterProvider:
         ) for item in rows)
 
     def _search(self, query):
-        engine = MwxEngine(self.parser, hosts=self.html_hosts,
-                           session=self.session)
+        engine = self._engine(budget=MWX_SINGLE_FETCH_BUDGET_SECONDS)
         try:
             return engine.search(query)
         finally:

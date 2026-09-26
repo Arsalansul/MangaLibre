@@ -5,6 +5,7 @@ import asyncio
 import ipaddress
 import re
 import socket
+import time
 from dataclasses import dataclass
 from io import BytesIO
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -15,6 +16,8 @@ import httpx
 # serves nothing else -- reaches verify() below and leaves as a 502.
 import pillow_avif  # noqa: F401
 from PIL import Image
+
+from app.services.source_failures import SourceDeadlineExceeded
 
 IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"}
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
@@ -146,14 +149,36 @@ def _validated_body(data: bytearray, url: str, media_type: str, *, image: bool):
 
 
 def fetch_public(client: httpx.Client, url: str, *, hosts: frozenset[str] | HostAllowList | None,
-                 headers: dict, image: bool = False, visited: set[str] | None = None):
+                 headers: dict, image: bool = False, visited: set[str] | None = None,
+                 deadline: float | None = None):
+    """`deadline` is a `time.monotonic()` stamp; None means unbounded, as before.
+
+    Only the blocking twin takes one. This is the call that runs on a worker
+    thread holding a source's html slot, and a caller checking its budget
+    between fetches still waits out whatever this call has already started:
+    five redirect hops, each with its own connect and read timeout. The image
+    path below has no walk and no thread to bound, so it keeps the shape it
+    had -- the one place the two deliberately differ, and it touches none of
+    the host, redirect, size or format decisions that the shared helpers make.
+    """
     limit = MAX_IMAGE_BYTES if image else 5 * 1024 * 1024
     for _ in range(5):
+        timeout = httpx.USE_CLIENT_DEFAULT
+        if deadline is not None:
+            # Per hop, not once per call: five hops sharing one reading of the
+            # clock would be five times the budget. This bounds each phase of
+            # a hop, not their sum -- HTTPTransport(retries=2) re-attempts a
+            # failed connection, and the resolver call below has no timeout at
+            # any layer -- so it shortens the tail rather than removing it.
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SourceDeadlineExceeded("source walk ran out of time")
+            timeout = httpx.Timeout(remaining)
         url = normalize_public_url(url, hosts)
         check_public_dns(url)
         if visited is not None:
             visited.add(urlsplit(url).hostname)
-        with client.stream("GET", url, headers=headers) as response:
+        with client.stream("GET", url, headers=headers, timeout=timeout) as response:
             if response.is_redirect:
                 url = urljoin(url, response.headers["location"])
                 continue

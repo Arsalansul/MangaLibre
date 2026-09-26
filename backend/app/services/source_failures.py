@@ -62,6 +62,21 @@ class SourceLoginRefused(Exception):
     """
 
 
+class SourceDeadlineExceeded(Exception):
+    """A worker thread ran out of the time it was allowed to hold a slot.
+
+    A thread cannot be cancelled, so a walk that keeps starting requests holds
+    one of its source's two html slots until its own socket timeouts run out --
+    hours, for a chapter with five hundred pages. Stopping it is the only way
+    the slot comes back.
+
+    Deliberately neither a `ParserError` nor a `SourceLoginRefused`. The first
+    reads as MALFORMED below, and `MwxSession` arms an hour-long cooldown on
+    any verdict that is neither None nor UNAVAILABLE, so a source that was
+    merely slow would go dark; the second arms that cooldown directly.
+    """
+
+
 # Answered, but not with the page: the row is wrong, not the site.
 MISSING_STATUSES = frozenset({404, 410})
 # "Not now" rather than "not ever". Retrying is the documented response to all
@@ -89,11 +104,11 @@ def classify(exc: BaseException) -> SourceFailure | None:
     into its own exception and the cause is the only thing left that says
     whether the site answered at all.
     """
-    if isinstance(exc, SourceLoginRefused):
+    if isinstance(exc, (SourceLoginRefused, SourceDeadlineExceeded)):
         # Nothing about the drawn mapping: the site never got as far as being
-        # asked for it. Reported as UNAVAILABLE rather than earning a sixth
-        # verdict because every caller would treat a sixth one identically,
-        # and an unread distinction is one that drifts.
+        # asked for it, or we stopped asking. Reported as UNAVAILABLE rather
+        # than earning a sixth verdict because every caller would treat a
+        # sixth one identically, and an unread distinction is one that drifts.
         return SourceFailure.UNAVAILABLE
     if isinstance(exc, LookupError):
         return SourceFailure.GONE

@@ -447,7 +447,8 @@ def _install_mangabuff(monkeypatch):
         httpx, "HTTPTransport", lambda **kwargs: httpx.MockTransport(site.handle)
     )
 
-    def fetch(client, url, *, hosts=None, headers=None, image=False, visited=None):
+    def fetch(client, url, *, hosts=None, headers=None, image=False,
+              visited=None, deadline=None):
         # Stands in for fetch_public, whose DNS check no fixture host survives.
         # It goes through the same client, so the cookie is really exercised.
         response = client.get(url, headers=headers or {})
