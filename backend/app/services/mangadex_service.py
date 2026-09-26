@@ -10,6 +10,7 @@ import httpx
 from redis import asyncio as aioredis
 
 from app.core.config import get_settings
+from app.services.single_flight import SingleFlight
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -40,10 +41,8 @@ class MangaDexService:
         # twenty image requests arrive together and each resolves the node
         # itself, so a cold entry -- or a Redis blip, which reads as a miss
         # here -- used to buy a lookup per request where one answers them all.
-        # An instance attribute, not a module one: the tests build their own
-        # service per case, and a shared dict would carry a task from one
-        # test's event loop into the next.
-        self._at_home_inflight: Dict[str, "asyncio.Task[Dict[str, Any]]"] = {}
+        # On the instance for the reason single_flight.py gives.
+        self._at_home: SingleFlight[Dict[str, Any]] = SingleFlight()
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._http_client is None:
@@ -397,18 +396,9 @@ class MangaDexService:
         if cached is not None:
             return cached
 
-        task = self._at_home_inflight.get(chapter_id)
-        if task is None:
-            task = asyncio.ensure_future(self._fetch_at_home(chapter_id, cache_key))
-            # Both registered before the first await, so there is no window in
-            # which the task is finished and nothing removes its entry.
-            self._at_home_inflight[chapter_id] = task
-            task.add_done_callback(self._at_home_finished(chapter_id))
-        # Shielded rather than awaited directly: awaiting a task hands the
-        # waiter's cancellation to it, so one reader closing a tab would cancel
-        # the lookup every other image request of that chapter is waiting on.
-        # The same separation `run_blocking` makes for a thread it cannot stop.
-        return await asyncio.shield(task)
+        return await self._at_home.run(
+            cache_key, lambda: self._fetch_at_home(chapter_id, cache_key)
+        )
 
     async def _fetch_at_home(self, chapter_id: str, cache_key: str) -> Dict[str, Any]:
         data = await self._request_json(f"/at-home/server/{chapter_id}")
@@ -416,22 +406,6 @@ class MangaDexService:
             cache_key, json.dumps(data), ttl=min(self.cache_ttl, AT_HOME_CACHE_TTL)
         )
         return data
-
-    def _at_home_finished(self, chapter_id: str):
-        """Drop the entry, so nothing in this dict outlives its own lookup."""
-
-        def finished(task: "asyncio.Task[Dict[str, Any]]") -> None:
-            if self._at_home_inflight.get(chapter_id) is task:
-                del self._at_home_inflight[chapter_id]
-            if not task.cancelled() and task.exception() is not None:
-                # Retrieved here as well as by the waiters, so a failure whose
-                # waiters had all left is never reported by the loop as an
-                # error with no request behind it.
-                logger.debug(
-                    "At-Home lookup for %s failed: %r", chapter_id, task.exception()
-                )
-
-        return finished
 
     async def close(self):
         if self._http_client:

@@ -279,13 +279,13 @@ async def test_no_lookup_outlives_its_entry_in_the_dict():
     service._request_json = AsyncMock(return_value=AT_HOME)
     assert await service.get_chapter_pages("ch") == AT_HOME
     await asyncio.sleep(0)
-    assert service._at_home_inflight == {}
+    assert len(service._at_home) == 0
 
     service._request_json = AsyncMock(side_effect=httpx.ConnectTimeout("gone"))
     with pytest.raises(httpx.ConnectTimeout):
         await service.get_chapter_pages("ch")
     await asyncio.sleep(0)
-    assert service._at_home_inflight == {}
+    assert len(service._at_home) == 0
 
 
 @pytest.mark.asyncio
@@ -297,7 +297,7 @@ async def test_a_cached_node_never_starts_a_lookup():
     service._request_json = AsyncMock(side_effect=AssertionError("asked At-Home"))
 
     assert await service.get_chapter_pages("ch") == AT_HOME
-    assert service._at_home_inflight == {}
+    assert len(service._at_home) == 0
 
 
 @pytest.mark.asyncio
