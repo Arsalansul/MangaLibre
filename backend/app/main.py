@@ -27,6 +27,7 @@ from app.services.redis_lock import redis_lock_manager
 from app.services.mwx_catalog import discover_mwx_catalog, enrich_mwx_metadata
 from app.services.source_feeds import walk_source_feeds
 from app.services.source_sweep import sweep_sources
+from app.services.rating_seed import seed_ratings
 from app.services.title_index import reconcile_name_keys
 
 settings = get_settings()
@@ -120,6 +121,57 @@ NAME_KEY_DRAIN_BUDGET = 20000
 # the only thing here that takes minutes, and it is why this number must not be
 # "optimised" down to match the ordinary tick.
 NAME_KEY_DRAIN_JOB_TIMEOUT_SECONDS = 10 * 60
+
+# Giving a newly discovered title the rating its sources already have.
+#
+# `rating_seed` is the starting weight of the public rating rather than
+# decoration: `rebuild_title_rating` weighs local votes against it and its
+# count. An unseeded title reads 0.0 for ever until somebody votes, and until
+# now the only thing that seeded one was `app/scripts/seed_ratings.py` run by
+# hand -- once, across the whole catalogue, after which nothing checked
+# anything again.
+#
+# Ten minutes, and not for urgency. Every path that creates a Title writes its
+# first SourceTitleMapping in the same transaction -- `mwx_catalog`,
+# `sync_service`, the explicit imports -- so this queue never holds a title
+# whose sources have not arrived yet, and no interval here can be "too early".
+# What the interval buys is only that a title imported by the metadata pass is
+# seeded within two of its ticks.
+RATING_SEED_INTERVAL_MINUTES = 10
+# Titles per tick, and a politeness budget rather than a throughput target.
+# Unlike the name key drain above, every title here is an HTTP request to a
+# third party through the same two-slot `html_slots` semaphore that readers
+# queue on. Forty titles at the importer's half-second pacing is around eighty
+# seconds of one of those slots per ten minutes -- a duty cycle no reader can
+# feel -- and 240 titles an hour, above the rate the catalogue passes create
+# titles at in the steady state.
+#
+# Not sized for a backfill: 166000 titles at this rate is a month. The script
+# is what a backfill is for, and it takes the lock below, so the two can never
+# run at once.
+RATING_SEED_BUDGET = 40
+# Half the interval, the same relation the feed and the sweep have to theirs.
+# Under `max_instances=1` a tick that overruns its interval is not queued but
+# dropped, which is why the margin is on this side of the interval.
+#
+# The headroom is for one title rather than forty: `run_blocking` gives an MWX
+# source sixty seconds, and a title mapped to several hanging rating sources
+# can spend minutes on its own. Reaching this deadline costs nothing --
+# `process_next` commits each title separately, so every title already seeded
+# keeps its stamp and the next tick resumes behind it. That is the one way
+# this pass is cheaper to interrupt than the sweep.
+RATING_SEED_JOB_TIMEOUT_SECONDS = 5 * 60
+# Nine minutes, into the gap between the heartbeat at +6 and the sweep at +12.
+# At ten-minute steps this never shares a minute with the three five-minute
+# passes -- 9, 19, 29 against 1/6/11 and 3/8/13 -- which is what matters,
+# because the metadata pass and the drain are the ones that also ask sources.
+#
+# It does coincide with the memory check at :19 and :49, and that is accepted
+# rather than overlooked: with three fifteen-minute passes already placed,
+# no ten-minute offset avoids all of them. The memory check is the cheapest
+# one to land on -- it takes no lock and opens no session, which
+# `test_the_memory_check_takes_no_lock_and_opens_no_session` holds it to.
+RATING_SEED_FIRST_RUN_MINUTES = 9
 
 # Watching for chapters that retired and were not replaced.
 #
@@ -354,6 +406,57 @@ async def drain_name_keys_job() -> None:
             "Name key drain database connection failed; "
             "the background pool was reset for the next run"
         )
+
+
+async def seed_title_ratings_job() -> None:
+    """Give a newly discovered title the rating its sources already have.
+
+    Locked under the same name `app/scripts/seed_ratings.py` takes, and that
+    is the whole reason the lock is here. `process_next` selects `FOR UPDATE
+    SKIP LOCKED`, so two runners could never work the same title, and one
+    process under `max_instances=1` cannot overlap itself. What a second
+    runner would double is the request rate at the sources -- and the second
+    runner this deployment actually has is an operator running the backfill by
+    hand. Sharing the name is what makes the two exclusive: the script raises
+    SystemExit when it cannot take it, and this stands down.
+
+    The one departure from the passes above is the canary on a tick that stood
+    down. A backfill holds that lock for the better part of a day, and a pass
+    that wrote no row for that long would have `heartbeat.check` withhold the
+    ping and page the operator for work the operator started. `record_pass`
+    means "this job reached its end", and a tick that yielded to the script
+    did.
+    """
+    async with redis_lock_manager.lock("rating-seed-import", ttl=300) as acquired:
+        if not acquired:
+            async with background_session() as db:
+                await canaries.record_pass(
+                    db, "rating_seed_import", {"skipped": True}
+                )
+            return
+        try:
+            async with asyncio.timeout(RATING_SEED_JOB_TIMEOUT_SECONDS):
+                async with background_session() as db:
+                    report = await seed_ratings(db, budget=RATING_SEED_BUDGET)
+                    # The only place the shape of a pass is visible: a tick
+                    # that checked forty titles and seeded none is a source
+                    # that stopped answering, and from anywhere else it looks
+                    # exactly like a catalogue with nothing left to do.
+                    logger.info("Rating seed pass finished: %s", report)
+                    await canaries.record_pass(db, "rating_seed_import", report)
+        except TimeoutError:
+            await background_engine.dispose()
+            logger.warning(
+                "Rating seed pass reached its %s-second deadline; the titles "
+                "it did reach keep their stamps",
+                RATING_SEED_JOB_TIMEOUT_SECONDS,
+            )
+        except SQLAlchemyError:
+            await background_engine.dispose()
+            logger.exception(
+                "Rating seed database connection failed; "
+                "the background pool was reset for the next run"
+            )
 
 
 async def check_process_memory_job() -> None:
@@ -597,7 +700,7 @@ def report_job_trouble(event) -> None:
 
 
 def register_background_jobs(scheduler, *, now=None) -> None:
-    """Put the nine recurring jobs on the scheduler.
+    """Put the ten recurring jobs on the scheduler.
 
     A function rather than a stretch of `lifespan`, because this is the only
     statement of what this deployment does on its own, and while it lived
@@ -653,6 +756,13 @@ def register_background_jobs(scheduler, *, now=None) -> None:
         minutes=ORPHAN_CHECK_INTERVAL_MINUTES,
         id="orphaned_release_check",
         next_run_time=now + timedelta(minutes=ORPHAN_CHECK_FIRST_RUN_MINUTES),
+    )
+    scheduler.add_job(
+        seed_title_ratings_job,
+        "interval",
+        minutes=RATING_SEED_INTERVAL_MINUTES,
+        id="rating_seed_import",
+        next_run_time=now + timedelta(minutes=RATING_SEED_FIRST_RUN_MINUTES),
     )
     scheduler.add_job(
         check_process_memory_job,

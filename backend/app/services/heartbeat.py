@@ -61,7 +61,7 @@ logger = logging.getLogger(__name__)
 #
 # Kept in step with the scheduler by a test rather than by a shared data
 # structure: `test_background_jobs` asserts that the registered interval jobs,
-# less the three that write no row, are exactly this tuple. A seventh pass
+# less the three that write no row, are exactly this tuple. An eighth pass
 # added without an expectation fails there, and so does a renamed job.
 WATCHED_PASSES = (
     "mwx_catalog_sync",
@@ -70,18 +70,26 @@ WATCHED_PASSES = (
     "name_key_drain",
     "source_chapter_sweep",
     "orphaned_release_check",
+    "rating_seed_import",
 )
 
 # How long one pass may say nothing before the ping is withheld.
 #
-# One number for all six rather than a mapping, because the arithmetic makes a
-# mapping six copies of one value. The largest legitimate silence per pass is
-# one interval plus one deadline -- `record_pass` is called *inside* the
+# One number for all seven rather than a mapping, because the arithmetic makes
+# a mapping seven copies of one value. The largest legitimate silence per pass
+# is one interval plus one deadline -- `record_pass` is called *inside* the
 # `asyncio.timeout` block, so a pass that reaches its deadline writes no row at
 # all -- and that comes to: catalogue 15 + 25 = 40 minutes, metadata 5 + 25 =
-# 30, feed 20 + 10 = 30, sweep 20 + 10 = 30, drain 5 + 10 = 15, orphan check
-# 15 + a fraction. Any tolerance that does not page for weather is therefore at
-# least 40, which is at or above twice every interval in this deployment.
+# 30, feed 20 + 10 = 30, sweep 20 + 10 = 30, drain 5 + 10 = 15, rating seed
+# 10 + 5 = 15, orphan check 15 + a fraction. Any tolerance that does not page
+# for weather is therefore at least 40, which is at or above twice every
+# interval in this deployment.
+#
+# The rating seed pass is the one that can be silent for a reason none of this
+# arithmetic covers: an operator running `app/scripts/seed_ratings.py` holds
+# its lock for hours. That is why its job records a pass when it stands down
+# rather than returning like the others -- the silence would otherwise page
+# somebody for work they started themselves.
 #
 # Below 40 this withholds on a slow catalogue source, which is a page for
 # weather, and a switch that pages for weather is a switch somebody turns off.

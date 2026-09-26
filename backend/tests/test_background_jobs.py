@@ -81,6 +81,7 @@ def test_every_recurring_pass_is_registered():
         "name_key_drain",
         "source_chapter_sweep",
         "orphaned_release_check",
+        "rating_seed_import",
         "process_memory_check",
         "heartbeat",
         "daily_digest",
@@ -99,6 +100,7 @@ def test_each_pass_repeats_at_its_own_interval():
     assert jobs["source_chapter_sweep"]["minutes"] == main.SWEEP_INTERVAL_MINUTES
     assert (jobs["orphaned_release_check"]["minutes"]
             == main.ORPHAN_CHECK_INTERVAL_MINUTES)
+    assert jobs["rating_seed_import"]["minutes"] == main.RATING_SEED_INTERVAL_MINUTES
     assert (jobs["process_memory_check"]["minutes"]
             == main.MEMORY_CHECK_INTERVAL_MINUTES)
     assert jobs["heartbeat"]["minutes"] == main.HEARTBEAT_INTERVAL_MINUTES
@@ -113,6 +115,7 @@ def test_each_pass_calls_the_job_it_is_named_after():
     assert jobs["source_chapter_sweep"]["func"] is main.sweep_source_chapters_job
     assert (jobs["orphaned_release_check"]["func"]
             is main.check_orphaned_releases_job)
+    assert jobs["rating_seed_import"]["func"] is main.seed_title_ratings_job
     assert jobs["process_memory_check"]["func"] is main.check_process_memory_job
     assert jobs["heartbeat"]["func"] is main.heartbeat_job
     assert jobs["daily_digest"]["func"] is main.send_daily_digest_job
@@ -371,7 +374,7 @@ def test_the_heartbeat_watches_exactly_the_passes_that_leave_a_row():
     """The drift guard, in place of plumbing the intervals through.
 
     `heartbeat.WATCHED_PASSES` is a constant, so nothing but this keeps it in
-    step with the scheduler: a seventh pass added without an expectation
+    step with the scheduler: an eighth pass added without an expectation
     would be watched by nothing, and a renamed job would be watched for ever
     under a name that never reports again. Three jobs are excluded and each
     for its own reason -- the memory canary writes no row, and the heartbeat

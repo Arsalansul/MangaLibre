@@ -109,3 +109,30 @@ class RatingSeedImporter:
             "source": selected[0].label if selected else None,
             "failures": failures,
         }
+
+
+async def seed_ratings(db: AsyncSession, *, budget: int, interval: float = 0.5) -> dict:
+    """Ask about up to `budget` titles that have never been asked about.
+
+    The loop itself is what `app/scripts/seed_ratings.py` has always run; the
+    scheduled pass holds the number and this holds the mechanism, the same
+    split `sweep_sources` and `reconcile_name_keys` are written to.
+
+    One importer for the whole tick, not one per title. The pacing lives on the
+    instance, in `_last_request_at`, so a fresh importer per title would pace
+    nothing at all and a tick would become `budget` requests as fast as the
+    sources answer.
+
+    Nothing is rolled back if this stops early: `process_next` commits each
+    title on its own, so a tick that runs out of time keeps every stamp it
+    earned and the next one resumes behind it.
+    """
+    importer = RatingSeedImporter(interval=interval)
+    report = {"checked": 0, "seeded": 0}
+    for _ in range(budget):
+        result = await importer.process_next(db)
+        if result is None:
+            break
+        report["checked"] += 1
+        report["seeded"] += int(result["seeded"])
+    return report
