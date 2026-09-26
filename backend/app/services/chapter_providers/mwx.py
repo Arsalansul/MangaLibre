@@ -86,6 +86,22 @@ def is_placeholder_chapter(item: dict, parser: str) -> bool:
     return not bool(re.search(r"[0-9]", chapter_slug))
 
 
+# Fewer votes than this is not an aggregate, and this is the number that keeps
+# Manga Geko out of the ratings. Every one of its title pages publishes
+# `ratingValue=5, ratingCount=1, bestRating=5` -- a placeholder next to the
+# words "After 20 chapters ratings will be unlocked" -- which normalizes to a
+# perfect 10 and is why 1027 titles were seeded at exactly (10.0, 1).
+#
+# Two rather than something larger: MangaPoisk and YaoiPoisk have never
+# published a count below two, so this discards only what is provably a
+# placeholder. MangaDex titles with a single genuine vote are not affected --
+# they come through `mangadex_service.get_rating` and never reach this.
+#
+# A source that answers None here is skipped rather than fatal: `process_next`
+# moves on to the next source in `RATING_SOURCES`.
+MIN_RATING_VOTES = 2
+
+
 def aggregate_rating_from_html(page: str) -> tuple[float, int] | None:
     """Read schema.org/JSON aggregate ratings and normalize them to 10."""
     decoded = page
@@ -113,7 +129,7 @@ def aggregate_rating_from_html(page: str) -> tuple[float, int] | None:
     value = values.get("ratingvalue")
     count = int(values.get("ratingcount", 0))
     best = values.get("bestrating", 10.0)
-    if value is None or count <= 0 or best <= 0:
+    if value is None or count < MIN_RATING_VOTES or best <= 0:
         return None
     normalized = value * 10.0 / best
     if not 0 <= normalized <= 10:
