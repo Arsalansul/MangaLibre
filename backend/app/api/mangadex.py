@@ -56,12 +56,15 @@ _NODE_DOMAINS = ("mangadex.network", "mangadex.org")
 _POLICY = ImagePolicy(
     name="mangadex-page",
     max_bytes=settings.MANGADEX_IMAGE_MAX_BYTES,
-    # A day, not the five minutes the other page routes use, because this URL
-    # is content-addressed: the bytes behind a given chapter id and file name
-    # do not change, so a revisit or a re-read costs this site nothing. It
-    # stays `private` so nginx and any intermediary keep out of it -- the
-    # bytes are a third party's and the cache belongs in the reader's browser.
-    cache_control="private, max-age=86400",
+    # The same five minutes every other page route uses. This URL would
+    # tolerate far more -- the file name carries a content hash, so the bytes
+    # behind a given chapter id and file name cannot change -- but chapter
+    # images are not ours to leave sitting on a reader's disk for a day, and
+    # one rule for all three page routes is one rule to remember. `private`
+    # keeps nginx and any intermediary out of it either way; what little
+    # caching there is belongs to the reader's own browser and to the minutes
+    # they spend on a single chapter.
+    cache_control="private, max-age=300",
     require_public_host=True,
     # Some At-Home nodes answer with application/octet-stream. The pages are
     # JPEG (the /data/ set; /data-saver/ is WebP and is not used here).

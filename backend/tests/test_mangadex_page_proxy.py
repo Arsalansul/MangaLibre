@@ -137,7 +137,10 @@ async def test_a_listed_page_is_relayed(wired, monkeypatch):
     assert requested["url"] == f"https://cmdxxx.mangadex.network/data/{HASH}/2-bbb.png"
     assert await drain(response) == PNG
     assert response.media_type == "image/png"
-    assert response.headers["cache-control"] == "private, max-age=86400"
+    # The same as the MWX and Nyora page routes, deliberately: a chapter
+    # image is a third party's bytes, and how long one may sit on a reader's
+    # disk is a decision that should read the same in all three places.
+    assert response.headers["cache-control"] == "private, max-age=300"
     assert response.headers["x-content-type-options"] == "nosniff"
 
 
