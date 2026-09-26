@@ -660,6 +660,13 @@ RSS_WARMUP = timedelta(minutes=60)
 # Across every measured point the reading stays between 192 and 252 MiB under
 # the limit, so that is the size of leak this tolerates anywhere on the curve
 # -- not the 680 MiB a single-constant design would have had to allow.
+#
+# The 660 MiB above is now history: `core/allocator.py` stops the allocator
+# behaviour that produced it. This constant is the one of the three least
+# disturbed by that, because the argument for separating the two terms holds
+# whatever the baseline is -- but the ramp it was fitted to is gone, so the
+# "between 192 and 252 MiB under the limit" figure is about a curve this
+# process no longer draws. See `RSS_THREAD_COST` below.
 RSS_GROWTH_LIMIT = 192 * 1024 * 1024
 
 # What one more thread is allowed to cost before it is a leak.
@@ -688,6 +695,24 @@ RSS_GROWTH_LIMIT = 192 * 1024 * 1024
 # baseline divided by 7 idle threads makes idleness look like the worst case.
 # A ratio is this model with the baseline forced to zero, and the baseline is
 # the larger term.
+#
+# Read this before believing anything above. The mechanism the first paragraph
+# describes is the one `core/allocator.py` now stops: a freed page image goes
+# back to the kernel, so a worker no longer ratchets the footprint up by an
+# image's worth and keeps it. Sixteen MiB a thread is the cost of an allocator
+# this process has stopped running, which makes this term far too generous --
+# a full pool now buys about 750 MiB of allowance for a process that should
+# not need it, so the limit clamps at `RSS_HARD_LIMIT` and that clamp is the
+# only live judgement left on a saturated container.
+#
+# It is deliberately left wrong rather than guessed at. The number is the
+# slope of a ramp measured on production under a known load, and the only
+# honest replacement is the same ramp measured again; a dev container walking
+# a handful of titles allocates a different size distribution and would be
+# measuring something else. `docs/tech-debt.md` carries the procedure, and it
+# is not safe to tighten this constant before running it -- see the adoption
+# branch in `_check_process_memory`, which answers a constant set too strict
+# by alerting once and then adopting the saturated reading for good.
 RSS_THREAD_COST = 16 * 1024 * 1024
 
 # The level that is wrong whatever anything else says, and the only judgement
@@ -721,6 +746,14 @@ RSS_THREAD_COST = 16 * 1024 * 1024
 # It is not adoptable. A floor that has climbed far enough to make the hard
 # limit unreachable is a dead end on purpose, and wants a person to look at
 # this constant rather than a canary that quietly agreed with the leak.
+#
+# Unchanged by `core/allocator.py`, and doing more work than it was meant to
+# because of it. The handover at about 52 threads was a property of
+# `RSS_THREAD_COST`, which is now too large, so the clamp arrives earlier and
+# this is what judges a busy container rather than a backstop behind something
+# finer. That is the right way round for a term that is loose -- it is why the
+# threshold freeze could land before the re-measurement -- but it is not the
+# design, and it stops being true the moment that constant is re-derived.
 RSS_HARD_LIMIT = 1024 * 1024 * 1024
 
 # When a level nobody has explained becomes the level we live with. Eight

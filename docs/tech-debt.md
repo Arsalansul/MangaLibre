@@ -14,19 +14,58 @@ touching.
 
 ## Next up, in order
 
-### 1. Glibc arena count is most of the resident memory
+### 1. The memory canary still prices the allocator it no longer runs on
 
-About 660 MiB of the backend's 772 MiB RSS is glibc holding per-thread malloc
-arenas it will never give back. Sixteen cores means up to 128 arenas, and the
-blocking pool plus the image proxies touch enough of them to keep all of it
-mapped.
+Half fixed, and the remaining half cannot be done from a development machine.
 
-The fix is `mallopt(M_ARENA_MAX, n)` through `ctypes` at the top of `lifespan`,
-before the `ThreadPoolExecutor` is created -- **not** `ENV MALLOC_ARENA_MAX` in
-the Dockerfile, which is read before the process starts and would apply to
-anything else in the image too. Start at 4-8 and measure `/api/mwx/images`
-latency either side of the change: fewer arenas means more lock contention
-between the threads that allocate, and that route is where it would show.
+`core/allocator.py` freezes glibc's mmap threshold at 2 MiB, so a freed page
+image goes back to the kernel instead of staying on the worker's arena. That
+removes the mechanism behind the 660 MiB, but it leaves `RSS_THREAD_COST` in
+`services/canaries.py` at 16 MiB a thread -- a slope measured on the old
+allocator. A full pool now buys about 750 MiB of allowance for a process that
+should not need it, the limit clamps at `RSS_HARD_LIMIT`, and the memory
+canary on a saturated container is that one constant and nothing finer.
+
+Do not tighten `RSS_THREAD_COST` by guessing, and do not measure it here. The
+number is the slope of a ramp taken on production under a known load, and what
+sets the slope is the size distribution of real page bodies on eighteen real
+CDNs; a dev container walking a few titles allocates something else. Guessing
+low is worse than leaving it loose, because of the adoption branch in
+`_check_process_memory`: a constant set too strict alerts once, then adopts the
+saturated reading as the new floor and goes quiet for the life of the process.
+
+The procedure, on production, after deploying the freeze:
+
+1. Confirm the container got it. `docker logs mangalibre-backend-1 2>&1 |
+   grep -F 'Allocator:'` -- an image with no `mallopt` warns instead, and every
+   number below would then be measuring the old allocator.
+2. Wait out `RSS_WARMUP`, sixty minutes, so a floor is taken.
+3. Reproduce measurement 5's load: 64 chapters read at once spread over all
+   sixteen registered sources, with the scheduled passes running.
+4. Harvest `grep -F 'Memory:'` across the ramp. Those lines carry every
+   variable in the model, which is where the original fifteen points came from.
+5. Re-derive the slope, then keep the same margin argument the constant's own
+   comment makes -- the deciding case is a floor taken mid-ramp, by a process
+   that never sees a quiet hour, still staying under the limit at saturation.
+
+Then replace the fifteen points the ramp test in `test_canaries.py` pins,
+keeping the old ones in its docstring: they are the only record that the
+allocator was ever configured differently. Re-check `RSS_HARD_LIMIT`
+in the same commit -- its handover at about 52 threads is a function of the
+slope. And expect that the affine thread term may not survive: with the ratchet
+stopped, retention tracks peak concurrent large allocations rather than threads
+ever created, and a thread term may reduce to stacks and interpreter state.
+
+Not a way out of that: replacing the thread term with a bound derived from
+config. `MWX_IMAGE_CONCURRENCY` times `MAX_IMAGE_BYTES`, doubled for the
+`bytearray` to `bytes` copy, is 1.28 GiB -- larger than `RSS_HARD_LIMIT`, so
+an allowance built from it detects nothing at all.
+
+Capping the arena count is **not** the fix, and the note this entry used to
+carry saying it was has been removed. Measured in the runtime image at 48
+threads: `M_ARENA_MAX=4` retained 63 MiB against 48 for doing nothing, because
+fewer arenas means each one's high-water mark is larger. `M_ARENA_MAX=16` gave
+37 MiB. Freezing the threshold gave 5 MiB.
 
 ### 2. `get_chapter_pages` has no timeout
 

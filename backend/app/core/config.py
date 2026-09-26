@@ -134,15 +134,18 @@ class Settings(BaseSettings):
     # comfortably above MWX_IMAGE_CONCURRENCY: source HTML fetches and chapter
     # uploads share this pool, and at parity a busy reader starves both.
     #
-    # Its price is memory, measured: each worker this pool ever starts adds
-    # roughly a glibc arena -- about 14 MiB -- to the process's anonymous
-    # footprint permanently, because arenas are freed to the thread and not to
-    # the kernel. Saturated, that is 772 MiB against 112 MiB idle. Raising
-    # this number raises that ceiling in step, and `RSS_HARD_LIMIT` in
-    # `services/canaries.py` is the constant that has to be read first: above
-    # about 52 threads the memory canary's thread allowance clamps and stops
-    # explaining the growth. Lowering it is not the way to reclaim the memory
-    # -- capping the arenas is, and it costs no queueing.
+    # Its price was memory, measured: each worker this pool ever started added
+    # roughly 14 MiB to the process's anonymous footprint permanently, because
+    # a freed page image went to the worker's arena and not to the kernel.
+    # Saturated, that was 772 MiB against 112 MiB idle. `core/allocator.py`
+    # freezes the glibc threshold that caused it, so raising this number no
+    # longer buys that cost.
+    #
+    # It is still the constant to read `services/canaries.py` before moving,
+    # for the opposite reason now: `RSS_THREAD_COST` there is the pre-freeze
+    # 14 MiB and nobody has re-measured it, so the memory canary is currently
+    # far more tolerant of a leak than it looks. `docs/tech-debt.md` says what
+    # re-measuring takes and why it cannot be done from here.
     BLOCKING_THREAD_POOL_SIZE: int = 48
     # Origin for the image URLs handed to readers. Empty means relative --
     # the right answer while images are served from the site the reader is

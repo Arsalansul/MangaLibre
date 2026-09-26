@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.core.allocator import configure_allocator
 from app.core.config import get_settings
 from app.api import mwx
 from app.api import catalog, covers, feedback, search, users, library, ratings, social, reviews, admin, recommendations, mangadex, nyora, teams, uploads
@@ -808,6 +809,10 @@ def register_background_jobs(scheduler, *, now=None) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
+    # Before the pool below takes its first worker, because what this settles
+    # is what a worker does with the page image it just freed. Logged rather
+    # than asserted: an image without glibc still boots, it just holds more.
+    configure_allocator()
     # Every blocking source fetch goes through asyncio.to_thread, whose default
     # pool is min(32, cpu_count + 4) -- six threads on a two-core box. The MWX
     # image ceiling, the per-source HTML ceilings and the chapter upload writes
@@ -818,10 +823,13 @@ async def lifespan(app: FastAPI):
     # -- and today nothing uses it, since every API endpoint is `async def`,
     # so this pool is the whole of this process's thread ramp.
     #
-    # That ramp is the dominant term in how much memory this process holds:
-    # about 14 MiB of glibc arena per worker, kept for the life of the
-    # process. `canaries.check_process_memory` knows this and prices it in;
-    # `BLOCKING_THREAD_POOL_SIZE` carries the numbers.
+    # That ramp was the dominant term in how much memory this process holds:
+    # about 14 MiB per worker, kept for the life of the process, because a
+    # freed page image stayed on the worker's arena. `configure_allocator`
+    # above is what stops that, so 14 MiB is now a historical figure -- and
+    # `canaries.check_process_memory` still prices the ramp at it, because
+    # re-deriving it needs a ramp measured on production and this container
+    # is not it. `docs/tech-debt.md` carries what that takes.
     blocking_pool = ThreadPoolExecutor(
         max_workers=settings.BLOCKING_THREAD_POOL_SIZE, thread_name_prefix="blocking"
     )
