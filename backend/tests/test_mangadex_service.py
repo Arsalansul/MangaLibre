@@ -123,7 +123,15 @@ async def test_cache_failures_do_not_prevent_mangadex_request():
 
 
 @pytest.mark.asyncio
-async def test_chapter_page_server_uses_short_cache_ttl():
+async def test_a_node_is_reused_for_five_minutes():
+    """Where the At-Home TTL is decided, so the number has somewhere to live.
+
+    A node answers for about fifteen minutes. Five leaves room for the last
+    page of a chapter opened just before the entry expired to finish streaming,
+    and for a node that retires early. The reader never sees the node now, so
+    the minute this used to be bought nothing but a lookup per minute of
+    reading. `cache_ttl` stays at an hour so the `min()` is still load-bearing.
+    """
     service = MangaDexService()
     service.cache_ttl = 3600
     service._cache_get_json = AsyncMock(return_value=None)
@@ -133,8 +141,163 @@ async def test_chapter_page_server_uses_short_cache_ttl():
 
     assert await service.get_chapter_pages("chapter-1") == payload
     service._cache_set.assert_awaited_once_with(
-        "mangadex:at-home:v2:chapter-1", json.dumps(payload), ttl=60
+        "mangadex:at-home:v2:chapter-1", json.dumps(payload), ttl=300
     )
+
+
+# --------------------------------------------- one lookup answers the chapter
+#
+# The page URL a reader gets holds only the chapter id and the file name, so
+# the node is resolved here, on every one of a chapter's twenty-odd image
+# requests. They arrive together, and without this a cold entry -- or a Redis
+# blip, which reads as a miss -- buys a lookup for each of them.
+
+AT_HOME = {"baseUrl": "https://cmdxxx.mangadex.network",
+           "chapter": {"hash": "abc", "data": ["1.png"]}}
+
+
+def _cold(service):
+    """A service whose cache always misses and never writes."""
+    service.cache_ttl = 3600
+    service._cache_get_json = AsyncMock(return_value=None)
+    service._cache_set = AsyncMock()
+    return service
+
+
+def _gated(service, gate, calls, *, result=AT_HOME, error=None):
+    """Hold every lookup open until the test says otherwise."""
+
+    async def request_json(endpoint, params=None):
+        calls.append(endpoint)
+        await gate.wait()
+        if error is not None:
+            raise error
+        return result
+
+    service._request_json = request_json
+    return calls
+
+
+async def _let_them_arrive():
+    """Long enough for every waiter to reach its await, short enough to run."""
+    await asyncio.sleep(0.05)
+
+
+@pytest.mark.asyncio
+async def test_one_at_home_lookup_answers_every_image_of_a_chapter():
+    service = _cold(MangaDexService())
+    gate, calls = asyncio.Event(), []
+    _gated(service, gate, calls)
+
+    waiters = [asyncio.ensure_future(service.get_chapter_pages("ch"))
+               for _ in range(12)]
+    await _let_them_arrive()
+    gate.set()
+
+    assert await asyncio.gather(*waiters) == [AT_HOME] * 12
+    assert calls == ["/at-home/server/ch"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_lookup_is_asked_once_and_reaches_every_waiter():
+    """A shared failure, which is the one behaviour this changes for the worse.
+
+    Twelve independent lookups could partly succeed; twelve waiters on one get
+    a single verdict. Both are a broken chapter to a reader, and the shared one
+    at least recovers together -- but the exception has to survive the future
+    with its type and its response intact, because the route reads
+    `.response.status_code` to tell a retired chapter from an outage.
+    """
+    service = _cold(MangaDexService())
+    request = httpx.Request("GET", "https://api.mangadex.org/at-home/server/ch")
+    refused = httpx.HTTPStatusError(
+        "gone", request=request, response=httpx.Response(404, request=request)
+    )
+    gate, calls = asyncio.Event(), []
+    _gated(service, gate, calls, error=refused)
+
+    waiters = [asyncio.ensure_future(service.get_chapter_pages("ch"))
+               for _ in range(12)]
+    await _let_them_arrive()
+    gate.set()
+
+    results = await asyncio.gather(*waiters, return_exceptions=True)
+    assert calls == ["/at-home/server/ch"]
+    for caught in results:
+        assert isinstance(caught, httpx.HTTPStatusError)
+        assert caught.response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_reader_who_leaves_does_not_cancel_the_lookup_others_await():
+    """Why the wait is shielded rather than a bare `await task`.
+
+    Awaiting a task hands the waiter's cancellation to it. One reader closing
+    a tab would then cancel the lookup the rest of the chapter is waiting on,
+    turning the fix into a way for any single request to break the others.
+    """
+    service = _cold(MangaDexService())
+    gate, calls = asyncio.Event(), []
+    _gated(service, gate, calls)
+
+    leaves = asyncio.ensure_future(service.get_chapter_pages("ch"))
+    stays = asyncio.ensure_future(service.get_chapter_pages("ch"))
+    await _let_them_arrive()
+    leaves.cancel()
+    await asyncio.sleep(0)
+    gate.set()
+
+    assert await stays == AT_HOME
+    assert calls == ["/at-home/server/ch"]
+
+
+@pytest.mark.asyncio
+async def test_two_chapters_do_not_wait_on_each_other():
+    """The dict is keyed per chapter, not one lock over the whole service.
+
+    A single `asyncio.Lock` would also make the count below come out at one
+    apiece, and would serialise every chapter in the process behind whichever
+    lookup is slowest.
+    """
+    service = _cold(MangaDexService())
+    gate, calls = asyncio.Event(), []
+    _gated(service, gate, calls)
+
+    waiters = [asyncio.ensure_future(service.get_chapter_pages(chapter))
+               for chapter in ("one", "two")]
+    await _let_them_arrive()
+    # Both reached the network while the other was still held there.
+    assert sorted(calls) == ["/at-home/server/one", "/at-home/server/two"]
+    gate.set()
+    assert await asyncio.gather(*waiters) == [AT_HOME, AT_HOME]
+
+
+@pytest.mark.asyncio
+async def test_no_lookup_outlives_its_entry_in_the_dict():
+    """An entry left behind is a task from a dead loop handed to a later one."""
+    service = _cold(MangaDexService())
+    service._request_json = AsyncMock(return_value=AT_HOME)
+    assert await service.get_chapter_pages("ch") == AT_HOME
+    await asyncio.sleep(0)
+    assert service._at_home_inflight == {}
+
+    service._request_json = AsyncMock(side_effect=httpx.ConnectTimeout("gone"))
+    with pytest.raises(httpx.ConnectTimeout):
+        await service.get_chapter_pages("ch")
+    await asyncio.sleep(0)
+    assert service._at_home_inflight == {}
+
+
+@pytest.mark.asyncio
+async def test_a_cached_node_never_starts_a_lookup():
+    """The warm path is unchanged, which is most of what this endpoint does."""
+    service = MangaDexService()
+    service._cache_get_json = AsyncMock(return_value=AT_HOME)
+    service._cache_set = AsyncMock()
+    service._request_json = AsyncMock(side_effect=AssertionError("asked At-Home"))
+
+    assert await service.get_chapter_pages("ch") == AT_HOME
+    assert service._at_home_inflight == {}
 
 
 @pytest.mark.asyncio

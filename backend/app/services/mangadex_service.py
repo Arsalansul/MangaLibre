@@ -14,6 +14,13 @@ from app.core.config import get_settings
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
+# A node is good for about fifteen minutes. Five keeps every entry well inside
+# that, with room for the slowest reader's last page to finish streaming after
+# the entry was written. Higher and readers start meeting a node that has
+# stopped answering; lower and one chapter open costs an At-Home lookup a
+# minute, which is what the reader-side node URL used to buy and no longer does.
+AT_HOME_CACHE_TTL = 300
+
 
 class MangaDexService:
     """Сервис для работы с MangaDex API"""
@@ -29,6 +36,14 @@ class MangaDexService:
         # ceiling on the provider alone would bound the one caller that already
         # goes one title at a time and leave the rest unbounded.
         self._slots = asyncio.Semaphore(settings.MANGADEX_API_CONCURRENCY)
+        # One At-Home lookup per chapter in flight at a time. A chapter's
+        # twenty image requests arrive together and each resolves the node
+        # itself, so a cold entry -- or a Redis blip, which reads as a miss
+        # here -- used to buy a lookup per request where one answers them all.
+        # An instance attribute, not a module one: the tests build their own
+        # service per case, and a shared dict would carry a task from one
+        # test's event loop into the next.
+        self._at_home_inflight: Dict[str, "asyncio.Task[Dict[str, Any]]"] = {}
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._http_client is None:
@@ -375,16 +390,48 @@ class MangaDexService:
         """Получить URL сервера и список файлов страниц главы (MangaDex at-home)"""
         # Versioned key avoids reusing entries written with the former 15-minute TTL.
         cache_key = f"mangadex:at-home:v2:{chapter_id}"
+        # The hit stays outside the task below: a warm chapter never touches
+        # the dict, and what joins a lookup in flight takes its payload rather
+        # than going back to a Redis that just said no.
         cached = await self._cache_get_json(cache_key)
         if cached is not None:
             return cached
 
-        data = await self._request_json(f"/at-home/server/{chapter_id}")
+        task = self._at_home_inflight.get(chapter_id)
+        if task is None:
+            task = asyncio.ensure_future(self._fetch_at_home(chapter_id, cache_key))
+            # Both registered before the first await, so there is no window in
+            # which the task is finished and nothing removes its entry.
+            self._at_home_inflight[chapter_id] = task
+            task.add_done_callback(self._at_home_finished(chapter_id))
+        # Shielded rather than awaited directly: awaiting a task hands the
+        # waiter's cancellation to it, so one reader closing a tab would cancel
+        # the lookup every other image request of that chapter is waiting on.
+        # The same separation `run_blocking` makes for a thread it cannot stop.
+        return await asyncio.shield(task)
 
-        # At-home hosts are ephemeral; keep this cache much shorter than
-        # catalog metadata so readers do not retain a stale image server.
-        await self._cache_set(cache_key, json.dumps(data), ttl=min(self.cache_ttl, 60))
+    async def _fetch_at_home(self, chapter_id: str, cache_key: str) -> Dict[str, Any]:
+        data = await self._request_json(f"/at-home/server/{chapter_id}")
+        await self._cache_set(
+            cache_key, json.dumps(data), ttl=min(self.cache_ttl, AT_HOME_CACHE_TTL)
+        )
         return data
+
+    def _at_home_finished(self, chapter_id: str):
+        """Drop the entry, so nothing in this dict outlives its own lookup."""
+
+        def finished(task: "asyncio.Task[Dict[str, Any]]") -> None:
+            if self._at_home_inflight.get(chapter_id) is task:
+                del self._at_home_inflight[chapter_id]
+            if not task.cancelled() and task.exception() is not None:
+                # Retrieved here as well as by the waiters, so a failure whose
+                # waiters had all left is never reported by the loop as an
+                # error with no request behind it.
+                logger.debug(
+                    "At-Home lookup for %s failed: %r", chapter_id, task.exception()
+                )
+
+        return finished
 
     async def close(self):
         if self._http_client:
