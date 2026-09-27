@@ -209,6 +209,10 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   const commentsRowRef = useRef<HTMLButtonElement | null>(null);
   const backToInfoRef = useRef<HTMLButtonElement | null>(null);
   const [mobileChaptersOpen, setMobileChaptersOpen] = useState(false);
+  const desktopChapterListRef = useRef<HTMLElement | null>(null);
+  const desktopActiveChapterRef = useRef<HTMLAnchorElement | null>(null);
+  const mobileChapterListRef = useRef<HTMLElement | null>(null);
+  const mobileActiveChapterRef = useRef<HTMLAnchorElement | null>(null);
   // Below xl the discussion is a second view of the same column rather than a
   // second screen or a sheet over this one: the reader is either reading the
   // chapter or reading about it, never both, which is the same rule the side
@@ -352,6 +356,34 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     loadUiLocale();
     loadPageView();
   }, [loadPageView, loadUiLocale]);
+
+  const centerActiveChapter = useCallback((list: HTMLElement | null, active: HTMLElement | null) => {
+    if (!list || !active) return;
+    list.scrollTo({
+      top: active.offsetTop - (list.clientHeight - active.offsetHeight) / 2,
+      behavior: "auto",
+    });
+  }, []);
+
+  // Chapter navigation owns its scroll rather than the document's. Put the
+  // current row in the middle of that viewport whenever the route changes or a
+  // previously collapsed list becomes visible, so opening chapter 80 does not
+  // leave the reader looking at chapter 1.
+  useEffect(() => {
+    if (!leftOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      centerActiveChapter(desktopChapterListRef.current, desktopActiveChapterRef.current);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [centerActiveChapter, currentChapter?.id, leftOpen]);
+
+  useEffect(() => {
+    if (!mobileChaptersOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      centerActiveChapter(mobileChapterListRef.current, mobileActiveChapterRef.current);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [centerActiveChapter, currentChapter?.id, mobileChaptersOpen]);
 
   // The server renders both panels open, which is the right first answer for
   // anyone who has never said otherwise; what the reader did say is read back
@@ -933,7 +965,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
         </label>
       </header>
 
-      {mobileChaptersOpen && <nav data-reader-chrome className="fixed inset-x-0 top-14 z-[49] max-h-[60vh] overflow-y-auto border-b border-white/10 bg-[#0b0d0c] p-3 shadow-[0_18px_36px_rgba(0,0,0,.45)] xl:hidden" aria-label={t("chaptersAria", { language: chapterLanguage })}>
+      {mobileChaptersOpen && <nav ref={mobileChapterListRef} data-reader-chrome className="fixed inset-x-0 top-14 z-[49] max-h-[60vh] overflow-y-auto border-b border-white/10 bg-[#0b0d0c] p-3 shadow-[0_18px_36px_rgba(0,0,0,.45)] xl:hidden" aria-label={t("chaptersAria", { language: chapterLanguage })}>
         {/* The 375px header has a language select and a chapter button and no
             room for a third control, so the translation and the page view live
             one tap in — in the sheet the reader already opens to change what
@@ -948,7 +980,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
         {chaptersInLanguage.map((chapter) => {
         const active = chapter.id === currentChapter?.id;
         const read = isRead(chapter);
-        return <Link key={chapter.id} href={chapterLink(chapter)} target={chapter.external_url ? "_blank" : undefined} rel={chapter.external_url ? "noopener noreferrer" : undefined} onClick={() => setMobileChaptersOpen(false)} className={`flex min-h-11 items-center justify-between gap-2 border-b border-white/[0.06] px-3 text-sm ${active ? "text-[#f05a50]" : read ? "text-[#8a867f]" : "text-[#bbb6ad]"}`}><span>{t("chapter")} {chapter.chapter_number}</span><span className="flex shrink-0 items-center gap-2">{read && !active && <Check className="h-3.5 w-3.5" role="img" aria-label={t("chapterRead")} />}{chapter.external_url && <ExternalLink className="h-3.5 w-3.5" />}</span></Link>;
+        return <Link ref={active ? mobileActiveChapterRef : undefined} key={chapter.id} href={chapterLink(chapter)} target={chapter.external_url ? "_blank" : undefined} rel={chapter.external_url ? "noopener noreferrer" : undefined} onClick={() => setMobileChaptersOpen(false)} className={`flex min-h-11 items-center justify-between gap-2 border-b border-white/[0.06] px-3 text-sm ${active ? "text-[#f05a50]" : read ? "text-[#8a867f]" : "text-[#bbb6ad]"}`}><span>{t("chapter")} {chapter.chapter_number}</span><span className="flex shrink-0 items-center gap-2">{read && !active && <Check className="h-3.5 w-3.5" role="img" aria-label={t("chapterRead")} />}{chapter.external_url && <ExternalLink className="h-3.5 w-3.5" />}</span></Link>;
       })}</nav>}
 
       <aside className={`fixed inset-y-0 left-0 z-40 hidden border-r border-white/10 bg-[#0a0c0b] xl:flex xl:flex-col ${chromeRestored ? "transition-[width] duration-300" : ""} ${leftOpen ? "w-[310px]" : "w-16"}`} aria-label={t("chapterNavigation")}>
@@ -963,14 +995,14 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
         </div>
         {leftOpen && <>
           <div className="px-5 py-5"><p className="text-sm font-medium text-[#e64a40]">{chapterLabel}</p><p className="mt-1 truncate text-xs text-[#77746f]">{titleName}</p></div>
-          <nav className="min-h-0 flex-1 overflow-y-auto border-y border-white/10 py-2 [scrollbar-color:#494641_transparent] [scrollbar-width:thin]">
+          <nav ref={desktopChapterListRef} className="min-h-0 flex-1 overflow-y-auto border-y border-white/10 py-2 [scrollbar-color:#494641_transparent] [scrollbar-width:thin]">
             {chaptersInLanguage.map((chapter) => {
               const active = chapter.id === currentChapter?.id;
               // Read chapters recede rather than get decorated: in a list this
               // long what the reader is looking for is the first row that is
               // still bright, and the check keeps that legible without colour.
               const read = isRead(chapter);
-              return <Link key={chapter.id} href={chapterLink(chapter)} target={chapter.external_url ? "_blank" : undefined} rel={chapter.external_url ? "noopener noreferrer" : undefined} aria-current={active ? "page" : undefined} className={`flex min-h-11 items-center justify-between gap-2 border-l-2 px-5 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#d33b31] ${active ? "border-[#d33b31] bg-[#351512] text-[#f05a50]" : read ? "border-transparent text-[#8a867f] hover:bg-white/[0.04] hover:text-[#d8d3ca]" : "border-transparent text-[#a8a49d] hover:bg-white/[0.04] hover:text-white"}`}><span>{t("chapter")} {chapter.chapter_number}</span><span className="flex shrink-0 items-center gap-2">{read && !active && <Check className="h-3.5 w-3.5" role="img" aria-label={t("chapterRead")} />}{chapter.external_url && <ExternalLink className="h-3.5 w-3.5" aria-label={t("externalChapter")} />}</span></Link>;
+              return <Link ref={active ? desktopActiveChapterRef : undefined} key={chapter.id} href={chapterLink(chapter)} target={chapter.external_url ? "_blank" : undefined} rel={chapter.external_url ? "noopener noreferrer" : undefined} aria-current={active ? "page" : undefined} className={`flex min-h-11 items-center justify-between gap-2 border-l-2 px-5 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#d33b31] ${active ? "border-[#d33b31] bg-[#351512] text-[#f05a50]" : read ? "border-transparent text-[#8a867f] hover:bg-white/[0.04] hover:text-[#d8d3ca]" : "border-transparent text-[#a8a49d] hover:bg-white/[0.04] hover:text-white"}`}><span>{t("chapter")} {chapter.chapter_number}</span><span className="flex shrink-0 items-center gap-2">{read && !active && <Check className="h-3.5 w-3.5" role="img" aria-label={t("chapterRead")} />}{chapter.external_url && <ExternalLink className="h-3.5 w-3.5" aria-label={t("externalChapter")} />}</span></Link>;
             })}
           </nav>
           <Link href={`/title/${titleId}`} className="m-5 flex h-12 items-center justify-center gap-2 border border-white/15 text-sm text-[#d8d3ca] hover:border-white/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]"><ChevronLeft className="h-4 w-4" />{t("backToTitle")}</Link>
