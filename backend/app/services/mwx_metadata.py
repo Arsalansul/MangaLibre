@@ -31,12 +31,13 @@ def metadata_snapshot(provider, metadata: dict) -> dict:
     raw_title = plain(metadata.get("title", "")).strip(" |")
     raw_title = re.sub(r"\s*\[Doujinshi\]$", "", raw_title, flags=re.I)
     names = [raw_title, *re.split(r"\s*[|]\s*|\s+/\s+", raw_title)]
-    # What stands inside the brackets qualifies a name, it is not one: sources
-    # put the author there ("Montage (WATANABE Jun)"), the language ("Rabbit
-    # Hole (Korean)") or the year. Indexed as a name it made an author match
-    # every title they ever drew, so keep only the name in front of it.
-    if "(" in raw_title:
-        names.append(raw_title.split("(", 1)[0].strip())
+    # A final bracket commonly qualifies a name with its author, language or
+    # year, so keep the name in front of it too. A bracket in the middle is part
+    # of the work's name: turning "One Piece (Nami Saga) -Chopper's Awakening-"
+    # into the alias "One Piece" attached an unrelated doujinshi to the manga.
+    bracketless = re.sub(r"\s*\([^()]{1,80}\)\s*$", "", raw_title).strip()
+    if bracketless != raw_title and bracketless:
+        names.append(bracketless)
     names += list(metadata.get("alt_titles", []))
     names = list(dict.fromkeys(plain(name) for name in names if plain(name)))
     primary = names[0] if names else raw_title

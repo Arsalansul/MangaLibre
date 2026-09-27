@@ -128,3 +128,20 @@ def test_the_snapshot_carries_the_shared_keys_even_when_mwx_cannot_fill_them():
     # The keys the stored rows are read by must not have moved.
     assert current["language"] == "ru" and current["localized_title"] == "Название"
     assert current["authors"] == [] and isinstance(current["alt_titles"], list)
+
+
+def test_only_a_trailing_parenthetical_qualifier_becomes_an_alias():
+    provider = SimpleNamespace(
+        language="en",
+        capabilities=SimpleNamespace(supported_languages=frozenset({"en"})),
+        spec={"adult": True},
+    )
+
+    author_qualified = metadata_snapshot(provider, {"title": "Fox's Wedding (Tendoushi)"})
+    named_installment = metadata_snapshot(
+        provider,
+        {"title": "One Piece (Nami Saga) -Chopper's Awakening-"},
+    )
+
+    assert "Fox's Wedding" in author_qualified["alt_titles"]
+    assert "One Piece" not in named_installment["alt_titles"]
