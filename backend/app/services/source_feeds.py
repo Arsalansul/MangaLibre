@@ -14,6 +14,7 @@ calls into it rather than alongside it.
 import asyncio
 import logging
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
@@ -23,6 +24,8 @@ from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.base import ReleaseFeedProvider
 from app.services.chapter_providers.mwx import plain
 from app.services.mwx_catalog import database_text
+from app.services.source_failures import blames_the_source, classify
+from app.services.source_sweep import cooled, record_failure
 from app.services.sync_service import SyncService
 
 
@@ -115,12 +118,18 @@ def merge_page_entries(entries) -> list:
     return ordered
 
 
-async def classify_page(db, source_key: str, entries) -> tuple[list, list, list]:
+async def classify_page(
+    db, source_key: str, entries, *, now: datetime, retry_after: timedelta,
+) -> tuple[list, list, list, list]:
     """Split one page of a feed into file it, ask about it, or leave it alone.
 
     A few queries for the whole page rather than a few per entry: a feed page
     is dominated by works we already carry, and asking the database about each
     of them separately is the cost of the pass.
+
+    The cooldown is asked for in SQL along with everything else, which is both
+    why it costs no extra round trip and why it is a column expression rather
+    than a comparison up here -- see `source_sweep.cooled`.
     """
     entries = merge_page_entries(entries)
     source_ids = [
@@ -128,22 +137,25 @@ async def classify_page(db, source_key: str, entries) -> tuple[list, list, list]
         if (source_id := database_text(entry.candidate.source_id))
     ]
     if not source_ids:
-        return [], [], []
+        return [], [], [], []
+    mappings = await db.execute(
+        select(
+            SourceTitleMapping.source_title_id,
+            SourceTitleMapping.id,
+            SourceTitleMapping.title_id,
+            SourceTitleMapping.chapter_refresh_error,
+            cooled(now, retry_after).label("off_cooldown"),
+        ).where(
+            SourceTitleMapping.source_key == source_key,
+            SourceTitleMapping.source_title_id.in_(source_ids),
+        )
+    )
     # Every mapping, broken ones included. A pair whose parser failed is still
     # a work we carry: leaving it out of this dict would send it down the
     # "never seen" path and file a second row for a title already mapped.
     mapped = {
-        source_title_id: (title_id, refresh_error)
-        for source_title_id, title_id, refresh_error in (await db.execute(
-            select(
-                SourceTitleMapping.source_title_id,
-                SourceTitleMapping.title_id,
-                SourceTitleMapping.chapter_refresh_error,
-            ).where(
-                SourceTitleMapping.source_key == source_key,
-                SourceTitleMapping.source_title_id.in_(source_ids),
-            )
-        )).all()
+        source_title_id: rest
+        for source_title_id, *rest in mappings.all()
     }
     filed = set((await db.execute(
         select(MwxCatalogCandidate.source_title_id).where(
@@ -152,13 +164,13 @@ async def classify_page(db, source_key: str, entries) -> tuple[list, list, list]
         )
     )).scalars())
     stored = await stored_releases(db, source_key, entries)
-    known, unknown, up_to_date = [], [], []
+    known, unknown, up_to_date, cooling = [], [], [], []
     for entry in entries:
         source_id = database_text(entry.candidate.source_id)
         if not source_id:
             continue
         if source_id in mapped:
-            title_id, refresh_error = mapped[source_id]
+            mapping_id, title_id, refresh_error, off_cooldown = mapped[source_id]
             # A structural parser failure is terminal for this exact pair and
             # is only ever cleared by hand. Retrying it every time the source
             # publishes is the hammering the stored error exists to prevent.
@@ -177,10 +189,22 @@ async def classify_page(db, source_key: str, entries) -> tuple[list, list, list]
             ):
                 up_to_date.append(entry)
                 continue
-            known.append((title_id, entry))
+            # Serving a cooldown one of the two passes put on it. Tested after
+            # the block above on purpose: a cooling entry whose chapters we
+            # provably hold belongs in `up_to_date`, and counting it here
+            # instead would flatter the cooldown in the very report used to
+            # judge whether it is working.
+            #
+            # Deliberately not folded together with the `refresh_error` exit,
+            # however adjacent the two `continue`s look: that one is terminal
+            # until a human clears it, this one expires by itself.
+            if not off_cooldown:
+                cooling.append(entry)
+                continue
+            known.append((mapping_id, title_id, entry))
         elif source_id not in filed:
             unknown.append(entry)
-    return known, unknown, up_to_date
+    return known, unknown, up_to_date, cooling
 
 
 def file_candidate(db, source_key: str, entry) -> bool:
@@ -211,11 +235,19 @@ def file_candidate(db, source_key: str, entry) -> bool:
     return True
 
 
-async def walk_source_feeds(db, *, source_keys=None, pages_per_source=1,
-                            max_refreshes_per_source=50) -> dict:
-    """Ask every source with an updates page what it has just published."""
+async def walk_source_feeds(db, *, retry_after: timedelta, source_keys=None,
+                            pages_per_source=1, max_refreshes_per_source=50,
+                            now: datetime | None = None) -> dict:
+    """Ask every source with an updates page what it has just published.
+
+    `retry_after` is the caller's, not a default of this module's, because it
+    is the sweep's window as well: both passes wind `chapter_refresh_failed_at`
+    and a second copy of the number is how they would drift apart. Required
+    rather than optional for the same reason -- the shape `sweep_sources` uses.
+    """
+    now = now or datetime.now(timezone.utc)
     report = {"refreshed": 0, "filed": 0, "failed": 0, "up_to_date": 0,
-              "sources_failed": []}
+              "cooling": 0, "sources_failed": []}
     sync = SyncService(db)
     for source_key in (feed_source_keys() if source_keys is None else source_keys):
         provider = chapter_provider_registry.get(source_key)
@@ -234,23 +266,38 @@ async def walk_source_feeds(db, *, source_keys=None, pages_per_source=1,
                 break
             if not entries:
                 break
-            known, unknown, up_to_date = await classify_page(db, source_key, entries)
+            known, unknown, up_to_date, cooling = await classify_page(
+                db, source_key, entries, now=now, retry_after=retry_after,
+            )
             report["up_to_date"] += len(up_to_date)
+            report["cooling"] += len(cooling)
             for entry in unknown:
                 if file_candidate(db, source_key, entry):
                     report["filed"] += 1
             await db.commit()
-            for title_id, entry in known:
+            for mapping_id, title_id, entry in known:
                 if refreshes >= max_refreshes_per_source:
                     break
                 if consecutive_failures >= FAILURES_BEFORE_DROPPING_SOURCE:
                     break
                 try:
                     await sync.sync_title_chapters(title_id, source_key)
-                except Exception:
+                except Exception as exc:
                     await db.rollback()
                     report["failed"] += 1
                     consecutive_failures += 1
+                    # Without this the feed asked the same doomed title again
+                    # every pass, for as long as the source kept naming it --
+                    # and the sweep, which does stamp, never reached it
+                    # because the feed had already spent the budget.
+                    #
+                    # The house rule from `source_failures`: only a verdict
+                    # that provably blames the site skips the cooldown.
+                    # Anything else, an unrecognised exception included, is
+                    # held against the mapping, because an unstamped row is
+                    # drawn first again next pass and every pass after it.
+                    if not blames_the_source(classify(exc)):
+                        await record_failure(db, mapping_id, now=now)
                     # One unreadable title must not cost the source its pass,
                     # and one unreachable source must not cost the others.
                     logger.warning(

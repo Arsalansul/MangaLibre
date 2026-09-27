@@ -66,6 +66,25 @@ async def sweepable_source_keys(db) -> list[str]:
     )
 
 
+def cooled(now: datetime, retry_after: timedelta):
+    """Mappings not currently serving a cooldown, as a SQL predicate.
+
+    A predicate rather than a comparison in Python because the column is
+    `DateTime(timezone=True)` and SQLite hands it back naive: comparing that
+    to an aware `now` raises `TypeError` instead of answering, and the tests
+    run on SQLite. In SQL both behave.
+
+    Shared with `source_feeds`, which winds the same column with the same
+    window. Both passes have to agree on what the column means -- two windows
+    on one timestamp would make it mean whichever pass wrote last, and a pass
+    stamping on the shorter one would silently void the other's cooldown.
+    """
+    return (
+        (SourceTitleMapping.chapter_refresh_failed_at.is_(None))
+        | (SourceTitleMapping.chapter_refresh_failed_at < now - retry_after)
+    )
+
+
 async def due_mappings(db, source_key: str, *, limit: int, min_age: timedelta,
                        retry_after: timedelta, now=None) -> list[tuple[int, int]]:
     """The next `limit` (id, title_id) pairs this source owes us an answer on.
@@ -89,14 +108,10 @@ async def due_mappings(db, source_key: str, *, limit: int, min_age: timedelta,
     cooling off.
     """
     now = now or datetime.now(timezone.utc)
-    cooled = (
-        (SourceTitleMapping.chapter_refresh_failed_at.is_(None))
-        | (SourceTitleMapping.chapter_refresh_failed_at < now - retry_after)
-    )
     common = (
         SourceTitleMapping.source_key == source_key,
         SourceTitleMapping.chapter_refresh_error.is_(None),
-        cooled,
+        cooled(now, retry_after),
     )
     unasked = (await db.execute(
         select(SourceTitleMapping.id, SourceTitleMapping.title_id)

@@ -86,7 +86,10 @@ SWEEP_BUDGET_OVERRIDES = {
 SWEEP_MIN_AGE = timedelta(hours=24)
 # A source that answered 404 may have lost the page or may be having a bad
 # day, and a sweep is the last thing that should decide which. So it asks
-# again -- once a week rather than once a cycle.
+# again -- once a week rather than once a cycle. Kept the name it was born
+# with, but it is no longer the sweep's alone: the feed pass below obeys the
+# same window, because the two wind one column and a second number here would
+# mean the column said whichever pass wrote last.
 SWEEP_RETRY_AFTER = timedelta(days=7)
 SWEEP_JOB_TIMEOUT_SECONDS = 10 * 60
 # Both passes ask the same sites on the same interval, so they start half
@@ -302,6 +305,7 @@ async def sync_source_feeds_job() -> None:
                 async with background_session() as db:
                     report = await walk_source_feeds(
                         db,
+                        retry_after=SWEEP_RETRY_AFTER,
                         pages_per_source=SOURCE_FEED_PAGES_PER_SOURCE,
                         max_refreshes_per_source=SOURCE_FEED_REFRESHES_PER_SOURCE,
                     )

@@ -120,18 +120,7 @@ Either filter it out of the picker or make `is_available` ask the registry.
 
 Reader-visible and reader-confusing, but it costs one dead link, not a page.
 
-### 5. `source_feeds.py` never stamps a title it failed to find
-
-A title that 404s on a source is asked for again every single pass, forever,
-because nothing records that the source was already asked. The cost is one
-wasted request per permanently-missing title per pass, and it grows with the
-catalogue.
-
-Nothing is broken for a reader today. It is here because the cost is unbounded
-in the catalogue's size and lands as request volume on sources that have
-already shown they will drop us for it.
-
-### 6. `admin.py` error handling gaps
+### 5. `admin.py` error handling gaps
 
 - `:322` and `:412` -- an `IntegrityError` reaches the client as a 500.
 - `:315` and `:552` -- no `wait_for` around a call that can hang.
@@ -141,7 +130,7 @@ already shown they will drop us for it.
 Same defect as item 1 in kind, one tier lower in consequence: the
 surface is admin-only, and the people who hit it can be told what happened.
 
-### 7. Four settings documented in `.env.example` cannot actually be set
+### 6. Four settings documented in `.env.example` cannot actually be set
 
 `docker-compose.yml` passes an explicit allowlist under `environment:` -- there
 is no `env_file:` -- so a variable set in `.env` but not listed there never

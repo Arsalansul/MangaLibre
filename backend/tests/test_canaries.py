@@ -48,7 +48,7 @@ def alerts(monkeypatch):
 def a_feed_report(*sources):
     """What `walk_source_feeds` hands back: the error as well as the source."""
     return {
-        "refreshed": 53, "filed": 0, "failed": 0, "up_to_date": 17,
+        "refreshed": 53, "filed": 0, "failed": 0, "up_to_date": 17, "cooling": 0,
         "sources_failed": [{"source": key, "error": "timed out"} for key in sources],
     }
 

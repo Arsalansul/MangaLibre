@@ -122,6 +122,11 @@ class SourceTitleMapping(Base):
     # Keeping it in PostgreSQL prevents every page visit from hammering a source
     # whose markup the adapter cannot currently understand.
     chapter_refresh_error = Column(Text, nullable=True)
+    # The soft counterpart, and the only thing keeping a pair that fails for a
+    # reason we cannot name out of the front of the queue forever: both the
+    # sweep and the feed pass stamp it and both skip a pair stamped inside
+    # `SWEEP_RETRY_AFTER`. One column and one window on purpose -- see
+    # `source_sweep.cooled`.
     chapter_refresh_failed_at = Column(DateTime(timezone=True), nullable=True)
     chapters_refreshed_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
