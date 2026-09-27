@@ -809,6 +809,18 @@ class SyncService:
         # answer leaves no mark -- which is what keeps this the same thing the
         # reader's "refresh pending" flag already reads it as.
         mapping.chapters_refreshed_at = datetime.now(timezone.utc)
+        # And the cooldown the feed or the sweep armed is over, because the
+        # thing it was evidence about has just been disproved. Cleared on the
+        # same terms as the stamp above -- before the dispatch, carried by the
+        # same commit, taken back by the same rollback -- so a source that
+        # did not answer cannot clear its own cooldown.
+        #
+        # Without this, a mapping either pass had cooled off stayed invisible
+        # to both of them for the rest of the week even after a reader opened
+        # the title and refreshed it by hand: `chapter_refresh` does not read
+        # this column, so it is the one path that could put the row right and
+        # the one path that was not telling anybody.
+        mapping.chapter_refresh_failed_at = None
         worker = self if provider is self.chapter_provider else SyncService(self.db, chapter_provider=provider)
         if provider.key != "mangadex":
             return await worker.sync_provider_releases(mapping.source_title_id, title_id)

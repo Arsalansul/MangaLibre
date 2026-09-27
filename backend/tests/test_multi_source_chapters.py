@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -258,7 +259,12 @@ async def test_sync_local_title_resolves_active_provider_mapping():
     await engine.dispose()
 
 
-async def _mapping_after(outcome):
+# Inside any cooldown window the site uses, so the tests below are about
+# whether the mark is cleared rather than about whether it has expired.
+_A_WHILE_AGO = datetime(2026, 5, 1, tzinfo=timezone.utc) - timedelta(hours=1)
+
+
+async def _mapping_after(outcome, *, failed_at=None):
     """Ask one source about one title, and hand back what it left on the row."""
     engine = create_async_engine(
         "sqlite+aiosqlite://",
@@ -273,6 +279,7 @@ async def _mapping_after(outcome):
             title = Title(mangadex_id="legacy-title", title="Title")
             title.source_mappings.append(SourceTitleMapping(
                 source_key="test-source", source_title_id="provider-title",
+                chapter_refresh_failed_at=failed_at,
             ))
             db.add(title)
             await db.commit()
@@ -319,6 +326,38 @@ async def test_a_source_that_did_not_answer_is_not_recorded_as_having_answered()
         raise RuntimeError("source is down")
 
     assert (await _mapping_after(refused)).chapters_refreshed_at is None
+
+
+@pytest.mark.asyncio
+async def test_a_source_that_answered_has_served_out_its_cooldown():
+    """The cooldown is evidence, and this is the evidence against it.
+
+    Both background passes skip a mapping stamped within the week, and
+    neither the feed nor the sweep can therefore be the one to find out it
+    works again. Only this path can -- a reader opened the title, and
+    `chapter_refresh` never reads the column at all -- so a success that did
+    not clear it left the row invisible to both passes for the rest of the
+    week.
+    """
+    async def answered(source_title_id, title_id):
+        return 4
+
+    mapping = await _mapping_after(answered, failed_at=_A_WHILE_AGO)
+    assert mapping.chapter_refresh_failed_at is None
+
+
+@pytest.mark.asyncio
+async def test_a_source_that_did_not_answer_keeps_the_cooldown_it_had():
+    """Otherwise a failing source would clear its own cooldown by failing.
+
+    Same mechanism as the stamp above and the same reason it is set before
+    the dispatch: the caller's rollback is what takes it back.
+    """
+    async def refused(source_title_id, title_id):
+        raise RuntimeError("source is down")
+
+    mapping = await _mapping_after(refused, failed_at=_A_WHILE_AGO)
+    assert mapping.chapter_refresh_failed_at is not None
 
 
 async def _sqlite_factory():
