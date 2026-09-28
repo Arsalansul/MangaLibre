@@ -14,7 +14,9 @@ from app.api import mwx as api
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.base import SourceLimits
 from app.services.chapter_providers import mwx as mwx_module
-from app.services.chapter_providers.mwx import MwxChapterProvider, MwxEngine, chapter_number, MANIFEST
+from app.services.chapter_providers.mwx import (
+    MANIFEST, MwxChapterProvider, MwxEngine, UnexpectedSourcePageError, chapter_number,
+)
 from app.services.source_failures import SourceLoginRefused
 from app.services.mwx_transport import (
     HostAllowList, fetch_public, fetch_public_async, normalize_public_url, source_headers,
@@ -346,6 +348,23 @@ def test_source_declared_empty_chapter_list_is_not_a_parser_failure(monkeypatch,
     monkeypatch.setattr(Engine, "manga", manga)
     try:
         assert engine.manga("https://example.test/manga/empty/")["chapters"] == []
+    finally:
+        engine.close()
+
+
+def test_mangatown_temporary_200_page_is_retryable(monkeypatch):
+    from app.vendor.mwx.engine import Engine
+
+    engine = MwxEngine("mangatown", hosts=frozenset({"example.test"}))
+    engine.title_html = "<html><title>Please wait</title></html>"
+
+    def manga(_engine, _url, *, include_chapters=True):
+        raise ParserError("mangatown: главы не найдены; возможно, источник требует адаптер")
+
+    monkeypatch.setattr(Engine, "manga", manga)
+    try:
+        with pytest.raises(UnexpectedSourcePageError):
+            engine.manga("https://example.test/manga/temporary/")
     finally:
         engine.close()
 

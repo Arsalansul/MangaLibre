@@ -61,6 +61,10 @@ DUPLICATE_CHAPTER_SOURCES = frozenset({"mangapoisk", "weebcentral"})
 UNNUMBERED_EXTRA_SOURCES = frozenset({"mangapoisk", "yaoipoisk"})
 
 
+class UnexpectedSourcePageError(RuntimeError):
+    """A 200 response that is not the source page the parser requested."""
+
+
 def plain(value: str) -> str:
     return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", value or "")).split())
 
@@ -432,6 +436,22 @@ class MwxEngine(Engine):
                 and 'class="chapter-list"' in getattr(self, "chapter_list_html", "")
                 and "data-chapterno" not in getattr(self, "chapter_list_html", "")
             )
+            # MangaTown occasionally answers a title request with a temporary
+            # 200 page that contains neither its chapter container nor one of
+            # the explicit empty/licensed messages above. The generic engine
+            # can only report "no chapters", which chapter_refresh treats as a
+            # permanent parser defect. A page without the recipe's own anchor
+            # proves no such thing: retry it instead of parking the mapping.
+            mangatown_unrecognized = (
+                self.parser == "mangatown"
+                and "главы не найдены" in str(exc)
+                and not source_declares_empty
+                and self._chapter_list_anchor().casefold() not in title_html
+            )
+            if mangatown_unrecognized:
+                raise UnexpectedSourcePageError(
+                    "mangatown: временная страница не содержит блока глав"
+                ) from exc
             if (
                 include_chapters
                 and "главы не найдены" in str(exc)
