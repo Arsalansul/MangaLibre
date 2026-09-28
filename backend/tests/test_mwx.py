@@ -352,14 +352,15 @@ def test_source_declared_empty_chapter_list_is_not_a_parser_failure(monkeypatch,
         engine.close()
 
 
-def test_mangatown_temporary_200_page_is_retryable(monkeypatch):
+@pytest.mark.parametrize("parser", ["mangahere", "mangatown"])
+def test_temporary_200_page_without_chapters_is_retryable(monkeypatch, parser):
     from app.vendor.mwx.engine import Engine
 
-    engine = MwxEngine("mangatown", hosts=frozenset({"example.test"}))
+    engine = MwxEngine(parser, hosts=frozenset({"example.test"}))
     engine.title_html = "<html><title>Please wait</title></html>"
 
     def manga(_engine, _url, *, include_chapters=True):
-        raise ParserError("mangatown: главы не найдены; возможно, источник требует адаптер")
+        raise ParserError(f"{parser}: главы не найдены; возможно, источник требует адаптер")
 
     monkeypatch.setattr(Engine, "manga", manga)
     try:
