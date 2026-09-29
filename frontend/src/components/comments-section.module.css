@@ -36,7 +36,7 @@
 .replies { margin:.8rem 0 0 3rem; padding-left:1.25rem; border-left:1px solid var(--line); }
 .reply { padding:.95rem 0; }
 .replyComposer,.editor { margin:.8rem 0 .8rem 3rem; border:1px solid var(--line); background:var(--surface); }
-.replyComposer>div,.editor>div { display:flex; align-items:center; justify-content:flex-end; gap:.65rem; padding:.5rem .65rem; border-top:1px solid var(--line); }
+.replyComposer>div:last-child,.editor>div:last-child { display:flex; align-items:center; justify-content:flex-end; gap:.65rem; padding:.5rem .65rem; border-top:1px solid var(--line); }
 .replyComposer label { margin-right:auto; }
 .replyComposer button,.editor button { min-height:2rem; padding:0 .65rem; color:var(--muted); font-size:.75rem; }
 .empty { display:grid; justify-items:center; padding:3.5rem 1rem; color:var(--muted); text-align:center; }

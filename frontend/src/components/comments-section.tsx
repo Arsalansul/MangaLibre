@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Eye, EyeOff, MessageCircle, Pencil, Send, ThumbsDown, ThumbsUp, Trash2, X } from "lucide-react";
 import { useAuth } from "@/lib/auth";
+import { EmojiTextarea } from "@/components/emoji-textarea";
 import { createComment, deleteComment, editComment, fetchTargetComments, reactToComment, removeCommentReaction, type CommentSort, type CommentTarget } from "@/lib/api";
 import { localize, useUiLocale } from "@/stores/ui-locale";
 import type { Comment } from "@/types/types";
@@ -124,7 +125,7 @@ export function CommentsSection({ target, initialComments, lazy = false, tone = 
       </div>
 
       <form onSubmit={submit} className={styles.composer}>
-        <textarea value={text} onFocus={() => requireAuth()} onChange={(event) => setText(event.target.value)} maxLength={4000} rows={4} placeholder={l("Поделитесь впечатлением…", "Share your thoughts…")} aria-label={l("Новый комментарий", "New comment")} />
+        <EmojiTextarea value={text} onFocus={() => requireAuth()} onChange={setText} locale={locale} maxLength={4000} rows={4} placeholder={l("Поделитесь впечатлением…", "Share your thoughts…")} ariaLabel={l("Новый комментарий", "New comment")} />
         <div className={styles.composerBar}>
           <label><input type="checkbox" checked={spoiler} onChange={(event) => setSpoiler(event.target.checked)} /><EyeOff aria-hidden />{l("Содержит спойлер", "Contains spoilers")}</label>
           <button type="submit" disabled={submitting || !text.trim()}>{submitting ? l("Отправляем…", "Posting…") : l("Отправить", "Post")}<Send aria-hidden /></button>
@@ -141,6 +142,7 @@ export function CommentsSection({ target, initialComments, lazy = false, tone = 
 }
 
 function CommentItem({ comment, target, currentUserId, requireAuth, reload, l, nested = false }: { comment: Comment; target: CommentTarget; currentUserId: number | null; requireAuth: () => boolean; reload: () => Promise<void>; l: (ru: string, en: string) => string; nested?: boolean }) {
+  const locale = useUiLocale((state) => state.locale);
   const [replying, setReplying] = useState(false);
   const [editing, setEditing] = useState(false);
   const [revealed, setRevealed] = useState(false);
@@ -159,7 +161,7 @@ function CommentItem({ comment, target, currentUserId, requireAuth, reload, l, n
   return <article className={`${styles.comment} ${nested ? styles.reply : ""}`}>
     <header><span className={styles.avatar} aria-hidden>{comment.username.slice(0, 1).toUpperCase()}</span><div><strong>{comment.username}</strong><time dateTime={comment.created_at}>{new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(comment.created_at))}</time></div></header>
     {comment.is_deleted ? <p className={styles.deleted}>{l("Комментарий удалён", "Comment deleted")}</p>
-      : editing ? <div className={styles.editor}><textarea value={draft} onChange={(event) => setDraft(event.target.value)} rows={3} maxLength={4000} /><div><button type="button" onClick={() => { setEditing(false); setDraft(comment.text); }}>{l("Отмена", "Cancel")}</button><button type="button" onClick={save}>{l("Сохранить", "Save")}</button></div></div>
+      : editing ? <div className={styles.editor}><EmojiTextarea value={draft} onChange={setDraft} locale={locale} rows={3} maxLength={4000} /><div><button type="button" onClick={() => { setEditing(false); setDraft(comment.text); }}>{l("Отмена", "Cancel")}</button><button type="button" onClick={save}>{l("Сохранить", "Save")}</button></div></div>
       : comment.is_spoiler && !revealed ? <button type="button" className={styles.spoiler} onClick={() => setRevealed(true)}><Eye aria-hidden /><span><strong>{l("Спойлер скрыт", "Spoiler hidden")}</strong>{l("Нажмите, чтобы показать", "Click to reveal")}</span></button>
       : <p className={styles.body}>{comment.text}{comment.edited_at && <small>{l("изменено", "edited")}</small>}</p>}
     {!comment.is_deleted && <div className={styles.actions}>
@@ -168,7 +170,7 @@ function CommentItem({ comment, target, currentUserId, requireAuth, reload, l, n
       {!nested && <button type="button" onClick={() => { if (requireAuth()) setReplying(!replying); }}>{l("Ответить", "Reply")}<ChevronDown aria-hidden /></button>}
       {mine && <><button type="button" onClick={() => setEditing(true)}><Pencil aria-hidden />{l("Изменить", "Edit")}</button><button type="button" onClick={() => void mutate(() => deleteComment(comment.id))}><Trash2 aria-hidden />{l("Удалить", "Delete")}</button></>}
     </div>}
-    {replying && <form className={styles.replyComposer} onSubmit={sendReply}><textarea autoFocus value={reply} onChange={(event) => setReply(event.target.value)} rows={3} placeholder={l(`Ответить ${comment.username}`, `Reply to ${comment.username}`)} /><div><label><input type="checkbox" checked={replySpoiler} onChange={(event) => setReplySpoiler(event.target.checked)} />{l("Спойлер", "Spoiler")}</label><button type="button" onClick={() => setReplying(false)}>{l("Отмена", "Cancel")}</button><button type="submit" disabled={!reply.trim()}>{l("Ответить", "Reply")}</button></div></form>}
+    {replying && <form className={styles.replyComposer} onSubmit={sendReply}><EmojiTextarea autoFocus value={reply} onChange={setReply} locale={locale} rows={3} maxLength={4000} placeholder={l(`Ответить ${comment.username}`, `Reply to ${comment.username}`)} ariaLabel={l(`Ответить ${comment.username}`, `Reply to ${comment.username}`)} /><div><label><input type="checkbox" checked={replySpoiler} onChange={(event) => setReplySpoiler(event.target.checked)} />{l("Спойлер", "Spoiler")}</label><button type="button" onClick={() => setReplying(false)}>{l("Отмена", "Cancel")}</button><button type="submit" disabled={!reply.trim()}>{l("Ответить", "Reply")}</button></div></form>}
     {!!comment.replies.length && <div className={styles.replies}>{comment.replies.map((item) => <CommentItem key={item.id} comment={item} target={target} currentUserId={currentUserId} requireAuth={requireAuth} reload={reload} l={l} nested />)}</div>}
   </article>;
 }
