@@ -330,6 +330,7 @@ def test_yagami_reader_url_defines_chapter_identity(path, title, expected):
 
 
 @pytest.mark.parametrize("parser,marker", [
+    ("mangabuff", ">Нет глав</button>"),
     ("mangahere", "No Chapters."),
     ("mangatown", "No Manga Chapter"),
     ("mangatown", "The series One Piece has been licensed, it is not available in MangaTown."),

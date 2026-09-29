@@ -415,6 +415,7 @@ class MwxEngine(Engine):
             # successful answer, not a broken recipe worth disabling and
             # reporting to Telegram.
             empty_markers = {
+                "mangabuff": (">Нет глав</button>",),
                 "mangahere": ("No Chapters.",),
                 "mangatown": (
                     "No Manga Chapter",
