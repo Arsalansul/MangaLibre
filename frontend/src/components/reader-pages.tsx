@@ -383,6 +383,14 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     loadPageView();
   }, [loadPageView, loadUiLocale]);
 
+  // Phones already have the reader's own progress bar fixed at the bottom.
+  // Hide the browser scrollbar only while this screen is mounted; the class is
+  // media-gated in CSS, so desktop readers and every other page keep theirs.
+  useEffect(() => {
+    document.documentElement.classList.add("reader-scrollbar-hidden");
+    return () => document.documentElement.classList.remove("reader-scrollbar-hidden");
+  }, []);
+
   const centerActiveChapter = useCallback((list: HTMLElement | null, active: HTMLElement | null) => {
     if (!list || !active) return;
     list.scrollTo({

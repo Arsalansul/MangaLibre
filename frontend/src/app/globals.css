@@ -83,6 +83,16 @@
     background: #5a5045;
     border: 3px solid #101512;
   }
+
+  @media (max-width: 1279px) {
+    html.reader-scrollbar-hidden {
+      scrollbar-width: none;
+    }
+
+    html.reader-scrollbar-hidden::-webkit-scrollbar {
+      display: none;
+    }
+  }
 }
 
 @layer components {
