@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "react-query";
-import { ArrowLeft, ArrowRight, BookOpen, Bug, Check, ChevronLeft, ChevronRight, ExternalLink, GalleryVertical, Languages, Library, List, MessageCircle, PanelLeftClose, PanelRightClose, Rows3, Scroll, Users, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Bug, Check, ChevronLeft, ChevronRight, ExternalLink, GalleryVertical, Languages, Library, List, LoaderCircle, MessageCircle, PanelLeftClose, PanelRightClose, Rows3, Scroll, Users, X } from "lucide-react";
 import { getLocalizedTitle, useTitleDisplayLanguage } from "@/lib/title-language";
 import { useUiLocale, type UiLocale } from "@/stores/ui-locale";
 import { useReaderPageView, type PageView } from "@/stores/page-view";
@@ -51,6 +51,7 @@ const readerMessages = {
     chapterDiscussionHint: "Откроются в боковой панели — место в главе не потеряется",
     firstChapter: "Это первая глава", chapterFinished: "Глава {number} прочитана",
     backToPages: "Вернуться к страницам",
+    loadingChapter: "Загружаем следующую главу",
     reportProblem: "Сообщить о проблеме", reportProblemAria: "Сообщить о проблеме с этой главой",
   },
   en: {
@@ -78,6 +79,7 @@ const readerMessages = {
     chapterDiscussionHint: "They open in the side panel — you keep your place in the chapter",
     firstChapter: "This is the first chapter", chapterFinished: "Chapter {number} finished",
     backToPages: "Back to the pages",
+    loadingChapter: "Loading the next chapter",
     reportProblem: "Report a problem", reportProblemAria: "Report a problem with this chapter",
   },
 } as const;
@@ -167,6 +169,9 @@ const TAP_QUIET = 260;
 // stays where they put themselves, and one who comes back tomorrow is not handed
 // a reader with no controls they no longer remember asking for.
 const IMMERSIVE_KEY = "webmanga:reader-immersive";
+const CHAPTER_NAVIGATION_FALLBACK_MS = 8000;
+
+type ChapterNavigationDirection = "previous" | "next" | "chapter";
 
 export function ReaderPages({ title, titleId, chapters, chapterSources, currentChapter, previousChapter, nextChapter, handoffChapter, pagesData, pagesError }: Props) {
   const router = useRouter();
@@ -209,6 +214,8 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   const commentsRowRef = useRef<HTMLButtonElement | null>(null);
   const backToInfoRef = useRef<HTMLButtonElement | null>(null);
   const [mobileChaptersOpen, setMobileChaptersOpen] = useState(false);
+  const [chapterNavigationDirection, setChapterNavigationDirection] = useState<ChapterNavigationDirection | null>(null);
+  const chapterNavigationFallback = useRef<number | null>(null);
   const desktopChapterListRef = useRef<HTMLElement | null>(null);
   const desktopActiveChapterRef = useRef<HTMLAnchorElement | null>(null);
   const mobileChapterListRef = useRef<HTMLElement | null>(null);
@@ -334,6 +341,25 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   const nextHref = continuation ? `/read/${titleId}/${continuation.id}` : null;
   const chapterLanguage = readingLanguage ? languageLabel(readingLanguage, locale) : "—";
   const chapterLabel = currentChapter ? `${t("chapter")} ${currentChapter.chapter_number}` : t("unavailableChapter");
+  const chapterNavigationPending = chapterNavigationDirection !== null;
+  const previousChapterPending = chapterNavigationDirection === "previous";
+  const nextChapterPending = chapterNavigationDirection === "next";
+
+  const beginChapterNavigation = useCallback((direction: ChapterNavigationDirection, href: string) => {
+    setChapterNavigationDirection(direction);
+    if (chapterNavigationFallback.current !== null) window.clearTimeout(chapterNavigationFallback.current);
+    // A client transition can occasionally stall on mobile Safari while the
+    // next route is being streamed. Never leave both controls permanently
+    // disabled: if the chapter has not arrived, retry it as a normal document
+    // navigation, which does not depend on the stuck router state.
+    chapterNavigationFallback.current = window.setTimeout(() => {
+      window.location.assign(href);
+    }, CHAPTER_NAVIGATION_FALLBACK_MS);
+  }, []);
+
+  useEffect(() => () => {
+    if (chapterNavigationFallback.current !== null) window.clearTimeout(chapterNavigationFallback.current);
+  }, []);
 
   // The chapter list on the title page holds the same cache entry, so marking a
   // chapter here is what makes it show as read when the reader goes back.
@@ -520,14 +546,18 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     )[0];
     if (destination) {
       setMobileChaptersOpen(false);
-      router.push(`/read/${titleId}/${destination.id}`);
+      const href = `/read/${titleId}/${destination.id}`;
+      beginChapterNavigation("chapter", href);
+      router.push(href, { scroll: false });
     }
   };
 
   const changeSource = (chapterId: number) => {
     if (!currentChapter || chapterId === currentChapter.id) return;
     setMobileChaptersOpen(false);
-    router.push(`/read/${titleId}/${chapterId}`);
+    const href = `/read/${titleId}/${chapterId}`;
+    beginChapterNavigation("chapter", href);
+    router.push(href, { scroll: false });
   };
 
   // A keyboard move is a scroll the reader asked for, so it glides the way the
@@ -589,7 +619,13 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   useEffect(() => {
     const requested = Number(/^#page-(\d+)$/.exec(window.location.hash)?.[1] ?? 1);
     setPage(Math.min(Math.max(requested, 1), Math.max(pages.length, 1)));
+    setChapterNavigationDirection(null);
+    if (chapterNavigationFallback.current !== null) {
+      window.clearTimeout(chapterNavigationFallback.current);
+      chapterNavigationFallback.current = null;
+    }
     if (requested > 1 && pages.length) window.requestAnimationFrame(() => scrollToPage(requested));
+    else window.scrollTo({ top: 0, behavior: "auto" });
   }, [currentChapter?.id, pages.length, scrollToPage]);
 
   // `replaceState`, not a hash assignment: the address bar should name the page
@@ -718,7 +754,10 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
         const full = pullRef.current >= 1;
         pullRef.current = 0;
         setPull(0);
-        if (full && nextHref) router.push(nextHref);
+        if (full && nextHref) {
+          beginChapterNavigation("next", nextHref);
+          router.push(nextHref, { scroll: false });
+        }
         return;
       }
       if (held.axis !== "x") return;
@@ -728,7 +767,8 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       const passed = Math.abs(held.dx) >= reach || (Math.abs(held.dx) >= SWIPE_FLICK && speed >= SWIPE_FLICK_SPEED);
       if (href && passed) {
         settle(Math.sign(held.dx), held.dx, "commit");
-        window.setTimeout(() => router.push(href), SWIPE_COMMIT_MS);
+        beginChapterNavigation(held.dx > 0 ? "previous" : "next", href);
+        window.setTimeout(() => router.push(href, { scroll: false }), SWIPE_COMMIT_MS);
         return;
       }
       settle(Math.sign(held.dx), 0, "settle");
@@ -747,7 +787,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       window.removeEventListener("scroll", scrolled);
       window.clearTimeout(swipeTimer.current);
     };
-  }, [mobileComments, nextHref, previousHref, router, toggleImmersive]);
+  }, [beginChapterNavigation, mobileComments, nextHref, previousHref, router, toggleImmersive]);
 
   useEffect(() => {
     setReduceMotion(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
@@ -799,8 +839,14 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       if (event.key === "Escape" && mobileComments) { closeMobileComments(); return; }
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, select, textarea, button, a, [contenteditable='true']")) return;
-      if (event.key === "ArrowLeft" && previousHref) router.push(previousHref);
-      if (event.key === "ArrowRight" && nextHref) router.push(nextHref);
+      if (event.key === "ArrowLeft" && previousHref) {
+        beginChapterNavigation("previous", previousHref);
+        router.push(previousHref, { scroll: false });
+      }
+      if (event.key === "ArrowRight" && nextHref) {
+        beginChapterNavigation("next", nextHref);
+        router.push(nextHref, { scroll: false });
+      }
       if (event.key === "Escape") router.push(`/title/${titleId}`);
       if (!pages.length) return;
       // Sideways moves the chapter, up and down move the page: the axis matches the
@@ -828,7 +874,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       window.removeEventListener("wheel", release);
       window.removeEventListener("touchstart", release);
     };
-  }, [bugOpen, glideBy, mobileComments, nextHref, page, pages.length, panelView, previousHref, router, scrollToPage, showStrip, titleId]);
+  }, [beginChapterNavigation, bugOpen, glideBy, mobileComments, nextHref, page, pages.length, panelView, previousHref, router, scrollToPage, showStrip, titleId]);
 
   // Switching the view relays every image on the screen, so the page the reader
   // was on has to be found again afterwards. Without that a mid-chapter switch
@@ -980,7 +1026,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
         {chaptersInLanguage.map((chapter) => {
         const active = chapter.id === currentChapter?.id;
         const read = isRead(chapter);
-        return <Link ref={active ? mobileActiveChapterRef : undefined} key={chapter.id} href={chapterLink(chapter)} target={chapter.external_url ? "_blank" : undefined} rel={chapter.external_url ? "noopener noreferrer" : undefined} onClick={() => setMobileChaptersOpen(false)} className={`flex min-h-11 items-center justify-between gap-2 border-b border-white/[0.06] px-3 text-sm ${active ? "text-[#f05a50]" : read ? "text-[#8a867f]" : "text-[#bbb6ad]"}`}><span>{t("chapter")} {chapter.chapter_number}</span><span className="flex shrink-0 items-center gap-2">{read && !active && <Check className="h-3.5 w-3.5" role="img" aria-label={t("chapterRead")} />}{chapter.external_url && <ExternalLink className="h-3.5 w-3.5" />}</span></Link>;
+        return <Link ref={active ? mobileActiveChapterRef : undefined} key={chapter.id} href={chapterLink(chapter)} scroll={chapter.external_url ? undefined : false} target={chapter.external_url ? "_blank" : undefined} rel={chapter.external_url ? "noopener noreferrer" : undefined} onClick={() => { setMobileChaptersOpen(false); if (!chapter.external_url && !active) beginChapterNavigation("chapter", chapterLink(chapter)); }} className={`flex min-h-11 items-center justify-between gap-2 border-b border-white/[0.06] px-3 text-sm ${active ? "text-[#f05a50]" : read ? "text-[#8a867f]" : "text-[#bbb6ad]"}`}><span>{t("chapter")} {chapter.chapter_number}</span><span className="flex shrink-0 items-center gap-2">{read && !active && <Check className="h-3.5 w-3.5" role="img" aria-label={t("chapterRead")} />}{chapter.external_url && <ExternalLink className="h-3.5 w-3.5" />}</span></Link>;
       })}</nav>}
 
       <aside className={`fixed inset-y-0 left-0 z-40 hidden border-r border-white/10 bg-[#0a0c0b] xl:flex xl:flex-col ${chromeRestored ? "transition-[width] duration-300" : ""} ${leftOpen ? "w-[310px]" : "w-16"}`} aria-label={t("chapterNavigation")}>
@@ -1002,7 +1048,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
               // long what the reader is looking for is the first row that is
               // still bright, and the check keeps that legible without colour.
               const read = isRead(chapter);
-              return <Link ref={active ? desktopActiveChapterRef : undefined} key={chapter.id} href={chapterLink(chapter)} target={chapter.external_url ? "_blank" : undefined} rel={chapter.external_url ? "noopener noreferrer" : undefined} aria-current={active ? "page" : undefined} className={`flex min-h-11 items-center justify-between gap-2 border-l-2 px-5 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#d33b31] ${active ? "border-[#d33b31] bg-[#351512] text-[#f05a50]" : read ? "border-transparent text-[#8a867f] hover:bg-white/[0.04] hover:text-[#d8d3ca]" : "border-transparent text-[#a8a49d] hover:bg-white/[0.04] hover:text-white"}`}><span>{t("chapter")} {chapter.chapter_number}</span><span className="flex shrink-0 items-center gap-2">{read && !active && <Check className="h-3.5 w-3.5" role="img" aria-label={t("chapterRead")} />}{chapter.external_url && <ExternalLink className="h-3.5 w-3.5" aria-label={t("externalChapter")} />}</span></Link>;
+              return <Link ref={active ? desktopActiveChapterRef : undefined} key={chapter.id} href={chapterLink(chapter)} scroll={chapter.external_url ? undefined : false} target={chapter.external_url ? "_blank" : undefined} rel={chapter.external_url ? "noopener noreferrer" : undefined} onClick={() => { if (!chapter.external_url && !active) beginChapterNavigation("chapter", chapterLink(chapter)); }} aria-current={active ? "page" : undefined} className={`flex min-h-11 items-center justify-between gap-2 border-l-2 px-5 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#d33b31] ${active ? "border-[#d33b31] bg-[#351512] text-[#f05a50]" : read ? "border-transparent text-[#8a867f] hover:bg-white/[0.04] hover:text-[#d8d3ca]" : "border-transparent text-[#a8a49d] hover:bg-white/[0.04] hover:text-white"}`}><span>{t("chapter")} {chapter.chapter_number}</span><span className="flex shrink-0 items-center gap-2">{read && !active && <Check className="h-3.5 w-3.5" role="img" aria-label={t("chapterRead")} />}{chapter.external_url && <ExternalLink className="h-3.5 w-3.5" aria-label={t("externalChapter")} />}</span></Link>;
             })}
           </nav>
           <Link href={`/title/${titleId}`} className="m-5 flex h-12 items-center justify-center gap-2 border border-white/15 text-sm text-[#d8d3ca] hover:border-white/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]"><ChevronLeft className="h-4 w-4" />{t("backToTitle")}</Link>
@@ -1051,9 +1097,9 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
                 // The fill is the pull: keep dragging up once the artwork has run
                 // out and this button loads itself, so the gesture and the control
                 // it stands in for are visibly the same thing.
-                <Link href={nextHref} className="relative mt-4 flex h-12 items-center justify-center overflow-hidden bg-[#b7352d] px-4 text-sm font-medium text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d33b31]">
+                <Link href={nextHref} scroll={false} aria-busy={nextChapterPending} aria-disabled={chapterNavigationPending} onClick={() => beginChapterNavigation("next", nextHref)} className={`relative mt-4 flex h-12 items-center justify-center overflow-hidden bg-[#b7352d] px-4 text-sm font-medium text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d33b31] ${chapterNavigationPending ? "pointer-events-none opacity-75" : ""}`}>
                   <span aria-hidden className="absolute inset-y-0 left-0 bg-[#d33b31]" style={{ width: `${pull * 100}%` }} />
-                  <span className="relative flex min-w-0 items-center gap-2"><span className="truncate">{t("nextChapter")} · {t("chapter")} {continuation.chapter_number}</span><ChevronRight className="h-4 w-4 shrink-0" aria-hidden /></span>
+                  <span className="relative flex min-w-0 items-center gap-2"><span className="truncate">{nextChapterPending ? t("loadingChapter") : `${t("nextChapter")} · ${t("chapter")} ${continuation.chapter_number}`}</span>{nextChapterPending ? <LoaderCircle className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden /> : <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />}</span>
                 </Link>
               ) : (
                 <p className="mt-4 flex h-12 items-center justify-center border border-white/10 text-sm text-[#89867f]">{t("lastChapter")}</p>
@@ -1124,7 +1170,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
             </div>
             <dl className="space-y-6 border-b border-white/10 py-7 text-sm"><div><dt className="flex items-center gap-2 text-[#89867f]"><Languages className="h-4 w-4" />{t("readingLanguage")}</dt><dd className="mt-3"><select value={readingLanguage} onChange={(event) => changeReadingLanguage(event.target.value)} className="h-11 w-full border border-white/15 bg-[#111412] px-3 text-sm text-[#e8e4dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]" aria-label={t("chooseTranslation")}>{availableLanguages.map((language) => <option key={language} value={language}>{languageLabel(language, locale)}</option>)}</select></dd><dd className="mt-2 text-xs leading-5 text-[#77746f]">{t("onlyAvailableLanguages")}</dd></div><div>{translationBlock}</div><div>{pageViewControl}</div><div>{commentsRow}</div>{bugReportRow && <div>{bugReportRow}</div>}</dl>
             </div>
-            <div className="mt-6 border-t border-white/10 pt-6"><p className="text-sm text-[#89867f]">{t("nextChapter")}</p><p className="mt-2 text-xl font-semibold">{continuation ? `${t("chapter")} ${continuation.chapter_number}` : t("lastChapter")}{handoffName && <span className="font-normal text-[#89867f]"> · {handoffName}</span>}</p>{handoff && <p className="mt-2 text-xs leading-5 text-[#89867f]">{t("handoffHint")}</p>}{nextHref && <Link href={nextHref} className="mt-5 flex h-12 items-center justify-between bg-[#b7352d] px-5 text-sm font-medium hover:bg-[#c83c33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]">{t("nextChapter")}<ChevronRight className="h-4 w-4" /></Link>}</div>
+            <div className="mt-6 border-t border-white/10 pt-6"><p className="text-sm text-[#89867f]">{t("nextChapter")}</p><p className="mt-2 text-xl font-semibold">{continuation ? `${t("chapter")} ${continuation.chapter_number}` : t("lastChapter")}{handoffName && <span className="font-normal text-[#89867f]"> · {handoffName}</span>}</p>{handoff && <p className="mt-2 text-xs leading-5 text-[#89867f]">{t("handoffHint")}</p>}{nextHref && <Link href={nextHref} scroll={false} aria-busy={nextChapterPending} aria-disabled={chapterNavigationPending} onClick={() => beginChapterNavigation("next", nextHref)} className={`mt-5 flex h-12 items-center justify-between bg-[#b7352d] px-5 text-sm font-medium hover:bg-[#c83c33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31] ${chapterNavigationPending ? "pointer-events-none opacity-75" : ""}`}>{nextChapterPending ? t("loadingChapter") : t("nextChapter")}{nextChapterPending ? <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <ChevronRight className="h-4 w-4" />}</Link>}</div>
             <button onClick={() => setInfoOpen(false)} className="mt-6 flex h-11 items-center justify-center gap-2 border border-white/15 text-sm text-[#b8b3aa] hover:border-white/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]"><PanelRightClose className="h-4 w-4" />{t("collapsePanel")}</button>
           </div>
           <div className={`${panelView === "comments" ? "flex" : "hidden"} min-h-0 flex-1 flex-col`}>
@@ -1144,7 +1190,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       </aside>
 
       <footer data-reader-chrome className={`fixed inset-x-0 bottom-0 z-50 h-[76px] border-t border-white/10 bg-[#090b0a]/95 px-4 xl:px-6 ${chromeAnimated ? "transition-[left,right,transform,visibility] duration-200" : chromeRestored ? "transition-[left,right]" : ""} ${immersive ? "invisible translate-y-full xl:visible xl:translate-y-0" : ""} ${leftOpen ? "xl:left-[310px]" : "xl:left-16"} ${rightOpen ? "xl:right-[324px]" : "xl:right-16"}`}>
-        <div className="mx-auto flex h-full max-w-[900px] items-center gap-3 xl:gap-4"><NavButton href={previousHref} label={t("previousChapter")}><ArrowLeft className="h-4 w-4" /></NavButton><div className="min-w-0 flex-1">{mobileComments ? (
+        <div className="mx-auto flex h-full max-w-[900px] items-center gap-3 xl:gap-4"><NavButton href={previousHref} label={t("previousChapter")} pending={previousChapterPending} disabled={chapterNavigationPending} onNavigate={() => { if (previousHref) beginChapterNavigation("previous", previousHref); }}>{previousChapterPending ? <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : <ArrowLeft className="h-4 w-4" />}</NavButton><div className="min-w-0 flex-1">{mobileComments ? (
           // The bar keeps its shape across both views -- same arrows, same four
           // squares, nothing moving sideways when the column swaps -- and only
           // the middle says which of the two is showing.
@@ -1164,7 +1210,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
               the progress bar they were already watching. */}
           <div className="relative"><div className="h-1 bg-white/10"><div className="h-full bg-[#d33b31] transition-[width]" style={{ width: `${progress}%` }} /></div>
             {pages.length > 1 && <input type="range" min={1} max={pages.length} step={1} value={page} onChange={(event) => scrollToPage(Number(event.target.value))} aria-label={t("goToPage")} aria-valuetext={t("pageAlt", { page, total: pages.length })} className="absolute inset-x-0 -top-[22px] h-11 w-full cursor-pointer appearance-none bg-transparent focus:outline-none [&::-webkit-slider-runnable-track]:h-11 [&::-webkit-slider-runnable-track]:bg-transparent [&::-webkit-slider-thumb]:mt-[15px] [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-[#090b0a] [&::-webkit-slider-thumb]:bg-[#e8dfcf] [&::-moz-range-track]:h-11 [&::-moz-range-track]:bg-transparent [&::-moz-range-thumb]:h-3.5 [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:appearance-none [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-[#090b0a] [&::-moz-range-thumb]:bg-[#e8dfcf] focus-visible:[&::-webkit-slider-thumb]:ring-2 focus-visible:[&::-webkit-slider-thumb]:ring-[#d33b31] focus-visible:[&::-moz-range-thumb]:ring-2 focus-visible:[&::-moz-range-thumb]:ring-[#d33b31]" />}
-          </div></>)}</div><NavButton href={nextHref} label={t("nextChapter")}><ArrowRight className="h-4 w-4" /></NavButton>
+          </div></>)}</div><NavButton href={nextHref} label={t("nextChapter")} pending={nextChapterPending} disabled={chapterNavigationPending} onNavigate={() => { if (nextHref) beginChapterNavigation("next", nextHref); }}>{nextChapterPending ? <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : <ArrowRight className="h-4 w-4" />}</NavButton>
         {currentChapter && !currentChapter.external_url && <>
           <span aria-hidden className="h-6 w-px shrink-0 bg-white/10 xl:hidden" />
           {/* The one place on a phone where the size of the discussion can be
@@ -1199,6 +1245,6 @@ function ReaderState({ icon, title, body, children }: { icon: React.ReactNode; t
   return <section className="grid min-h-[70vh] place-items-center bg-[#eadfc8] px-6 text-center text-[#171513]" role="status"><div className="max-w-lg text-[#9a312a]">{icon}<h1 className="mt-6 text-3xl font-semibold tracking-[-0.03em] text-[#171513]">{title}</h1><p className="mx-auto mt-4 max-w-md leading-7 text-[#5d554a]">{body}</p>{children}</div></section>;
 }
 
-function NavButton({ href, label, children }: { href: string | null; label: string; children: React.ReactNode }) {
-  return href ? <Link href={href} aria-label={label} className="grid h-11 w-11 shrink-0 place-items-center border border-white/15 hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31]">{children}</Link> : <span aria-hidden className="grid h-11 w-11 shrink-0 place-items-center border border-white/10 text-white/20">{children}</span>;
+function NavButton({ href, label, pending, disabled, onNavigate, children }: { href: string | null; label: string; pending: boolean; disabled: boolean; onNavigate: () => void; children: React.ReactNode }) {
+  return href ? <Link href={href} scroll={false} aria-label={label} aria-busy={pending} aria-disabled={disabled} onClick={onNavigate} className={`grid h-11 w-11 shrink-0 place-items-center border border-white/15 hover:border-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d33b31] ${disabled ? "pointer-events-none opacity-60" : ""}`}>{children}</Link> : <span aria-hidden className="grid h-11 w-11 shrink-0 place-items-center border border-white/10 text-white/20">{children}</span>;
 }
