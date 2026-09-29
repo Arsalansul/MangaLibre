@@ -241,6 +241,11 @@ class Settings(BaseSettings):
     # reports must still boot.
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_BUG_CHAT_ID: str = ""
+    # Optional account linking through the same bot. Outbound bug reports do
+    # not require these values, and leaving them empty keeps linking disabled.
+    TELEGRAM_BOT_USERNAME: str = ""
+    TELEGRAM_WEBHOOK_URL: str = ""
+    TELEGRAM_WEBHOOK_SECRET: str = ""
     # The other direction of the same bot: the server reporting that a
     # background pass has stopped working. A separate chat because the readers
     # are different people -- whoever triages reader complaints is not
@@ -289,6 +294,13 @@ class Settings(BaseSettings):
     PASSWORD_RESET_RATE_LIMIT: int = 5
     PASSWORD_RESET_RATE_WINDOW_SECONDS: int = 3600
 
+    # VK ID OAuth 2.1. No secret is needed for the PKCE authorization-code
+    # flow. The callback URL must exactly match the one registered in VK ID.
+    VK_ID_CLIENT_ID: str = ""
+    VK_ID_REDIRECT_URI: str = ""
+    VK_ID_BASE_URL: str = "https://id.vk.com"
+    EXTERNAL_LINK_EXPIRE_MINUTES: int = 10
+
     # CORS. The site's own origin, not the API's: this lists the pages allowed
     # to call us from somewhere else. Port 3000 stopped being an entry point
     # when the frontend container stopped publishing it.
@@ -311,6 +323,19 @@ class Settings(BaseSettings):
     def alerts_enabled(self) -> bool:
         """Both halves or nothing, the same way bug reports are."""
         return bool(self.TELEGRAM_BOT_TOKEN.strip() and self.TELEGRAM_ALERT_CHAT_ID.strip())
+
+    @property
+    def telegram_linking_enabled(self) -> bool:
+        return all(value.strip() for value in (
+            self.TELEGRAM_BOT_TOKEN,
+            self.TELEGRAM_BOT_USERNAME,
+            self.TELEGRAM_WEBHOOK_URL,
+            self.TELEGRAM_WEBHOOK_SECRET,
+        ))
+
+    @property
+    def vk_linking_enabled(self) -> bool:
+        return bool(self.VK_ID_CLIENT_ID.strip() and self.VK_ID_REDIRECT_URI.strip())
 
     @property
     def heartbeat_enabled(self) -> bool:

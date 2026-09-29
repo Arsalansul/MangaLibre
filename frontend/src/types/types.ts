@@ -131,6 +131,26 @@ export interface User {
   teams: TeamMembership[];
 }
 
+export type ExternalAccountProvider = "telegram" | "vk";
+
+export interface ExternalAccount {
+  provider: ExternalAccountProvider;
+  username: string | null;
+  display_name: string | null;
+  connected_at: string;
+}
+
+export interface ExternalAccountsState {
+  accounts: ExternalAccount[];
+  telegram_enabled: boolean;
+  vk_enabled: boolean;
+}
+
+export interface ExternalLinkStart {
+  url: string;
+  expires_at: string;
+}
+
 // ─── Translation teams ───
 
 export type TeamLinkKind = "boosty" | "patreon" | "telegram" | "discord" | "vk" | "site" | "other";

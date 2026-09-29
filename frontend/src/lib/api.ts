@@ -39,6 +39,9 @@ import type {
   TeamReleasePage,
   BugReportConfig,
   BugReportPayload,
+  ExternalAccountsState,
+  ExternalLinkStart,
+  ExternalAccountProvider,
 } from "@/types/types";
 
 // The browser asks the origin it already has open, which is the only answer
@@ -361,6 +364,25 @@ export async function confirmPasswordReset(token: string, password: string): Pro
 export async function fetchMe(): Promise<User> {
   const { data } = await api.get<User>("/api/users/me");
   return data;
+}
+
+export async function fetchExternalAccounts(): Promise<ExternalAccountsState> {
+  const { data } = await api.get<ExternalAccountsState>("/api/external-accounts/");
+  return data;
+}
+
+export async function startTelegramAccountLink(): Promise<ExternalLinkStart> {
+  const { data } = await api.post<ExternalLinkStart>("/api/external-accounts/telegram/start");
+  return data;
+}
+
+export async function startVkAccountLink(): Promise<ExternalLinkStart> {
+  const { data } = await api.post<ExternalLinkStart>("/api/external-accounts/vk/start");
+  return data;
+}
+
+export async function unlinkExternalAccount(provider: ExternalAccountProvider): Promise<void> {
+  await api.delete(`/api/external-accounts/${provider}`);
 }
 
 // ─── Library ───

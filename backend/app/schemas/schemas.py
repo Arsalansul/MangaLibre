@@ -309,6 +309,24 @@ class UserResponse(UserBase):
         from_attributes = True
 
 
+class ExternalAccountResponse(BaseModel):
+    provider: str
+    username: Optional[str] = None
+    display_name: Optional[str] = None
+    connected_at: datetime
+
+
+class ExternalAccountsResponse(BaseModel):
+    accounts: List[ExternalAccountResponse] = Field(default_factory=list)
+    telegram_enabled: bool = False
+    vk_enabled: bool = False
+
+
+class ExternalLinkStartResponse(BaseModel):
+    url: str
+    expires_at: datetime
+
+
 class Token(BaseModel):
     access_token: str
     refresh_token: str

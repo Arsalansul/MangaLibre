@@ -15,14 +15,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.allocator import configure_allocator
 from app.core.config import get_settings
 from app.api import mwx
-from app.api import catalog, covers, feedback, search, users, library, ratings, social, reviews, admin, recommendations, mangadex, nyora, teams, uploads
+from app.api import catalog, covers, external_accounts, feedback, search, users, library, ratings, social, reviews, admin, recommendations, mangadex, nyora, teams, uploads
 from app.database.session import background_engine, background_session, engine
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.catalog_cache import catalog_cache
 from app.services.image_proxy import close_image_clients
 from app.services.page_cache import page_list_cache
 from app.services.rate_limit import rate_limiter
-from app.services import canaries, heartbeat, telegram
+from app.services import canaries, external_identity, heartbeat, telegram
 from app.services.transactional_email import close_email_sender
 from app.services.redis_lock import redis_lock_manager
 from app.services.mwx_catalog import discover_mwx_catalog, enrich_mwx_metadata
@@ -842,6 +842,14 @@ async def lifespan(app: FastAPI):
     register_background_jobs(scheduler)
     scheduler.start()
 
+    if settings.telegram_linking_enabled:
+        try:
+            await external_identity.register_telegram_webhook()
+        except Exception:
+            # Linking is optional. A Telegram outage or a bad webhook must not
+            # keep the catalogue and reader from booting.
+            logger.exception("Telegram account-link webhook could not be registered")
+
     # Awaited, not handed to `asyncio.create_task`. The thing this reports is
     # a container that keeps restarting, and a loop that comes back round in
     # two seconds collects the task long before a Telegram POST finishes --
@@ -866,6 +874,7 @@ async def lifespan(app: FastAPI):
         await close_image_clients()
         await rate_limiter.close()
         await telegram.close_client()
+        await external_identity.close_client()
         await close_email_sender()
         # wait=False: a source read can be thirty seconds out, and stopping the
         # container should not wait for it.
@@ -897,6 +906,7 @@ app.include_router(catalog.router, prefix="/api/catalog", tags=["catalog"])
 app.include_router(recommendations.router, prefix="/api/catalog", tags=["recommendations"])
 app.include_router(search.router, prefix="/api/search", tags=["search"])
 app.include_router(users.router, prefix="/api/users", tags=["users"])
+app.include_router(external_accounts.router, prefix="/api/external-accounts", tags=["external-accounts"])
 app.include_router(library.router, prefix="/api/library", tags=["library"])
 app.include_router(ratings.router, prefix="/api/ratings", tags=["ratings"])
 app.include_router(social.router, prefix="/api/social", tags=["social"])

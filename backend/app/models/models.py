@@ -367,6 +367,53 @@ class User(Base):
     review_likes = relationship("ReviewLike", back_populates="user", cascade="all, delete-orphan")
     refresh_sessions = relationship("RefreshSession", back_populates="user", cascade="all, delete-orphan")
     password_reset_tokens = relationship("PasswordResetToken", back_populates="user", cascade="all, delete-orphan")
+    external_accounts = relationship("ExternalAccount", back_populates="user", cascade="all, delete-orphan")
+    external_link_attempts = relationship("ExternalLinkAttempt", back_populates="user", cascade="all, delete-orphan")
+
+
+class ExternalAccount(Base):
+    """A verified identity at a provider, never an untrusted profile URL."""
+
+    __tablename__ = "external_accounts"
+    __table_args__ = (
+        UniqueConstraint("provider", "external_user_id", name="uq_external_account_identity"),
+        UniqueConstraint("user_id", "provider", name="uq_user_external_provider"),
+        CheckConstraint("provider IN ('telegram', 'vk')", name="ck_external_account_provider"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String, nullable=False, index=True)
+    external_user_id = Column(String, nullable=False)
+    username = Column(String, nullable=True)
+    display_name = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+    user = relationship("User", back_populates="external_accounts")
+
+
+class ExternalLinkAttempt(Base):
+    """Short-lived proof that an external callback belongs to a signed-in user."""
+
+    __tablename__ = "external_link_attempts"
+    __table_args__ = (
+        UniqueConstraint("provider", "token_hash", name="uq_external_link_token"),
+        CheckConstraint("provider IN ('telegram', 'vk')", name="ck_external_link_provider"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String, nullable=False, index=True)
+    token_hash = Column(String(64), nullable=False)
+    # VK OAuth needs the original PKCE verifier for the code exchange. It is
+    # short-lived and useless after `used_at`; Telegram attempts leave it null.
+    code_verifier = Column(String, nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
+    used_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    user = relationship("User", back_populates="external_link_attempts")
 
 
 class RefreshSession(Base):
