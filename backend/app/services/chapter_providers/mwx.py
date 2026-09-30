@@ -395,9 +395,16 @@ class MwxEngine(Engine):
     def _keep_page(self, text, final) -> None:
         # Kept from the title page only: the chapter-list pages fetched
         # afterwards would otherwise overwrite it. See manga() below.
-        if self.parser in {"mangabuff", "mangahere", "mangatown", "mangarawclub"} and re.fullmatch(
-            r"/manga/[^/]+/?", urlsplit(final).path
-        ):
+        path = urlsplit(final).path
+        manga_page = (
+            self.parser in {"mangabuff", "mangahere", "mangatown", "mangarawclub"}
+            and re.fullmatch(r"/manga/[^/]+/?", path)
+        )
+        weebcentral_page = (
+            self.parser == "weebcentral"
+            and re.fullmatch(r"/series/[^/]+/[^/]+/?", path)
+        )
+        if manga_page or weebcentral_page:
             self.title_html = text
         if self.parser == "yaoipoisk" and urlsplit(final).path.endswith("/chaptersList"):
             self.chapter_list_html = text
@@ -421,6 +428,7 @@ class MwxEngine(Engine):
                     "No Manga Chapter",
                     "has been licensed, it is not available in MangaTown",
                 ),
+                "weebcentral": ("This series is currently unavailable",),
             }
             title_html = getattr(self, "title_html", "").casefold()
             source_declares_empty = any(
