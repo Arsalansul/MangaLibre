@@ -204,6 +204,12 @@ def chapter_number(item: dict, *, single: bool = False, parser: str | None = Non
     if not match:
         if single and re.search(r"one.?shot|сингл", label, re.I):
             return "oneshot", None
+        # UniComics uses the work's title as the only release label for single
+        # issue specials. With exactly one parsed row there is no competing
+        # numbering scheme to guess between, and the reader needs a stable
+        # numeric identity just like the site's numbered issues.
+        if single and parser == "unicomics":
+            return "1", None
         raise ParserError(f"Cannot determine actual chapter number: {label[:100]}")
     raw_number = match.group(1).replace(",", ".")
     # MangaKatana uses the fractional token as a sequence identifier: c315.10

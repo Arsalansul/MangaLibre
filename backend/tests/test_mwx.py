@@ -156,6 +156,22 @@ def test_weebcentral_source_specific_label_uses_trailing_number():
     assert chapter == ("59", None)
 
 
+def test_unicomics_single_unnumbered_special_is_chapter_one():
+    provider = MwxChapterProvider({
+        "parser": "unicomics", "name": "UniComics", "language": "ru",
+        "html_hosts": ["unicomics.ru"], "image_hosts": ["unicomics.ru"],
+        "cover_hosts": ["unicomics.ru"], "enabled": True,
+    })
+
+    chapters = provider.chapters_from_metadata({"chapters": [{
+        "link": "https://unicomics.ru/comics/online/grimm-fairy-tales-swimsuit-edition",
+        "title": "Grimm Fairy Tales: Swimsuit Edition",
+    }]})
+
+    assert len(chapters) == 1
+    assert chapters[0].chapter_number == "1"
+
+
 def test_mangahere_requests_pass_the_adult_gate_cookie(monkeypatch):
     captured = {}
 
