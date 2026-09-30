@@ -104,5 +104,6 @@ async def test_local_search_matches_every_name_through_the_indexed_column():
 
     statement = str(db.execute.await_args_list[0].args[0])
     assert statement.count("titles.search_text LIKE") == 2
+    assert statement.count("authors.name") >= 2
     for scanned in ("json_each_text", "json_array_elements_text", "CAST("):
         assert scanned not in statement

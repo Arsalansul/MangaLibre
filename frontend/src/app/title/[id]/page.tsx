@@ -47,7 +47,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
   const statusLabel = title.status ? STATUS_LABELS[title.status] ?? title.status : null;
   const cover = title.cover_image || `https://placehold.co/400x560/1e1e2e/f97316?text=No+Cover`;
   const authors = title.authors ?? [];
-  const authorNames = authors.filter((a) => a.role === "author").map((a) => a.name);
+  const titleAuthors = authors.filter((author) => author.role === "author");
   const description = title.description ? descriptionForDisplay(title.description) : "";
   const chapterCount = maxChapterCount(chapters, sources);
 
@@ -126,10 +126,19 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
                 <span className="text-muted-foreground"><UiText ru="Главы:" en="Chapters:" /></span>{" "}
                 <span className="font-medium">{chapterCount}</span>
               </div>
-              {authorNames.length > 0 && (
+              {titleAuthors.length > 0 && (
                 <div>
                   <span className="text-muted-foreground"><UiText ru="Автор:" en="Author:" /></span>{" "}
-                  <span className="font-medium">{authorNames.join(", ")}</span>
+                  <span className="font-medium">
+                    {titleAuthors.map((author, index) => (
+                      <span key={author.id}>
+                        {index > 0 && ", "}
+                        <Link href={`/search?q=${encodeURIComponent(author.name)}`} className="underline decoration-border underline-offset-4 hover:text-primary">
+                          {author.name}
+                        </Link>
+                      </span>
+                    ))}
+                  </span>
                 </div>
               )}
             </div>

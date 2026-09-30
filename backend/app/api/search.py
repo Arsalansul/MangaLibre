@@ -7,12 +7,12 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.database.session import get_db
-from app.models.models import Title, Genre, SourceTitleMapping
+from app.models.models import Author, Title, Genre, SourceTitleMapping
 from app.schemas.schemas import TitleListResponse
 from app.services.mangadex_service import mangadex_service
 from app.services.chapter_providers import TitleSearchProvider, chapter_provider_registry, mwx_search_provider
@@ -64,6 +64,11 @@ def _name_matches(word: str):
     return Title.search_text.like(f"%{word}%")
 
 
+def _author_matches(word: str):
+    """Match the people credited on a title as well as the title's own names."""
+    return Title.authors.any(func.lower(Author.name).like(f"%{word}%"))
+
+
 def _relevance(q: str):
     """Name it and it comes first.
 
@@ -93,7 +98,10 @@ async def _search_local(
     query = select(Title)
 
     if q:
-        query = query.where(and_(*(_name_matches(word) for word in _search_words(q))))
+        query = query.where(and_(*(
+            or_(_name_matches(word), _author_matches(word))
+            for word in _search_words(q)
+        )))
     if type:
         query = query.where(Title.type == type)
     if year:
@@ -122,7 +130,7 @@ async def search(
     page_size: int = Query(24, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
 ):
-    """Поиск по локальной БД (по названию и альт. названиям)"""
+    """Поиск по локальной БД по названиям и авторам."""
     normalized_q = _normalize_search_text(q)
     total, titles = await _search_local(
         db, normalized_q, type, year, genre, page, page_size
