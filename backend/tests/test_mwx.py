@@ -226,6 +226,31 @@ def test_mangahere_requests_pass_the_adult_gate_cookie(monkeypatch):
     assert captured["headers"]["cookie"] == "isAdult=1"
 
 
+def test_mangahere_reads_every_chapter_list_block():
+    source = load_source("mangahere", MANIFEST.parent / "parsers")
+    chapter_spec = source.data["manga_complete"]["add_chapter"]
+    html = """
+        <div id="chapterlist">
+          <div id="list-1"><ul class="detail-main-list">
+            <li><a href="/manga/work/c999/1.html"><p class="title3">Ch.999</p></a></li>
+          </ul><a onclick="javascript:showMore(this);">Expand</a></div>
+          <div id="list-2" style="display:none"><ul class="detail-main-list">
+            <li><a href="/manga/work/vTBE/c1168/1.html"><p class="title3">Vol.TBE Ch.1168</p></a></li>
+            <li><a href="/manga/work/vTBE/c1000/1.html"><p class="title3">Vol.TBE Ch.1000</p></a></li>
+          </ul><a onclick="javascript:showMore(this);">Expand</a></div>
+        </div>
+        <div class="detail-main-list-ad mt15"></div>
+    """
+
+    chapters = parse_items(html, chapter_spec, "https://www.mangahere.cc/")
+
+    assert [(chapter["title"], chapter["link"]) for chapter in chapters] == [
+        ("Ch.999", "http://m.mangahere.cc/manga/work/c999/1.html"),
+        ("Vol.TBE Ch.1168", "http://m.mangahere.cc/manga/work/vTBE/c1168/1.html"),
+        ("Vol.TBE Ch.1000", "http://m.mangahere.cc/manga/work/vTBE/c1000/1.html"),
+    ]
+
+
 def test_mangapoisk_reads_embedded_page_json(monkeypatch):
     engine = MwxEngine("mangapoisk", hosts=frozenset({"mangapoisk.me"}))
     fixture = (
