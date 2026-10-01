@@ -182,6 +182,29 @@ def chapter_number(item: dict, *, single: bool = False, parser: str | None = Non
     )
     if decimal_slug:
         return f"{decimal_slug.group(1)}.{decimal_slug.group(2)}", None
+    # MangaKatana has three URL shapes for the same chapter identity:
+    # `/c315.10`, `/v7c10`, and `/c0-v2`.  The latter two are commonly used
+    # when the visible label says only "Final Chapter" or "Chapter Extra",
+    # so the label cannot supply the missing number.  Keep MangaKatana's raw
+    # decimal suffix (it is a sequence token, not a decimal fraction) and
+    # retain the volume carried on either side of the chapter token.
+    if parser == "mangakatana":
+        path_identity = re.search(
+            r"/(?:v([0-9]+(?:[.,][0-9]+)?))?c"
+            r"([0-9]+(?:[.,][0-9]+)?)"
+            r"(?:-v([0-9]+(?:[.,][0-9]+)?))?(?:/|$)",
+            path,
+            re.I,
+        )
+        if path_identity:
+            raw_number = path_identity.group(2).replace(",", ".")
+            number = raw_number if "." in raw_number else format(Decimal(raw_number).normalize(), "f")
+            raw_volume = path_identity.group(1) or path_identity.group(3)
+            volume = (
+                format(Decimal(raw_volume.replace(",", ".")).normalize(), "f")
+                if raw_volume else None
+            )
+            return number, volume
     # /c180.2/ is authoritative even if its subtitle mentions "Betsubara #7".
     match = re.search(r"/c" + number_pattern + r"(?:/|$)", path)
     if not match:

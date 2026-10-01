@@ -148,6 +148,22 @@ def test_mangakatana_decimal_suffix_is_a_sequence_identifier():
     }, parser="mangakatana") == ("315.1", None)
 
 
+@pytest.mark.parametrize(("title", "link", "expected"), [
+    (
+        "Vol.7 Final Chapter: We're All Family After All [End]",
+        "https://mangakatana.com/manga/chocolat-kubonouchi-eisaku.7276/v7c10",
+        ("10", "7"),
+    ),
+    (
+        "Chapter Extra v2 : From the Faraway Island [End]",
+        "https://mangakatana.com/manga/dokonimo-nai-kuni.7012/c0-v2",
+        ("0", "2"),
+    ),
+])
+def test_mangakatana_reads_final_and_extra_identity_from_url(title, link, expected):
+    assert chapter_number({"title": title, "link": link}, parser="mangakatana") == expected
+
+
 def test_weebcentral_source_specific_label_uses_trailing_number():
     chapter = chapter_number({
         "title": "Duel 59",
