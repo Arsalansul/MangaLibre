@@ -190,7 +190,7 @@ def chapter_number(item: dict, *, single: bool = False, parser: str | None = Non
     # retain the volume carried on either side of the chapter token.
     if parser == "mangakatana":
         path_identity = re.search(
-            r"/(?:v([0-9]+(?:[.,][0-9]+)?))?c"
+            r"/(?:v([0-9]+(?:[.,][0-9]+)?)/?)?c"
             r"([0-9]+(?:[.,][0-9]+)?)"
             r"(?:-v([0-9]+(?:[.,][0-9]+)?))?(?:/|$)",
             path,
@@ -200,11 +200,13 @@ def chapter_number(item: dict, *, single: bool = False, parser: str | None = Non
             raw_number = path_identity.group(2).replace(",", ".")
             number = raw_number if "." in raw_number else format(Decimal(raw_number).normalize(), "f")
             raw_volume = path_identity.group(1) or path_identity.group(3)
-            volume = (
-                format(Decimal(raw_volume.replace(",", ".")).normalize(), "f")
-                if raw_volume else None
-            )
+            volume = raw_volume.replace(",", ".") if raw_volume else None
             return number, volume
+    # Hentai2Read publishes a prologue under a stable `/prologue/` path and
+    # labels it with prose rather than a number.  It precedes chapter 1 in the
+    # source's own list, so chapter 0 preserves both its order and identity.
+    if parser == "hentai2read" and re.search(r"/prologue/?$", path, re.I):
+        return "0", None
     # /c180.2/ is authoritative even if its subtitle mentions "Betsubara #7".
     match = re.search(r"/c" + number_pattern + r"(?:/|$)", path)
     if not match:

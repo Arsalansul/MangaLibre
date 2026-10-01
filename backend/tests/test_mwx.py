@@ -164,6 +164,28 @@ def test_mangakatana_reads_final_and_extra_identity_from_url(title, link, expect
     assert chapter_number({"title": title, "link": link}, parser="mangakatana") == expected
 
 
+def test_hentai2read_prologue_precedes_numbered_chapters():
+    provider = MwxChapterProvider({
+        "parser": "hentai2read", "name": "Hentai2Read", "language": "en",
+        "html_hosts": ["hentai2read.com"], "image_hosts": ["static.test"],
+        "cover_hosts": ["static.test"], "enabled": True,
+    })
+    chapters = provider.chapters_from_metadata({"chapters": [
+        {
+            "link": "https://hentai2read.com/night_of_asters/1/",
+            "title": "1 - Night of Asters",
+        },
+        {
+            "link": "https://hentai2read.com/night_of_asters/prologue/",
+            "title": "prologue - Night of Asters Prologue",
+        },
+    ]})
+
+    assert [(chapter.chapter_number, chapter.volume_number) for chapter in chapters] == [
+        ("1", None), ("0", None),
+    ]
+
+
 def test_weebcentral_source_specific_label_uses_trailing_number():
     chapter = chapter_number({
         "title": "Duel 59",
