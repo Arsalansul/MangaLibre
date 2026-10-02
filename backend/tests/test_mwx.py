@@ -429,6 +429,7 @@ def test_yagami_reader_url_defines_chapter_identity(path, title, expected):
 
 
 @pytest.mark.parametrize("parser,marker", [
+    ("hentai2read", "No chapters found for this manga!"),
     ("mangabuff", ">Нет глав</button>"),
     ("mangahere", "No Chapters."),
     ("mangatown", "No Manga Chapter"),
@@ -449,6 +450,18 @@ def test_source_declared_empty_chapter_list_is_not_a_parser_failure(monkeypatch,
     monkeypatch.setattr(Engine, "manga", manga)
     try:
         assert engine.manga("https://example.test/manga/empty/")["chapters"] == []
+    finally:
+        engine.close()
+
+
+def test_hentai2read_title_page_is_kept_for_empty_chapter_detection():
+    engine = MwxEngine("hentai2read", hosts=frozenset({"hentai2read.com"}))
+    try:
+        engine._keep_page(
+            "<p>No chapters found for this manga!</p>",
+            "https://hentai2read.com/god_bless_you/",
+        )
+        assert "No chapters found" in engine.title_html
     finally:
         engine.close()
 

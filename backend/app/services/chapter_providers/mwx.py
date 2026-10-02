@@ -436,11 +436,15 @@ class MwxEngine(Engine):
             self.parser in {"mangabuff", "mangahere", "mangatown", "mangarawclub"}
             and re.fullmatch(r"/manga/[^/]+/?", path)
         )
+        hentai2read_page = (
+            self.parser == "hentai2read"
+            and re.fullmatch(r"/[^/]+/?", path)
+        )
         weebcentral_page = (
             self.parser == "weebcentral"
             and re.fullmatch(r"/series/[^/]+/[^/]+/?", path)
         )
-        if manga_page or weebcentral_page:
+        if manga_page or hentai2read_page or weebcentral_page:
             self.title_html = text
         if self.parser == "yaoipoisk" and urlsplit(final).path.endswith("/chaptersList"):
             self.chapter_list_html = text
@@ -458,6 +462,7 @@ class MwxEngine(Engine):
             # successful answer, not a broken recipe worth disabling and
             # reporting to Telegram.
             empty_markers = {
+                "hentai2read": ("No chapters found for this manga!",),
                 "mangabuff": (">Нет глав</button>",),
                 "mangahere": ("No Chapters.",),
                 "mangatown": (
