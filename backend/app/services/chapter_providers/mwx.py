@@ -202,11 +202,16 @@ def chapter_number(item: dict, *, single: bool = False, parser: str | None = Non
             raw_volume = path_identity.group(1) or path_identity.group(3)
             volume = raw_volume.replace(",", ".") if raw_volume else None
             return number, volume
-    # Hentai2Read publishes a prologue under a stable `/prologue/` path and
-    # labels it with prose rather than a number.  It precedes chapter 1 in the
-    # source's own list, so chapter 0 preserves both its order and identity.
-    if parser == "hentai2read" and re.search(r"/prologue/?$", path, re.I):
-        return "0", None
+    # Hentai2Read's final path segment is the stable chapter identity. Labels
+    # contain story subtitles such as "4 - ... Teacher Chapter 2", where the
+    # generic label matcher would incorrectly choose the 2. Prologues use the
+    # same stable scheme without a numeric segment and precede chapter 1.
+    if parser == "hentai2read":
+        path_identity = re.search(r"/([0-9]+(?:[.,][0-9]+)?)/?$", path)
+        if path_identity:
+            return format(Decimal(path_identity.group(1).replace(",", ".")).normalize(), "f"), None
+        if re.search(r"/prologue/?$", path, re.I):
+            return "0", None
     # /c180.2/ is authoritative even if its subtitle mentions "Betsubara #7".
     match = re.search(r"/c" + number_pattern + r"(?:/|$)", path)
     if not match:

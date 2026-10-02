@@ -186,6 +186,26 @@ def test_hentai2read_prologue_precedes_numbered_chapters():
     ]
 
 
+def test_hentai2read_url_number_wins_over_number_in_subtitle():
+    provider = MwxChapterProvider({
+        "parser": "hentai2read", "name": "Hentai2Read", "language": "en",
+        "html_hosts": ["hentai2read.com"], "image_hosts": ["static.test"],
+        "cover_hosts": ["static.test"], "enabled": True,
+    })
+    chapters = provider.chapters_from_metadata({"chapters": [
+        {
+            "link": "https://hentai2read.com/passion_packed/4/",
+            "title": "4 - Princess Yoshino: Teacher Chapter 2",
+        },
+        {
+            "link": "https://hentai2read.com/passion_packed/2/",
+            "title": "2 - Mako's Doin' Fine 2",
+        },
+    ]})
+
+    assert [chapter.chapter_number for chapter in chapters] == ["4", "2"]
+
+
 def test_weebcentral_source_specific_label_uses_trailing_number():
     chapter = chapter_number({
         "title": "Duel 59",
