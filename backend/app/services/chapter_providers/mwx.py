@@ -9,7 +9,7 @@ import re
 import time
 from decimal import Decimal
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from jose import jwt
@@ -444,7 +444,11 @@ class MwxEngine(Engine):
             self.parser == "weebcentral"
             and re.fullmatch(r"/series/[^/]+/[^/]+/?", path)
         )
-        if manga_page or hentai2read_page or weebcentral_page:
+        unicomics_page = (
+            self.parser == "unicomics"
+            and re.fullmatch(r"/comics/series/[^/]+/?", path)
+        )
+        if manga_page or hentai2read_page or unicomics_page or weebcentral_page:
             self.title_html = text
         if self.parser == "yaoipoisk" and urlsplit(final).path.endswith("/chaptersList"):
             self.chapter_list_html = text
@@ -453,16 +457,72 @@ class MwxEngine(Engine):
         ):
             self.chapter_list_html = text
 
+    def _unicomics_title_page_chapters(self) -> list[dict[str, str]]:
+        """Read only issues which still have an online reader link.
+
+        A UniComics series may keep a stale "read from the first issue" button
+        after that issue has been removed. The old MWX recipe follows that
+        button merely to discover the modal chapter list, so one missing first
+        issue hides every later issue. The series page already carries the same
+        availability decision on each card; parsing those links avoids probing
+        dead issue URLs and does not resurrect description-only releases.
+        """
+        page = getattr(self, "title_html", "")
+        starts = [match.start() for match in re.finditer(
+            r'<div class="comic-card">', page
+        )]
+        chapters: list[dict[str, str]] = []
+        for index, start in enumerate(starts):
+            end = starts[index + 1] if index + 1 < len(starts) else len(page)
+            card = page[start:end]
+            link_match = re.search(
+                r'<a href="([^"]*/comics/online/[^"]+)"[^>]*>\s*Читать онлайн\s*</a>',
+                card,
+                re.I,
+            )
+            if not link_match:
+                continue
+            link = urljoin(self.source.host, html.unescape(link_match.group(1)))
+            names = [plain(value) for value in re.findall(
+                r'<div class="comic-title-(?:ru|en)">(.*?)</div>', card, re.S
+            )]
+            title = " | ".join(name for name in names if name)
+            chapters.append({
+                "link": link,
+                "title": title or urlsplit(link).path.rsplit("/", 1)[-1],
+                "uniq": urlsplit(link).path.rsplit("/", 1)[-1],
+            })
+        return chapters
+
     def manga(self, url, *, include_chapters=True):
         try:
             result = super().manga(url, include_chapters=include_chapters)
+        except httpx.HTTPStatusError as exc:
+            request_path = urlsplit(str(exc.request.url)).path
+            chapters = (
+                self._unicomics_title_page_chapters()
+                if (
+                    include_chapters
+                    and self.parser == "unicomics"
+                    and exc.response.status_code == 404
+                    and request_path.startswith("/comics/online/")
+                )
+                else []
+            )
+            if not chapters:
+                raise
+            result = super().manga(url, include_chapters=False)
+            result["chapters"] = chapters
         except ParserError as exc:
             # These sites keep valid title cards after removing every chapter
             # and say so explicitly in the HTML. An empty publication is a
             # successful answer, not a broken recipe worth disabling and
             # reporting to Telegram.
             empty_markers = {
-                "hentai2read": ("No chapters found for this manga!",),
+                "hentai2read": (
+                    "No chapters found for this manga!",
+                    "it's not available for reading",
+                ),
                 "mangabuff": (">Нет глав</button>",),
                 "mangahere": ("No Chapters.",),
                 "mangatown": (

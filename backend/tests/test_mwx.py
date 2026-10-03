@@ -430,6 +430,7 @@ def test_yagami_reader_url_defines_chapter_identity(path, title, expected):
 
 @pytest.mark.parametrize("parser,marker", [
     ("hentai2read", "No chapters found for this manga!"),
+    ("hentai2read", "This manga has been licensed thus it's not available for reading."),
     ("mangabuff", ">Нет глав</button>"),
     ("mangahere", "No Chapters."),
     ("mangatown", "No Manga Chapter"),
@@ -462,6 +463,42 @@ def test_hentai2read_title_page_is_kept_for_empty_chapter_detection():
             "https://hentai2read.com/god_bless_you/",
         )
         assert "No chapters found" in engine.title_html
+    finally:
+        engine.close()
+
+
+def test_unicomics_uses_available_series_cards_when_first_issue_is_gone(monkeypatch):
+    from app.vendor.mwx.engine import Engine
+
+    engine = MwxEngine("unicomics", hosts=frozenset({"unicomics.ru"}))
+    engine.title_html = """
+        <div class="comic-card">
+          <div class="comic-title-ru">Нелюдь №1</div>
+          <div class="comic-title-en">Inhuman #1</div>
+        </div>
+        <div class="comic-card">
+          <div class="comic-title-ru">Нелюдь №2</div>
+          <div class="comic-title-en">Inhuman #2</div>
+          <a href="https://unicomics.ru/comics/online/inhuman-02"
+             class="btn-common-grid">Читать онлайн</a>
+        </div>
+    """
+
+    def manga(_engine, _url, *, include_chapters=True):
+        if include_chapters:
+            request = httpx.Request("GET", "https://unicomics.ru/comics/online/inhuman-01")
+            response = httpx.Response(404, request=request)
+            raise httpx.HTTPStatusError("missing issue", request=request, response=response)
+        return {"title": "Нелюдь"}
+
+    monkeypatch.setattr(Engine, "manga", manga)
+    try:
+        result = engine.manga("https://unicomics.ru/comics/series/inhuman")
+        assert result["chapters"] == [{
+            "link": "https://unicomics.ru/comics/online/inhuman-02",
+            "title": "Нелюдь №2 | Inhuman #2",
+            "uniq": "inhuman-02",
+        }]
     finally:
         engine.close()
 
