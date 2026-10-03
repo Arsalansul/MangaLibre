@@ -503,7 +503,7 @@ def test_unicomics_uses_available_series_cards_when_first_issue_is_gone(monkeypa
         engine.close()
 
 
-@pytest.mark.parametrize("parser", ["mangahere", "mangatown"])
+@pytest.mark.parametrize("parser", ["hentai2read", "mangahere", "mangatown"])
 def test_temporary_200_page_without_chapters_is_retryable(monkeypatch, parser):
     from app.vendor.mwx.engine import Engine
 

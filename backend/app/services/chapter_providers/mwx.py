@@ -546,14 +546,14 @@ class MwxEngine(Engine):
                 and 'class="chapter-list"' in getattr(self, "chapter_list_html", "")
                 and "data-chapterno" not in getattr(self, "chapter_list_html", "")
             )
-            # MangaHere and MangaTown occasionally answer a title request with
-            # a temporary 200 page that contains neither the chapter container
-            # nor one of the explicit empty/licensed messages above. The generic
-            # engine can only report "no chapters", which chapter_refresh treats
-            # as a permanent parser defect. A page without the recipe's own
-            # anchor proves no such thing: retry it instead of parking the pair.
+            # Some sources occasionally answer a title request with a temporary
+            # 200 page that contains neither the chapter container nor one of
+            # the explicit empty/licensed messages above. The generic engine can
+            # only report "no chapters", which chapter_refresh treats as a
+            # permanent parser defect. A page without the recipe's own anchor
+            # proves no such thing: retry it instead of parking the pair.
             unrecognized_title_page = (
-                self.parser in {"mangahere", "mangatown"}
+                self.parser in {"hentai2read", "mangahere", "mangatown"}
                 and "главы не найдены" in str(exc)
                 and not source_declares_empty
                 and self._chapter_list_anchor().casefold() not in title_html
