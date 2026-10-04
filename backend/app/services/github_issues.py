@@ -17,8 +17,11 @@ logger = logging.getLogger(__name__)
 
 _client: Optional[httpx.AsyncClient] = None
 _client_lock = asyncio.Lock()
+_report_lock = asyncio.Lock()
 _installation_token_value = ""
 _installation_token_until = 0.0
+_recently_reported: dict[str, float] = {}
+_RECENT_REPORT_TTL_SECONDS = 5 * 60
 
 
 async def _get_client() -> httpx.AsyncClient:
@@ -45,6 +48,7 @@ async def close_client() -> None:
     _client = None
     _installation_token_value = ""
     _installation_token_until = 0.0
+    _recently_reported.clear()
 
 
 async def _installation_token() -> str:
@@ -123,44 +127,55 @@ async def report_parser_failure(*, title_id: int, source_key: str,
     title = f"[Parser] #{title_id} · {source_name}"
     fingerprint = f"parser-error:{title_id}:{source_key}"
     try:
-        token = await _installation_token()
-        client = await _get_client()
-        headers = {"Authorization": f"Bearer {token}"}
-        response = await client.get(
-            f"/repos/{settings.GITHUB_ISSUES_REPOSITORY.strip()}/issues",
-            params={"state": "open", "per_page": 100},
-            headers=headers,
-        )
-        response.raise_for_status()
-        if any(fingerprint in (issue.get("body") or "") for issue in response.json()
-               if "pull_request" not in issue):
+        async with _report_lock:
+            now = time.monotonic()
+            if _recently_reported.get(fingerprint, 0.0) > now:
+                return True
+            token = await _installation_token()
+            client = await _get_client()
+            headers = {"Authorization": f"Bearer {token}"}
+            response = await client.get(
+                f"/repos/{settings.GITHUB_ISSUES_REPOSITORY.strip()}/issues",
+                params={"state": "open", "per_page": 100},
+                headers=headers,
+            )
+            response.raise_for_status()
+            if any(fingerprint in (issue.get("body") or "")
+                   for issue in response.json() if "pull_request" not in issue):
+                _recently_reported[fingerprint] = (
+                    now + _RECENT_REPORT_TTL_SECONDS
+                )
+                return True
+            repository = settings.GITHUB_ISSUES_REPOSITORY.strip()
+            await _ensure_label(
+                client, repository, headers,
+                name="parser-error", color="d73a4a",
+                description="Terminal parser failure reported by production",
+            )
+            await _ensure_label(
+                client, repository, headers,
+                name=f"source:{source_key}", color="5319e7",
+                description=f"Parser source {source_key}",
+            )
+            response = await client.post(
+                f"/repos/{repository}/issues",
+                json={
+                    "title": title,
+                    "body": _body(
+                        title_id=title_id, source_key=source_key,
+                        source_name=source_name,
+                        source_title_id=source_title_id,
+                        exc=exc,
+                    ),
+                    "labels": ["parser-error", f"source:{source_key}"],
+                },
+                headers=headers,
+            )
+            response.raise_for_status()
+            _recently_reported[fingerprint] = (
+                time.monotonic() + _RECENT_REPORT_TTL_SECONDS
+            )
             return True
-        repository = settings.GITHUB_ISSUES_REPOSITORY.strip()
-        await _ensure_label(
-            client, repository, headers,
-            name="parser-error", color="d73a4a",
-            description="Terminal parser failure reported by production",
-        )
-        await _ensure_label(
-            client, repository, headers,
-            name=f"source:{source_key}", color="5319e7",
-            description=f"Parser source {source_key}",
-        )
-        response = await client.post(
-            f"/repos/{repository}/issues",
-            json={
-                "title": title,
-                "body": _body(
-                    title_id=title_id, source_key=source_key,
-                    source_name=source_name, source_title_id=source_title_id,
-                    exc=exc,
-                ),
-                "labels": ["parser-error", f"source:{source_key}"],
-            },
-            headers=headers,
-        )
-        response.raise_for_status()
-        return True
     except Exception as error:
         logger.warning(
             "Parser failure could not be reported to GitHub: %s: %s",
