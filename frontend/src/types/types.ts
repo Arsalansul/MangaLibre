@@ -41,6 +41,7 @@ export interface Chapter {
   language: string;
   pages_count: number;
   external_url: string | null;
+  published_at?: string | null;
   release_id?: number | null;
   source_key?: string | null;
   /** Which translation the row came from: a site key, or one value per team. */

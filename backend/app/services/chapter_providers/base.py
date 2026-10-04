@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import contextvars
 import functools
 import logging
@@ -122,6 +123,45 @@ class SourceChapter:
     pages_count: int = 0
     content_hash: str | None = None
     external_url: str | None = None
+    # When this translation was published by this source. This is deliberately
+    # not the original work's publication date: readers need to know when the
+    # release they can open appeared on MangaDex, Nyora, MangaPDF or MangaLibre.
+    published_at: datetime | None = None
+
+
+def parse_source_datetime(value: Any) -> datetime | None:
+    """Normalize provider timestamps to an aware UTC datetime.
+
+    JSON APIs use both RFC 3339 strings and epoch values. Nyora inherits
+    Kotatsu's millisecond timestamps, while some transports expose seconds.
+    Invalid or non-positive values mean "unknown" and must not become 1970 in
+    the chapter list.
+    """
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, (int, float)) or (isinstance(value, str) and value.strip().isdigit()):
+        numeric = float(value)
+        if numeric <= 0:
+            return None
+        if numeric > 10_000_000_000:
+            numeric /= 1000
+        try:
+            parsed = datetime.fromtimestamp(numeric, tz=timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
+    elif isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
 
 
 @dataclass(frozen=True, slots=True)

@@ -103,6 +103,7 @@ class LocalChapterProvider:
                 volume_number=logical.volume_number or None,
                 translator=release.translator,
                 pages_count=release.pages_count,
+                published_at=release.published_at or release.created_at,
             )
             for release, logical in rows
         )

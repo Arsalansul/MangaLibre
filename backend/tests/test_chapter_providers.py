@@ -1,4 +1,5 @@
 from unittest.mock import AsyncMock
+from datetime import datetime, timezone
 
 import pytest
 
@@ -77,6 +78,7 @@ async def test_mangadex_provider_maps_release_and_translator():
                 "translatedLanguage": "en",
                 "pages": 12,
                 "hash": "hash-1",
+                "publishAt": "2026-09-29T12:34:56Z",
             },
             "relationships": [{
                 "type": "scanlation_group",
@@ -98,6 +100,7 @@ async def test_mangadex_provider_maps_release_and_translator():
         translator="Good Group",
         pages_count=12,
         content_hash="hash-1",
+        published_at=datetime(2026, 9, 29, 12, 34, 56, tzinfo=timezone.utc),
     ),)
 
 

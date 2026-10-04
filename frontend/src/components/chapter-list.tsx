@@ -38,6 +38,18 @@ const sourceCounts = (sources: TitleSource[]) => sources
   .sort()
   .join("|");
 
+const publishedDate = (value: string | null | undefined, locale: "ru" | "en") => {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat(locale === "ru" ? "ru-RU" : "en-US", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(date);
+};
+
 export function ChapterList({ titleId, initialChapters, initialSources }: ChapterListProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
@@ -355,6 +367,7 @@ export function ChapterList({ titleId, initialChapters, initialSources }: Chapte
             // nine hundred behind it would bury the handful that are left.
             const read = isRead(ch);
             const isNext = nextUnread?.id === ch.id && readCount > 0;
+            const date = publishedDate(ch.published_at, locale);
             return (
             <Link
               key={ch.id}
@@ -371,6 +384,15 @@ export function ChapterList({ titleId, initialChapters, initialSources }: Chapte
                 )}
               </div>
               <span className="flex shrink-0 items-center gap-2.5">
+                {date && (
+                  <time
+                    dateTime={ch.published_at ?? undefined}
+                    className="text-[11px] tabular-nums text-[#8f897c] sm:text-xs"
+                    title={l("Опубликовано на источнике", "Published by the source")}
+                  >
+                    {date}
+                  </time>
+                )}
                 {isNext && <span className="text-xs font-semibold text-[#e08b80]">{l("Продолжить", "Continue")}</span>}
                 {read && <Check className="h-4 w-4 text-muted-foreground" role="img" aria-label={l("Прочитано", "Read")} />}
               </span>
@@ -386,6 +408,7 @@ export function ChapterList({ titleId, initialChapters, initialSources }: Chapte
             // one, so the card does not grow a pixel out of the grid.
             const read = isRead(ch);
             const isNext = nextUnread?.id === ch.id && readCount > 0;
+            const date = publishedDate(ch.published_at, locale);
             return (
             <Link
               key={ch.id}
@@ -399,6 +422,15 @@ export function ChapterList({ titleId, initialChapters, initialSources }: Chapte
                 {ch.chapter_number}
               </div>
               <div className="mt-1 text-[11px] font-semibold tracking-wide text-muted-foreground">{chapterLanguageLabel(ch.language)}</div>
+              {date && (
+                <time
+                  dateTime={ch.published_at ?? undefined}
+                  className="mt-1.5 block text-[10px] tabular-nums text-[#8f897c]"
+                  title={l("Опубликовано на источнике", "Published by the source")}
+                >
+                  {date}
+                </time>
+              )}
               {ch.name && (
                 <div className="text-xs text-muted-foreground mt-1 line-clamp-2">
                   {ch.name}

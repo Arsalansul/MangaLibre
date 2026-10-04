@@ -898,6 +898,7 @@ async def get_next_chapter(
             language=release.language,
             pages_count=release.pages_count,
             external_url=external_url,
+            published_at=release.published_at,
             release_id=release.id,
             source_key=release.source_key,
             translation_key=key,

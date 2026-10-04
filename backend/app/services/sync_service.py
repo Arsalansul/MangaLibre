@@ -630,6 +630,7 @@ class SyncService:
                     "pages_count": chapter.pages_count,
                     "content_hash": chapter.content_hash,
                     "external_url": chapter.external_url,
+                    "published_at": chapter.published_at,
                     "is_available": True,
                     "legacy_chapter_id": legacy.id if legacy is not None else None,
                 }
@@ -642,6 +643,10 @@ class SyncService:
             release.pages_count = chapter.pages_count
             release.content_hash = chapter.content_hash
             release.external_url = chapter.external_url
+            # A source that omits dates for part of its history must not erase
+            # a timestamp obtained on an earlier refresh.
+            if chapter.published_at is not None:
+                release.published_at = chapter.published_at
             release.is_available = True
             if legacy is not None:
                 release.legacy_chapter_id = legacy.id

@@ -115,6 +115,7 @@ async def test_get_chapters_reports_the_release_for_the_title(tmp_path):
     assert batch.items[0].volume_number == "2"
     assert batch.items[0].translator == "Scans"
     assert batch.items[0].pages_count == 3
+    assert batch.items[0].published_at is not None
     # Own bytes, so nothing to send the reader away to.
     assert batch.items[0].external_url is None
     await engine.dispose()

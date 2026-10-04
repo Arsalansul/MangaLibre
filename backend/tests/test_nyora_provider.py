@@ -1,5 +1,6 @@
 import httpx
 import pytest
+from datetime import datetime, timezone
 
 from app.services.chapter_providers.base import ReleaseFeedProvider
 from app.services.chapter_providers.nyora import (
@@ -59,6 +60,7 @@ async def test_nyora_provider_maps_search_chapters_and_proxied_pages():
                 "volume": 0,
                 "title": "Chapter 7",
                 "scanlator": "Some Team",
+                "upload_date": 1_746_355_230_000,
             }]})
         if request.url.path == "/pages":
             return httpx.Response(200, json={"pages": ["/images/opaque-token"]})
@@ -77,6 +79,9 @@ async def test_nyora_provider_maps_search_chapters_and_proxied_pages():
     assert batch.items[0].chapter_number == "7"
     assert batch.items[0].language == "ru"
     assert batch.items[0].pages_count == 1
+    assert batch.items[0].published_at == datetime.fromtimestamp(
+        1_746_355_230, tz=timezone.utc
+    )
     # Proxied providers must never set external_url, or the reader opens the
     # scanlation site directly instead of the in-app reader.
     assert batch.items[0].external_url is None

@@ -15,6 +15,7 @@ from app.services.chapter_providers.base import (
     ProviderCapabilities,
     SourceChapter,
     SourceTitleCandidate,
+    parse_source_datetime,
 )
 from app.services.chapter_providers.mwx import plain
 from app.services.genres import normalize_genre_name
@@ -233,6 +234,12 @@ class NyoraChapterProvider:
                 # "non-empty, count unknown"; the reader gets the real list from
                 # get_pages().
                 pages_count=1,
+                # SDK dataclasses serialize Python fields as snake_case, but
+                # accepting the engine's camelCase keeps the bridge tolerant of
+                # older payloads and makes the contract explicit.
+                published_at=parse_source_datetime(
+                    item.get("upload_date", item.get("uploadDate"))
+                ),
                 # Unlike MangaPdf, this provider proxies pages itself
                 # (allows_proxying=True), so no external_url: setting one would
                 # make the reader open the source site instead of the in-app

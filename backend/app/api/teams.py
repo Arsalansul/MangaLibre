@@ -14,6 +14,7 @@ import hashlib
 import io
 import re
 import uuid
+from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
@@ -852,6 +853,7 @@ async def upload_chapter(
             translator=team.name,
             name=(name or "").strip() or None,
             team_id=team.id,
+            published_at=datetime.now(timezone.utc),
             is_available=True,
         )
         db.add(release)

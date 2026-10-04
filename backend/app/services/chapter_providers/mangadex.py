@@ -8,6 +8,7 @@ from app.services.chapter_providers.base import (
     ProviderCapabilities,
     SourceChapter,
     SourceTitleCandidate,
+    parse_source_datetime,
 )
 from app.services.image_proxy import public_image_url
 from app.services.mangadex_service import MangaDexService, mangadex_service
@@ -78,6 +79,9 @@ class MangaDexChapterProvider:
             pages_count=int(attributes.get("pages") or 0),
             content_hash=attributes.get("hash"),
             external_url=attributes.get("externalUrl"),
+            published_at=parse_source_datetime(
+                attributes.get("publishAt") or attributes.get("readableAt")
+            ),
         )
 
     async def latest_releases(self, *, page: int = 1) -> tuple[FeedEntry, ...]:

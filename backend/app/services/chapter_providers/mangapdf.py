@@ -8,6 +8,7 @@ from app.services.chapter_providers.base import (
     ProviderCapabilities,
     SourceChapter,
     SourceTitleCandidate,
+    parse_source_datetime,
 )
 
 
@@ -93,6 +94,7 @@ class MangaPdfChapterProvider:
                 # A non-zero sentinel preserves the release; exact page count
                 # is available only from the separate pages endpoint.
                 pages_count=1,
+                published_at=parse_source_datetime(item.get("uploaded_at")),
             )
             for item in raw
             if item.get("id")

@@ -129,7 +129,10 @@ async def test_provider_records_share_logical_chapter_across_translations():
             title.id,
             [
                 SourceChapter("release-ru", "12", "ru", pages_count=5),
-                SourceChapter("release-en", "12", "en", pages_count=6),
+                SourceChapter(
+                    "release-en", "12", "en", pages_count=6,
+                    published_at=datetime(2025, 4, 3, 10, 20, tzinfo=timezone.utc),
+                ),
             ],
             ("ru", "en"),
         )
@@ -145,6 +148,11 @@ async def test_provider_records_share_logical_chapter_across_translations():
         assert [(row.chapter_number, row.volume_number) for row in logical] == [("12", "")]
         assert {row.language for row in releases} == {"ru", "en"}
         assert {row.logical_chapter_id for row in releases} == {logical[0].id}
+        stored_date = next(row for row in releases if row.language == "en").published_at
+        # SQLite drops timezone metadata; PostgreSQL keeps this as TIMESTAMPTZ.
+        assert stored_date.replace(tzinfo=timezone.utc) == datetime(
+            2025, 4, 3, 10, 20, tzinfo=timezone.utc
+        )
         assert legacy.logical_chapter_id == logical[0].id
 
     await engine.dispose()

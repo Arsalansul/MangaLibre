@@ -164,6 +164,7 @@ class ChapterResponse(BaseModel):
     language: str
     pages_count: int
     external_url: Optional[str] = None
+    published_at: Optional[datetime] = None
     # Source-neutral identifiers. `mangadex_id` remains for compatibility with
     # existing clients and contains the provider's chapter ID for new releases.
     release_id: Optional[int] = None

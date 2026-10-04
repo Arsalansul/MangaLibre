@@ -563,6 +563,9 @@ async def create_tables():
             "team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL"
         ))
         await conn.execute(text(
+            "ALTER TABLE source_releases ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ"
+        ))
+        await conn.execute(text(
             "CREATE INDEX IF NOT EXISTS ix_source_releases_team_id ON source_releases (team_id)"
         ))
         # The two halves of the orphaned-release canary's question: which

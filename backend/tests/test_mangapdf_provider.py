@@ -1,5 +1,6 @@
 import httpx
 import pytest
+from datetime import datetime, timezone
 
 from app.services.chapter_providers.mangapdf import MangaPdfChapterProvider
 
@@ -19,7 +20,8 @@ async def test_mangapdf_search_and_chapter_mapping():
             ]})
         return httpx.Response(200, json={"chapters": [
             {"id": "c2", "name": "Chapter 2", "number": 2, "scanlator": "Group"},
-            {"id": "c1", "name": "Chapter 1", "number": 1, "scanlator": None},
+            {"id": "c1", "name": "Chapter 1", "number": 1, "scanlator": None,
+             "uploaded_at": "2025-04-03T10:20:30Z"},
         ]})
 
     provider, client = _provider(handler)
@@ -31,6 +33,7 @@ async def test_mangapdf_search_and_chapter_mapping():
     assert batch.total == 2
     assert batch.items[0].source_id == "c1"
     assert batch.items[0].language == "en"
+    assert batch.items[0].published_at == datetime(2025, 4, 3, 10, 20, 30, tzinfo=timezone.utc)
     await client.aclose()
 
 
