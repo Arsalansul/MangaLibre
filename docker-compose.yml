@@ -114,6 +114,13 @@ services:
       VK_ID_CLIENT_ID: ${VK_ID_CLIENT_ID:-}
       VK_ID_REDIRECT_URI: ${VK_ID_REDIRECT_URI:-}
       TELEGRAM_ALERT_CHAT_ID: ${TELEGRAM_ALERT_CHAT_ID:-}
+      # Terminal parser failures are mirrored into deduplicated GitHub issues.
+      # The private key is base64 encoded into one .env line; it is never sent
+      # to the browser or stored in the image.
+      GITHUB_ISSUES_REPOSITORY: ${GITHUB_ISSUES_REPOSITORY:-}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_APP_INSTALLATION_ID: ${GITHUB_APP_INSTALLATION_ID:-}
+      GITHUB_APP_PRIVATE_KEY_BASE64: ${GITHUB_APP_PRIVATE_KEY_BASE64:-}
       # The other direction: a URL an external dead-man's switch watches, which
       # pages somebody when this stack stops calling it. Every alert above
       # travels over the channel it reports about, so none of them can report

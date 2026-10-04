@@ -22,7 +22,7 @@ from app.services.catalog_cache import catalog_cache
 from app.services.image_proxy import close_image_clients
 from app.services.page_cache import page_list_cache
 from app.services.rate_limit import rate_limiter
-from app.services import canaries, external_identity, heartbeat, telegram
+from app.services import canaries, external_identity, github_issues, heartbeat, telegram
 from app.services.transactional_email import close_email_sender
 from app.services.redis_lock import redis_lock_manager
 from app.services.mwx_catalog import discover_mwx_catalog, enrich_mwx_metadata
@@ -874,6 +874,7 @@ async def lifespan(app: FastAPI):
         await close_image_clients()
         await rate_limiter.close()
         await telegram.close_client()
+        await github_issues.close_client()
         await external_identity.close_client()
         await close_email_sender()
         # wait=False: a source read can be thirty seconds out, and stopping the

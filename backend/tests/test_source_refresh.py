@@ -7,7 +7,7 @@ nothing at all.
 """
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -293,16 +293,46 @@ async def test_a_parser_source_is_stopped_and_reported(monkeypatch):
     mapping = SimpleNamespace(chapter_refresh_error=None, chapter_refresh_failed_at=None)
     db.get.return_value = mapping
     report = AsyncMock(return_value=True)
+    github_report = AsyncMock(return_value=False)
     monkeypatch.setattr(chapter_refresh, "send_bug_report", report)
+    monkeypatch.setattr(chapter_refresh, "report_parser_failure", github_report)
 
     await refresh_title_sources([7])
 
     assert mapping.chapter_refresh_error == "source needs an adapter"
     assert mapping.chapter_refresh_failed_at is not None
     report.assert_awaited_once()
+    github_report.assert_awaited_once_with(
+        title_id=7,
+        source_key="mwx-a",
+        source_name="mwx-a",
+        source_title_id="https://example.test/mwx-a",
+        exc=ANY,
+    )
     keeper.shorten.assert_awaited_once_with(
         "chapter-refresh:7:mwx-a", MWX_CHAPTER_RETRY_INTERVAL
     )
+
+
+@pytest.mark.asyncio
+async def test_github_issue_replaces_the_telegram_parser_report(monkeypatch):
+    rows = _rows((7, "mwx-a"))
+    _, db, _, _, _, _ = _run(
+        monkeypatch, rows,
+        sync=AsyncMock(side_effect=ParserError("source needs an adapter")),
+    )
+    db.get.return_value = SimpleNamespace(
+        chapter_refresh_error=None, chapter_refresh_failed_at=None
+    )
+    github_report = AsyncMock(return_value=True)
+    telegram_report = AsyncMock(return_value=True)
+    monkeypatch.setattr(chapter_refresh, "report_parser_failure", github_report)
+    monkeypatch.setattr(chapter_refresh, "send_bug_report", telegram_report)
+
+    await refresh_title_sources([7])
+
+    github_report.assert_awaited_once()
+    telegram_report.assert_not_awaited()
 
 
 @pytest.mark.asyncio

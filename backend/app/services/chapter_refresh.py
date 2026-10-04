@@ -35,6 +35,7 @@ from app.core.config import get_settings
 from app.database.session import background_session
 from app.models.models import SourceTitleMapping
 from app.services.chapter_listing import registered_provider
+from app.services.github_issues import report_parser_failure
 from app.services.redis_lock import redis_lock_manager
 from app.services.source_failures import SourceFailure, classify
 from app.services.source_sweep import NEVER_SWEPT
@@ -195,7 +196,7 @@ async def _stop_source(
         await db.commit()
     provider = registered_provider(source_key)
     source_name = provider.name if provider is not None else source_key
-    await send_bug_report(build_message(
+    telegram_message = build_message(
         category="Ошибка парсера глав",
         context=f"Тайтл #{title_id} · {source_name}",
         description=(
@@ -204,7 +205,16 @@ async def _stop_source(
         ),
         page_url=f"/title/{title_id}?tab=chapters",
         username="system",
-    ))
+    )
+    github_reported = await report_parser_failure(
+        title_id=title_id,
+        source_key=source_key,
+        source_name=source_name,
+        source_title_id=source_title_id,
+        exc=exc,
+    )
+    if not github_reported:
+        await send_bug_report(telegram_message)
 
 
 async def _refresh_one(

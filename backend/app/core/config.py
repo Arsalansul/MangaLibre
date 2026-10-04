@@ -260,6 +260,14 @@ class Settings(BaseSettings):
     TELEGRAM_ALERT_COOLDOWN_SECONDS: float = 3600.0
     TELEGRAM_API_BASE_URL: str = "https://api.telegram.org"
     TELEGRAM_TIMEOUT_SECONDS: float = 10.0
+    # Parser failures can also become GitHub issues. The App key is base64 so
+    # it stays one line in .env and needs no mandatory Compose bind mount.
+    GITHUB_ISSUES_REPOSITORY: str = ""
+    GITHUB_APP_ID: str = ""
+    GITHUB_APP_INSTALLATION_ID: str = ""
+    GITHUB_APP_PRIVATE_KEY_BASE64: str = ""
+    GITHUB_API_BASE_URL: str = "https://api.github.com"
+    GITHUB_API_TIMEOUT_SECONDS: float = 15.0
     # The other half of being told: an external dead-man's switch, which pages
     # somebody when this process stops calling it. Every alert above travels
     # over the one channel it is reporting about, so none of them can report
@@ -323,6 +331,15 @@ class Settings(BaseSettings):
     def alerts_enabled(self) -> bool:
         """Both halves or nothing, the same way bug reports are."""
         return bool(self.TELEGRAM_BOT_TOKEN.strip() and self.TELEGRAM_ALERT_CHAT_ID.strip())
+
+    @property
+    def github_issues_enabled(self) -> bool:
+        return all(value.strip() for value in (
+            self.GITHUB_ISSUES_REPOSITORY,
+            self.GITHUB_APP_ID,
+            self.GITHUB_APP_INSTALLATION_ID,
+            self.GITHUB_APP_PRIVATE_KEY_BASE64,
+        ))
 
     @property
     def telegram_linking_enabled(self) -> bool:
