@@ -6,6 +6,7 @@ import pytest
 from app.api.search import (
     _normalize_search_text,
     _search_local,
+    _suggest_local,
     _search_words,
     search,
 )
@@ -107,3 +108,20 @@ async def test_local_search_matches_every_name_through_the_indexed_column():
     assert statement.count("authors.name") >= 2
     for scanned in ("json_each_text", "json_array_elements_text", "CAST("):
         assert scanned not in statement
+
+
+@pytest.mark.asyncio
+async def test_suggestions_skip_count_and_author_scan():
+    db = AsyncMock()
+    rows_result = MagicMock()
+    rows_result.scalars.return_value.all.return_value = []
+    db.execute.return_value = rows_result
+
+    await _suggest_local(db, "поднятие уровня", 6)
+
+    assert db.execute.await_count == 1
+    statement = str(db.execute.await_args.args[0])
+    assert statement.count("titles.search_text LIKE") == 2
+    assert "count(" not in statement.lower()
+    assert "authors.name" not in statement
+    assert "LIMIT" in statement

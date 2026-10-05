@@ -1,6 +1,6 @@
 "use client";
 
-import { searchTitles } from "@/lib/api";
+import { searchTitleSuggestions } from "@/lib/api";
 import type { Title } from "@/types/types";
 import { Search } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -67,15 +67,10 @@ export function SearchAutocomplete({
     const currentRequest = ++requestId.current;
     const timeout = window.setTimeout(() => {
       setLoading(true);
-      searchTitles({
-        q: normalizedQuery,
-        page: 1,
-        page_size: SUGGESTION_LIMIT,
-        signal: controller.signal,
-      })
-        .then((response) => {
+      searchTitleSuggestions(normalizedQuery, SUGGESTION_LIMIT, controller.signal)
+        .then((items) => {
           if (currentRequest === requestId.current) {
-            setSuggestions(response.items);
+            setSuggestions(items);
             setSettledQuery(normalizedQuery);
           }
         })

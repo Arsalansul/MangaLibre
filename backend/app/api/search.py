@@ -120,6 +120,26 @@ async def _search_local(
     return total, result.scalars().all()
 
 
+async def _suggest_local(db: AsyncSession, q: str, limit: int):
+    """Return name suggestions without doing the full result-page workload.
+
+    Autocomplete needs only its first few rows. Counting every match and
+    evaluating the correlated author predicate across the catalogue made the
+    header wait several seconds before it could show six names. Author search
+    remains available on the submitted results page; suggestions use the
+    indexed title-name aggregate and stop at ``limit``.
+    """
+    query = (
+        select(Title)
+        .where(and_(*(_name_matches(word) for word in _search_words(q))))
+        .options(selectinload(Title.genres), selectinload(Title.authors))
+        .order_by(*_relevance(q), Title.rating.desc(), Title.id)
+        .limit(limit)
+    )
+    result = await db.execute(query)
+    return result.scalars().all()
+
+
 @router.get("/", response_model=TitleListResponse)
 async def search(
     q: str = Query("", min_length=1),
@@ -137,6 +157,17 @@ async def search(
     )
 
     return TitleListResponse(total=total, items=titles)
+
+
+@router.get("/suggestions", response_model=TitleListResponse)
+async def search_suggestions(
+    q: str = Query(..., min_length=2, max_length=200),
+    limit: int = Query(6, ge=1, le=12),
+    db: AsyncSession = Depends(get_db),
+):
+    """Fast title-name lookup for the header autocomplete."""
+    titles = await _suggest_local(db, _normalize_search_text(q), limit)
+    return TitleListResponse(total=len(titles), items=titles)
 
 
 @router.get("/sources")

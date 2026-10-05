@@ -295,6 +295,14 @@ export async function searchTitles(params: {
   return data;
 }
 
+export async function searchTitleSuggestions(q: string, limit = 6, signal?: AbortSignal): Promise<Title[]> {
+  const { data } = await api.get<PaginatedResponse<Title>>("/api/search/suggestions", {
+    params: { q, limit },
+    signal,
+  });
+  return data.items;
+}
+
 export async function fetchAmbiguousMwx(page = 1): Promise<{items: AmbiguousGroup[]; total: number; cards: number; page: number; limit: number}> {
   const { data } = await api.get("/api/admin/mwx/ambiguous", { params: { page } });
   return data;
