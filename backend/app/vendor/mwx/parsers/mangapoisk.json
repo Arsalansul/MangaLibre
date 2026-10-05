@@ -236,6 +236,10 @@
           "match": "</span>",
           "text": ""
         }
+      },
+      "published_at": {
+        "token1": "class=\"chapter-date \">",
+        "token2": "</span>"
       }
     }
   },

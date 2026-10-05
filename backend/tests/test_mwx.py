@@ -1,6 +1,7 @@
 import asyncio
 import json
 import threading
+from datetime import datetime, timezone
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -16,6 +17,7 @@ from app.services.chapter_providers.base import SourceLimits
 from app.services.chapter_providers import mwx as mwx_module
 from app.services.chapter_providers.mwx import (
     MANIFEST, MwxChapterProvider, MwxEngine, UnexpectedSourcePageError, chapter_number,
+    mwx_published_at,
 )
 from app.services.source_failures import SourceLoginRefused
 from app.services.mwx_transport import (
@@ -1037,6 +1039,113 @@ def test_parser_credentials_are_never_sent():
 
 def test_unicode_escapes_are_decoded_without_mojibake():
     assert apply_replace(r"\u041c\u0430\u0434\u0430\u0440\u0430", {"clear_escape": True}) == "Мадара"
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    ("10.09.2026", datetime(2026, 9, 10, tzinfo=timezone.utc)),
+    ("Jan 09,2025", datetime(2025, 1, 9, tzinfo=timezone.utc)),
+    ("Mar-06-2022", datetime(2022, 3, 6, tzinfo=timezone.utc)),
+    ("March 20, 2022, 2:21 a.m.", datetime(2022, 3, 20, 2, 21,
+                                           tzinfo=timezone.utc)),
+    ("Nov. 28, 2021, 5:57 a.m.", datetime(2021, 11, 28, 5, 57,
+                                          tzinfo=timezone.utc)),
+    ("Feb. 20, 2022, noon", datetime(2022, 2, 20, 12, 0,
+                                     tzinfo=timezone.utc)),
+    ("18 января 2026", datetime(2026, 1, 18, tzinfo=timezone.utc)),
+    ("2026-09-29 19:46:35.663", datetime(2026, 9, 29, 19, 46, 35, 663000,
+                                        tzinfo=timezone.utc)),
+    ("2024-09-07T17:04:15.717Z", datetime(2024, 9, 7, 17, 4, 15, 717000,
+                                          tzinfo=timezone.utc)),
+    ("2 дня назад", datetime(2026, 10, 3, 12, 30, tzinfo=timezone.utc)),
+    ("about 6years ago", datetime(2020, 10, 5, 12, 30, tzinfo=timezone.utc)),
+    ("4 years, 6 months", datetime(2022, 4, 5, 12, 30, tzinfo=timezone.utc)),
+    ("an hour ago", datetime(2026, 10, 5, 11, 30, tzinfo=timezone.utc)),
+    ("1 месяц назад", datetime(2026, 9, 5, 12, 30, tzinfo=timezone.utc)),
+    ("not a date", None),
+])
+def test_mwx_publication_dates(raw, expected):
+    now = datetime(2026, 10, 5, 12, 30, tzinfo=timezone.utc)
+    assert mwx_published_at(raw, now=now) == expected
+
+
+def test_parser_recipe_emits_chapter_publication_date():
+    rows = parse_items(
+        '<li><a href="/chapter/1">Chapter 1</a><time datetime="2026-09-29">today</time></li>',
+        {
+            "next": "<li>",
+            "link": {"token1": "href=\"", "token2": "\""},
+            "title": {"token1": ">", "token2": "</a>"},
+            "published_at": {"token1": "datetime=\"", "token2": "\""},
+        },
+        "https://example.test/title",
+    )
+    assert rows == [{
+        "link": "https://example.test/chapter/1",
+        "title": "Chapter 1",
+        "uniq": "1",
+        "published_at": "2026-09-29",
+    }]
+
+
+def test_mangabuff_lazy_chapters_are_joined_before_recipe_parsing(monkeypatch):
+    engine = MwxEngine("mangabuff", hosts=frozenset({"mangabuff.ru"}))
+    page = """
+      <meta name="csrf-token" content="token">
+      <div class="manga" data-id="61"></div>
+      <div class="load-chapters-trigger"></div>
+      <div class="chapters__list">
+        <a href="https://mangabuff.ru/manga/work/1/2" class="chapters__item"
+           data-chapter-date="10.09.2026"><div class="chapters__add-date">10.09.2026</div></a>
+      </div>
+      <div class="col l3 l12">
+    """
+    response = MagicMock()
+    response.json.return_value = {"content": r"""
+      <a href=\"https://mangabuff.ru/manga/work/1/1\" class=\"chapters__item\"
+         data-chapter-date=\"05.09.2026\"><div class=\"chapters__add-date\">05.09.2026</div></a>
+    """}
+    monkeypatch.setattr(engine.client, "post", MagicMock(return_value=response))
+    try:
+        expanded = engine._expand_mangabuff_chapters(
+            page, "https://mangabuff.ru/manga/work",
+        )
+        spec = engine.source.data["manga_complete"]["add_chapter"]
+        chapters = parse_items(expanded, spec, "https://mangabuff.ru/manga/work")
+    finally:
+        engine.close()
+
+    assert [(item["link"], item["published_at"]) for item in chapters] == [
+        ("https://mangabuff.ru/manga/work/1/2", "10.09.2026"),
+        ("https://mangabuff.ru/manga/work/1/1", "05.09.2026"),
+    ]
+    assert engine._mangabuff_publication_dates == {
+        "https://mangabuff.ru/manga/work/1/2": "10.09.2026",
+        "https://mangabuff.ru/manga/work/1/1": "05.09.2026",
+    }
+    response.raise_for_status.assert_called_once_with()
+
+
+def test_mangabuff_short_list_collects_dates_without_lazy_request(monkeypatch):
+    engine = MwxEngine("mangabuff", hosts=frozenset({"mangabuff.ru"}))
+    page = """
+      <div class="manga" data-id="62"></div>
+      <div class="chapters__list">
+        <a href="https://mangabuff.ru/manga/short/1/1" class="chapters__item"
+           data-chapter-date="04.10.2026"><div class="chapters__add-date">04.10.2026</div></a>
+      </div>
+      <div class="col l3 l12">
+    """
+    post = MagicMock()
+    monkeypatch.setattr(engine.client, "post", post)
+    try:
+        engine._expand_mangabuff_chapters(page, "https://mangabuff.ru/manga/short")
+    finally:
+        engine.close()
+
+    assert engine._mangabuff_publication_dates == {
+        "https://mangabuff.ru/manga/short/1/1": "04.10.2026",
+    }
+    post.assert_not_called()
 
 
 def test_secondary_page_variables_and_pagination(monkeypatch):

@@ -163,6 +163,10 @@
         "skip": "href=\"",
         "token1": "\">",
         "token2": "</a>"
+      },
+      "published_at": {
+        "token1": "class=\"update_time\">",
+        "token2": "</div>"
       }
     }
   },

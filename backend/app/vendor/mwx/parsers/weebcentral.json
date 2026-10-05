@@ -257,6 +257,10 @@
             "text": ""
           }
         ]
+      },
+      "published_at": {
+        "token1": "<time class=\"text-datetime opacity-50\" datetime=\"",
+        "token2": "\""
       }
     }
   },

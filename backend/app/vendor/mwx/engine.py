@@ -235,7 +235,9 @@ def parse_items(text: str, spec: dict[str, Any], base_url: str,
                 if raw:
                     item_vars[field] = raw
                     item_vars[f"chapter_{field}"] = raw
-        for field in ("link", "title", "uniq", "cover", "summary", "additional_title"):
+        for field in (
+            "link", "title", "uniq", "cover", "summary", "additional_title", "published_at",
+        ):
             if field in spec:
                 item[field] = get_string(chunk, spec[field], item_vars)
         if item.get("link"):

@@ -127,6 +127,10 @@
         "token1": ">",
         "token2": "<span class=\"time\">"
       },
+      "published_at": {
+        "token1": "<span class=\"time\">",
+        "token2": "</span>"
+      },
       "end": "</div>"
     }
   },

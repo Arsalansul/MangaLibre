@@ -225,6 +225,11 @@
         "skip": "href=\"",
         "token1": "class=\"chapter-title\">",
         "token2": "</"
+      },
+      "published_at": {
+        "after": "class=\"chapter-update\"",
+        "token1": "datetime=\"",
+        "token2": "\""
       }
     }
   },

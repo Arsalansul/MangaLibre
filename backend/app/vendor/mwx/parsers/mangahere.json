@@ -113,6 +113,10 @@
       "title": {
         "token1": "title3\">",
         "token2": "</"
+      },
+      "published_at": {
+        "token1": "class=\"title2\">",
+        "token2": "</"
       }
     }
   },

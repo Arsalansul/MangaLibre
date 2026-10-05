@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import calendar
 import html
 import json
 import logging
 import re
 import time
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -17,7 +19,7 @@ from jose import jwt
 from app.core.config import get_settings
 from app.services.chapter_providers.base import (
     CatalogMetadata, ChapterBatch, ChapterPages, ProviderCapabilities, SourceChapter,
-    SourceLimits, SourceTitleCandidate, run_blocking,
+    SourceLimits, SourceTitleCandidate, parse_source_datetime, run_blocking,
 )
 from app.services.chapter_providers.mwx_session import (
     SESSION_TRUST_SECONDS, MwxSession,
@@ -67,6 +69,110 @@ class UnexpectedSourcePageError(RuntimeError):
 
 def plain(value: str) -> str:
     return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", value or "")).split())
+
+
+_RU_MONTHS = {
+    "января": 1, "февраля": 2, "марта": 3, "апреля": 4,
+    "мая": 5, "июня": 6, "июля": 7, "августа": 8,
+    "сентября": 9, "октября": 10, "ноября": 11, "декабря": 12,
+}
+
+
+_RELATIVE_UNITS = {
+    "second": "seconds", "seconds": "seconds", "sec": "seconds", "secs": "seconds",
+    "minute": "minutes", "minutes": "minutes", "min": "minutes", "mins": "minutes",
+    "hour": "hours", "hours": "hours", "hr": "hours", "hrs": "hours",
+    "day": "days", "days": "days", "week": "weeks", "weeks": "weeks",
+    "month": "months", "months": "months", "year": "years", "years": "years",
+    "секунда": "seconds", "секунды": "seconds", "секунд": "seconds",
+    "минута": "minutes", "минуты": "minutes", "минут": "minutes",
+    "час": "hours", "часа": "hours", "часов": "hours",
+    "день": "days", "дня": "days", "дней": "days",
+    "неделя": "weeks", "недели": "weeks", "недель": "weeks",
+    "месяц": "months", "месяца": "months", "месяцев": "months",
+    "год": "years", "года": "years", "лет": "years",
+}
+_RELATIVE_PART = re.compile(
+    r"(?P<count>\d+|a|an|one)\s*(?P<unit>" +
+    "|".join(sorted(map(re.escape, _RELATIVE_UNITS), key=len, reverse=True)) + r")\b",
+    re.I,
+)
+
+
+def _subtract_calendar_months(value: datetime, months: int) -> datetime:
+    target = value.year * 12 + value.month - 1 - months
+    year, zero_based_month = divmod(target, 12)
+    month = zero_based_month + 1
+    day = min(value.day, calendar.monthrange(year, month)[1])
+    return value.replace(year=year, month=month, day=day)
+
+
+def _relative_published_at(text: str, now: datetime) -> datetime | None:
+    normalized = text.casefold().replace("ё", "е").strip()
+    if normalized in {"yesterday", "вчера"}:
+        return now - timedelta(days=1)
+    normalized = re.sub(r"^(?:about|approximately|around|около)\s+", "", normalized)
+    normalized = re.sub(r"\s+(?:ago|назад)$", "", normalized).strip()
+    matches = list(_RELATIVE_PART.finditer(normalized))
+    if not matches:
+        return None
+    remainder = _RELATIVE_PART.sub("", normalized)
+    if re.sub(r"[\s,;+]*(?:and|и)?[\s,;+]*", "", remainder):
+        return None
+
+    amounts = {unit: 0 for unit in set(_RELATIVE_UNITS.values())}
+    for match in matches:
+        raw_count = match.group("count").casefold()
+        count = 1 if raw_count in {"a", "an", "one"} else int(raw_count)
+        amounts[_RELATIVE_UNITS[match.group("unit").casefold().replace("ё", "е")]] += count
+    result = _subtract_calendar_months(
+        now, amounts["months"] + amounts["years"] * 12,
+    )
+    return result - timedelta(
+        weeks=amounts["weeks"], days=amounts["days"], hours=amounts["hours"],
+        minutes=amounts["minutes"], seconds=amounts["seconds"],
+    )
+
+
+def mwx_published_at(value: str | None, *, now: datetime | None = None) -> datetime | None:
+    """Parse an absolute date or freeze a source's relative age at import time."""
+    text = plain(value or "").strip()
+    if not text:
+        return None
+    parsed = parse_source_datetime(text)
+    if parsed is not None:
+        return parsed
+    normalized_meridiem = re.sub(r"\b([ap])\.m\.", r"\1m", text, flags=re.I)
+    normalized_meridiem = re.sub(r",\s*noon$", ", 12:00 pm", normalized_meridiem, flags=re.I)
+    normalized_meridiem = re.sub(r",\s*midnight$", ", 12:00 am", normalized_meridiem, flags=re.I)
+    normalized_meridiem = re.sub(
+        r"\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.",
+        lambda match: "Sep" if match.group(1).casefold() == "sept" else match.group(1),
+        normalized_meridiem,
+        flags=re.I,
+    )
+    for pattern in (
+        "%d.%m.%Y", "%b %d,%Y", "%b-%d-%Y", "%B %d, %Y, %I:%M %p",
+        "%b %d, %Y, %I:%M %p",
+    ):
+        try:
+            return datetime.strptime(normalized_meridiem, pattern).replace(tzinfo=timezone.utc)
+        except ValueError:
+            pass
+    russian = re.fullmatch(r"(\d{1,2})\s+([а-яё]+)\s+(\d{4})", text.casefold())
+    if russian and (month := _RU_MONTHS.get(russian.group(2))):
+        try:
+            return datetime(
+                int(russian.group(3)), month, int(russian.group(1)), tzinfo=timezone.utc,
+            )
+        except ValueError:
+            return None
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    else:
+        current = current.astimezone(timezone.utc)
+    return _relative_published_at(text, current)
 
 
 def is_unnumbered_extra(item: dict, parser: str) -> bool:
@@ -275,6 +381,7 @@ class MwxEngine(Engine):
         self.deadline = deadline
         self._clock = clock
         self._generation, jar = self.session.adopt(deadline=deadline)
+        self._mangabuff_publication_dates: dict[str, str] = {}
         # Already signed in if somebody else did it: a fresh engine that starts
         # out believing itself anonymous would sign in again, which is the
         # whole defect.
@@ -352,8 +459,75 @@ class MwxEngine(Engine):
             # not a source we are signed out of.
             self._authenticate_mangabuff(renew=True)
             text, final = self._fetch_once(url, section)
+        text = self._expand_mangabuff_chapters(text, final)
         self._keep_page(text, final)
         return text, final
+
+    def _expand_mangabuff_chapters(self, text: str, final_url: str) -> str:
+        """Join MangaBuff's initial chapter page with its lazy-loaded remainder."""
+        if (
+            self.parser != "mangabuff"
+            or not re.fullmatch(r"/manga/[^/]+/?", urlsplit(final_url).path)
+        ):
+            return text
+        list_start = text.find('class="chapters__list">')
+        list_end = text.find('<div class="col l3 l12">', list_start)
+        if list_start < 0 or list_end < 0:
+            return text
+
+        remainder = ""
+        if 'class="load-chapters-trigger"' in text:
+            manga_id = re.search(r'class="manga"[^>]*data-id="([0-9]+)"', text)
+            csrf = re.search(r'<meta name="csrf-token" content="([^"]+)"', text)
+            if manga_id is None or csrf is None:
+                return text
+            self._check_deadline()
+            response = self.client.post(
+                "https://mangabuff.ru/chapters/load",
+                data={"manga_id": manga_id.group(1)},
+                headers={
+                    "X-CSRF-TOKEN": csrf.group(1),
+                    "X-Requested-With": "XMLHttpRequest",
+                    "Referer": final_url,
+                },
+            )
+            response.raise_for_status()
+            try:
+                remainder = response.json().get("content", "")
+            except ValueError as exc:
+                raise UnexpectedSourcePageError(
+                    "mangabuff: lazy chapter endpoint returned invalid JSON"
+                ) from exc
+            if not isinstance(remainder, str):
+                raise UnexpectedSourcePageError(
+                    "mangabuff: lazy chapter endpoint returned invalid content"
+                )
+        # The endpoint currently returns HTML with quotes escaped once more
+        # than the title response. Normalize both halves before feeding the
+        # legacy token recipe so fields beyond the href (notably the date) are
+        # visible under the same markup contract.
+        initial = re.sub(r'\\+"', '"', text[list_start:list_end])
+        remainder = re.sub(r'\\+"', '"', remainder)
+        # Keep the old recipe contract intact. This synthetic block lets the
+        # parser consume both generations of MangaBuff markup without dropping
+        # chapters that only arrive through the site's IntersectionObserver.
+        expanded = (
+            text
+            + '\n<div class="reader-chapters">'
+            + initial
+            + remainder
+            + '</div><div>Настройки</div>'
+        )
+        synthetic = initial + remainder
+        self._mangabuff_publication_dates = {
+            normalize_public_url(link, frozenset({"mangabuff.ru"})): published_at
+            for link, published_at in re.findall(
+                r'<a href="([^"]+)" class="chapters__item"[^>]*'
+                r'data-chapter-date="([^"]+)"',
+                synthetic,
+            )
+        }
+        return expanded
 
     def _check_deadline(self) -> None:
         """Checked before each request, which is where a walk can still stop.
@@ -497,6 +671,12 @@ class MwxEngine(Engine):
     def manga(self, url, *, include_chapters=True):
         try:
             result = super().manga(url, include_chapters=include_chapters)
+            if self.parser == "mangabuff" and include_chapters:
+                for chapter in result.get("chapters", ()):
+                    chapter["published_at"] = self._mangabuff_publication_dates.get(
+                        normalize_public_url(chapter.get("link", ""), self.hosts or frozenset()),
+                        "",
+                    )
         except httpx.HTTPStatusError as exc:
             request_path = urlsplit(str(exc.request.url)).path
             chapters = (
@@ -799,6 +979,7 @@ class MwxChapterProvider:
 
     def chapters_from_metadata(self, metadata):
         chapters = metadata["chapters"]
+        publication_now = datetime.now(timezone.utc)
         items = {}
         numbers = set()
         number_urls = {}
@@ -851,6 +1032,7 @@ class MwxChapterProvider:
                 language=self.language,
                 title=plain(item.get("title", "")),
                 pages_count=1,
+                published_at=mwx_published_at(item.get("published_at"), now=publication_now),
             )
             if number in numbers and url not in items:
                 if self.parser == "mangarawclub":
@@ -913,6 +1095,9 @@ class MwxChapterProvider:
                             language=self.language,
                             title=plain(candidate.get("title", "")),
                             pages_count=1,
+                            published_at=mwx_published_at(
+                                candidate.get("published_at"), now=publication_now,
+                            ),
                         ))
                     return tuple(ordered)
                 raise ParserError(f"Ambiguous chapter number {number}; source needs an adapter")

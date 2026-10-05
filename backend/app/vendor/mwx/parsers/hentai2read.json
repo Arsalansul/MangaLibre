@@ -166,6 +166,10 @@
         "after": "class=\"pull-left",
         "token1": "\">",
         "token2": "<div"
+      },
+      "published_at": {
+        "token1": "about ",
+        "token2": " ago"
       }
     }
   },

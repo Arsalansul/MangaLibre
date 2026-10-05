@@ -229,7 +229,7 @@
       "headers": {
         "Accept": "*/*",
         "Referer": "%%url%%",
-        "User-Agent": "mangawatcherx"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"
       },
       "start": "class=\"reader-chapters\">",
       "end": ">Настройки</div>",
@@ -271,6 +271,10 @@
             "text": "-"
           }
         ]
+      },
+      "published_at": {
+        "token1": "class=\"chapters__add-date\">",
+        "token2": "</div>"
       }
     }
   },
