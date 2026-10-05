@@ -288,6 +288,16 @@ def chapter_number(item: dict, *, single: bool = False, parser: str | None = Non
     )
     if decimal_slug:
         return f"{decimal_slug.group(1)}.{decimal_slug.group(2)}", None
+    # Manga Geko labels prologues as `Chapters manga prologue 0 eng li` and
+    # carries the same identity in the reader slug. The ordinary matcher
+    # expects the number immediately after "Chapter", so this valid row used
+    # to stop the entire title refresh.
+    if parser == "mangarawclub" and re.search(
+        r"(?:^|[-_/\s])prologue[-_/\s]*0(?:[-_/\s]|$)",
+        f"{path} {label}",
+        re.I,
+    ):
+        return "0", None
     # MangaKatana has three URL shapes for the same chapter identity:
     # `/c315.10`, `/v7c10`, and `/c0-v2`.  The latter two are commonly used
     # when the visible label says only "Final Chapter" or "Chapter Extra",

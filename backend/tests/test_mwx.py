@@ -96,6 +96,17 @@ def test_mangarawclub_decimal_chapter_comes_from_the_slug():
     assert chapter == ("7.5", None)
 
 
+def test_mangarawclub_prologue_zero_comes_from_the_slug():
+    chapter = chapter_number({
+        "title": "Chapters manga prologue 0 eng li",
+        "link": (
+            "https://www.mgeko.cc/reader/en/my-civil-servant-life-reborn-in-"
+            "the-strange-world-chapter-manga-prologue-0-eng-li/"
+        ),
+    }, parser="mangarawclub")
+    assert chapter == ("0", None)
+
+
 def test_mangarawclub_ignores_coming_soon_placeholder():
     provider = MwxChapterProvider({
         "parser": "mangarawclub", "name": "Manga Geko", "language": "en",
