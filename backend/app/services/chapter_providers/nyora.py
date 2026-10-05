@@ -358,6 +358,11 @@ class NyoraChapterProvider:
             for path in response.json().get("pages", [])
             if isinstance(path, str) and path.startswith("/images/")
         )
+        if not pages:
+            # An empty list is not a readable chapter. Some Nyora parsers hide
+            # their startup failure behind a successful bridge response; do
+            # not cache that response or send the reader to a blank page.
+            raise ValueError(f"{self.key} returned no chapter pages")
         return ChapterPages(source_chapter_id=source_chapter_id, pages=pages)
 
     async def close(self) -> None:

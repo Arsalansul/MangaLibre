@@ -75,7 +75,7 @@ services:
       #   ReadManga / SeiManga (Grouple)  pages need an account
       #   MangaPlus, MangaFire, XoxoComics  block the request outright
       # Enabling one only takes its id here; nothing else has to change.
-      NYORA_SOURCES: '${NYORA_SOURCES:-["parser:WEEBCENTRAL@en","parser:MANGAFREAK@en","parser:MANGABALL_EN@en","parser:ASURASCANS@en"]}'
+      NYORA_SOURCES: '${NYORA_SOURCES:-["parser:WEEBCENTRAL@en","parser:MANGAFREAK@en","parser:ASURASCANS@en"]}'
       MANGABUFF_LOGIN: ${MANGABUFF_LOGIN:-}
       MANGABUFF_PASSWORD: ${MANGABUFF_PASSWORD:-}
       BACKGROUND_SYNC_EXCLUDED_KEYS: '${BACKGROUND_SYNC_EXCLUDED_KEYS:-["nyora-weebcentral"]}'

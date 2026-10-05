@@ -94,6 +94,21 @@ async def test_nyora_provider_maps_search_chapters_and_proxied_pages():
 
 
 @pytest.mark.asyncio
+async def test_nyora_provider_rejects_an_empty_page_list():
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, json={"pages": []})
+        ),
+    )
+    provider = _provider("parser:MANGABALL_EN@en", client)
+
+    with pytest.raises(ValueError, match="returned no chapter pages"):
+        await provider.get_pages("68d19b1a8efa5e234975bb62")
+
+    await client.aclose()
+
+
+@pytest.mark.asyncio
 async def test_nyora_provider_skips_unavailable_language_without_calling_bridge():
     client = httpx.AsyncClient(
         transport=httpx.MockTransport(lambda _: pytest.fail("unexpected call")),
