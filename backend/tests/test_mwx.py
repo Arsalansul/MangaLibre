@@ -150,6 +150,29 @@ def test_mangarawclub_ignores_corrupt_unnumbered_chapter_slug():
     assert [chapter.chapter_number for chapter in chapters] == ["140"]
 
 
+def test_mangarawclub_ignores_injected_url_even_when_it_contains_a_number():
+    provider = MwxChapterProvider({
+        "parser": "mangarawclub", "name": "Manga Geko", "language": "en",
+        "html_hosts": ["www.mgeko.cc"], "image_hosts": ["images.test"],
+        "cover_hosts": ["images.test"], "enabled": True,
+    })
+    chapters = provider.chapters_from_metadata({"chapters": [
+        {
+            "link": (
+                "https://www.mgeko.cc/reader/en/the-princess-is-evil-chapter-"
+                "https-arenascans-net-the-princess-is-evil-68-eng-li/"
+            ),
+            "title": "Chapters https arenascans net the princess is evil 68 eng li",
+        },
+        {
+            "link": "https://www.mgeko.cc/reader/en/the-princess-is-evil-chapter-180-eng-li/",
+            "title": "Chapters 180 eng li",
+        },
+    ]})
+
+    assert [chapter.chapter_number for chapter in chapters] == ["180"]
+
+
 def test_mangakatana_decimal_suffix_is_a_sequence_identifier():
     assert chapter_number({
         "title": "Chapter 315.10: Turn Back the Pendulum 10",

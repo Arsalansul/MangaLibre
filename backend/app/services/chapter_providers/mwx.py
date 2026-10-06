@@ -191,9 +191,15 @@ def is_placeholder_chapter(item: dict, parser: str) -> bool:
         return False
     chapter_slug = path.rsplit("-chapter-", 1)[1]
     chapter_slug = re.sub(r"-(?:eng|raw)-li/?$", "", chapter_slug)
-    # A damaged Manga Geko row can contain an image/CDN path where the chapter
-    # number belongs. Real reader routes always retain at least one digit.
-    return not bool(re.search(r"[0-9]", chapter_slug))
+    # A damaged Manga Geko row can contain an image/CDN or another site's URL
+    # where the chapter number belongs. That injected URL can itself contain a
+    # number, so looking for a digit anywhere admits rows such as
+    # `chapter-https-arenascans-net-work-68-eng-li`. Real numbered reader
+    # routes start with the chapter identity; prologues are the one known
+    # textual form and carry their zero at the end.
+    if re.match(r"[0-9]+(?:-[0-9]+)?(?:-|/?$)", chapter_slug):
+        return False
+    return not bool(re.search(r"(?:^|-)prologue-0(?:-|/?$)", chapter_slug))
 
 
 # Fewer votes than this is not an aggregate, and this is the number that keeps
