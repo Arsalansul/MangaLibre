@@ -56,7 +56,13 @@ PASSES_BEFORE_ALERTING = 2
 # what is worth a message at three in the morning.
 COMPLAINTS = {
     "source_feed_sync": ("sources_failed", "could not be read"),
+    # Kept readable for historical snapshots and older deployments during a
+    # rolling update. New schedulers write one of the four group ids below.
     "source_chapter_sweep": ("sources_dropped", "was dropped after repeated failures"),
+    "source_chapter_sweep_mangabuff": ("sources_dropped", "was dropped after repeated failures"),
+    "source_chapter_sweep_mangapoisk": ("sources_dropped", "was dropped after repeated failures"),
+    "source_chapter_sweep_other": ("sources_dropped", "was dropped after repeated failures"),
+    "source_chapter_sweep_mangadex": ("sources_dropped", "was dropped after repeated failures"),
 }
 
 

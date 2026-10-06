@@ -27,7 +27,7 @@ from app.services.transactional_email import close_email_sender
 from app.services.redis_lock import redis_lock_manager
 from app.services.mwx_catalog import discover_mwx_catalog, enrich_mwx_metadata
 from app.services.source_feeds import walk_source_feeds
-from app.services.source_sweep import sweep_sources
+from app.services.source_sweep import sweep_sources, sweepable_source_keys
 from app.services.rating_seed import seed_ratings
 from app.services.title_index import reconcile_name_keys
 
@@ -75,11 +75,12 @@ SWEEP_INTERVAL_MINUTES = 20
 # MangaDex is swept at all only because its feed sees new chapters and nothing
 # else puts is_available right on a title no reader opens.
 SWEEP_BUDGET_PER_SOURCE = 2
-SWEEP_BUDGET_OVERRIDES = {
-    "mwx-mangabuff": 30,
-    "mwx-mangapoisk": 30,
-    "mangadex": 20,
-}
+SWEEP_MANGABUFF_BUDGET = 30
+SWEEP_MANGAPOISK_BUDGET = 30
+SWEEP_MANGADEX_BUDGET = 20
+SWEEP_DEDICATED_SOURCE_KEYS = frozenset({
+    "mwx-mangabuff", "mwx-mangapoisk", "mangadex",
+})
 # How stale an answer has to be before it is worth asking again. Also what
 # keeps the sweep off a title the feed refreshed minutes ago: both wind the
 # same column, so the two passes need no knowledge of each other.
@@ -91,12 +92,18 @@ SWEEP_MIN_AGE = timedelta(hours=24)
 # same window, because the two wind one column and a second number here would
 # mean the column said whichever pass wrote last.
 SWEEP_RETRY_AFTER = timedelta(days=7)
-SWEEP_JOB_TIMEOUT_SECONDS = 10 * 60
-# Both passes ask the same sites on the same interval, so they start half
-# an interval apart. Named rather than written into `add_job` twice,
-# because the gap between them is the whole point of the numbers.
+SWEEP_JOB_TIMEOUT_SECONDS = 4 * 60
+# The feed is the first chapter pass. The four sweep groups below stay away
+# from its minute and from each other, so their source reads do not form one
+# burst after every twenty quiet minutes.
 SOURCE_FEED_FIRST_RUN_MINUTES = 2
-SWEEP_FIRST_RUN_MINUTES = SOURCE_FEED_FIRST_RUN_MINUTES + SOURCE_FEED_INTERVAL_MINUTES // 2
+# Four smaller passes instead of one 98-title burst. Five minutes between them
+# is long enough for each measured group and the four-minute deadline prevents
+# an awkward source from overlapping the next group by construction.
+SWEEP_MANGABUFF_FIRST_RUN_MINUTES = 10
+SWEEP_MANGAPOISK_FIRST_RUN_MINUTES = 15
+SWEEP_OTHER_FIRST_RUN_MINUTES = 20
+SWEEP_MANGADEX_FIRST_RUN_MINUTES = 25
 
 # Keeping `title_name_keys` level with the name columns. A trigger notes every
 # title whose names were written and this answers for the notes; until now the
@@ -332,48 +339,78 @@ async def sync_source_feeds_job() -> None:
             )
 
 
-async def sweep_source_chapters_job() -> None:
-    """Ask each source about a few of the titles its feed will never mention.
-
-    The other half of keeping chapters current. The feed asks a source what it
-    has just published and reaches only the sources that have such a page;
-    this walks the mappings themselves, oldest answer first, so that a work
-    nobody opens and no feed names is still looked at eventually.
-
-    Offset from the feed pass rather than sharing its minute: both ask the same
-    sites, and the only cost of spacing them is a line here.
-    """
-    async with redis_lock_manager.lock("source-chapter-sweep", ttl=300) as acquired:
+async def _sweep_source_group(*, job_id: str, source_keys: frozenset[str] | None,
+                              budget_per_source: int) -> None:
+    """Refresh one isolated slice of the chapter-source queues."""
+    async with redis_lock_manager.lock(job_id.replace("_", "-"), ttl=300) as acquired:
         if not acquired:
             return
         try:
             async with asyncio.timeout(SWEEP_JOB_TIMEOUT_SECONDS):
                 async with background_session() as db:
+                    available = await sweepable_source_keys(db)
+                    selected = [
+                        key for key in available
+                        if (
+                            key not in SWEEP_DEDICATED_SOURCE_KEYS
+                            if source_keys is None else key in source_keys
+                        )
+                    ]
                     report = await sweep_sources(
                         db,
-                        budget_per_source=SWEEP_BUDGET_PER_SOURCE,
-                        budget_overrides=SWEEP_BUDGET_OVERRIDES,
+                        budget_per_source=budget_per_source,
                         min_age=SWEEP_MIN_AGE,
                         retry_after=SWEEP_RETRY_AFTER,
+                        source_keys=selected,
                     )
-                    # `sources_dropped` is the line worth reading: a source
-                    # that appears in it every tick has changed its markup,
-                    # and nothing else in the system will say so.
-                    logger.info("Source chapter sweep finished: %s", report)
-                    await canaries.record_pass(db, "source_chapter_sweep", report)
+                    logger.info("Source chapter sweep %s finished: %s", job_id, report)
+                    await canaries.record_pass(db, job_id, report)
         except TimeoutError:
             await background_engine.dispose()
             logger.warning(
-                "Source chapter sweep reached its %s-second deadline; "
+                "Source chapter sweep %s reached its %s-second deadline; "
                 "the mappings it did reach keep their stamps",
-                SWEEP_JOB_TIMEOUT_SECONDS,
+                job_id, SWEEP_JOB_TIMEOUT_SECONDS,
             )
         except SQLAlchemyError:
             await background_engine.dispose()
             logger.exception(
-                "Source chapter sweep database connection failed; "
-                "the background pool was reset for the next run"
+                "Source chapter sweep %s database connection failed; "
+                "the background pool was reset for the next run",
+                job_id,
             )
+
+
+async def sweep_mangabuff_chapters_job() -> None:
+    await _sweep_source_group(
+        job_id="source_chapter_sweep_mangabuff",
+        source_keys=frozenset({"mwx-mangabuff"}),
+        budget_per_source=SWEEP_MANGABUFF_BUDGET,
+    )
+
+
+async def sweep_mangapoisk_chapters_job() -> None:
+    await _sweep_source_group(
+        job_id="source_chapter_sweep_mangapoisk",
+        source_keys=frozenset({"mwx-mangapoisk"}),
+        budget_per_source=SWEEP_MANGAPOISK_BUDGET,
+    )
+
+
+async def sweep_other_source_chapters_job() -> None:
+    await _sweep_source_group(
+        job_id="source_chapter_sweep_other",
+        source_keys=None,
+        budget_per_source=SWEEP_BUDGET_PER_SOURCE,
+    )
+
+
+async def sweep_mangadex_chapters_job() -> None:
+    await _sweep_source_group(
+        job_id="source_chapter_sweep_mangadex",
+        source_keys=frozenset({"mangadex"}),
+        budget_per_source=SWEEP_MANGADEX_BUDGET,
+    )
 
 
 async def drain_name_keys_job() -> None:
@@ -486,7 +523,7 @@ async def heartbeat_job() -> None:
 
     Opens a session and takes no lock, which is the opposite asymmetry from
     `check_process_memory_job` above and is deliberate in both halves. The
-    session is needed because the question is what the six passes wrote down;
+    session is needed because the question is what the recurring passes wrote down;
     the lock is not, because this writes nothing, and a ping that depended on
     Redis would stop the moment Redis did -- and Redis stopping is not this
     signal's question. `redis_lock_manager` is fail-open, so the passes keep
@@ -705,7 +742,7 @@ def report_job_trouble(event) -> None:
 
 
 def register_background_jobs(scheduler, *, now=None) -> None:
-    """Put the ten recurring jobs on the scheduler.
+    """Put the recurring jobs on the scheduler.
 
     A function rather than a stretch of `lifespan`, because this is the only
     statement of what this deployment does on its own, and while it lived
@@ -714,8 +751,8 @@ def register_background_jobs(scheduler, *, now=None) -> None:
     first runs were asserted by nobody.
 
     `now` is an argument for the same reason. The first runs are staggered
-    relative to a single instant -- the feed at +2 minutes, the sweep half an
-    interval behind it at +12 -- and a test that has to guess what
+    relative to a single instant -- the feed at +2 minutes, then four sweep
+    groups five minutes apart -- and a test that has to guess what
     `datetime.now` returned between seven calls cannot check the stagger, which
     is the only part of this that is a decision rather than a number.
     """
@@ -748,13 +785,23 @@ def register_background_jobs(scheduler, *, now=None) -> None:
         id="name_key_drain",
         next_run_time=now + timedelta(minutes=NAME_KEY_DRAIN_FIRST_RUN_MINUTES),
     )
-    scheduler.add_job(
-        sweep_source_chapters_job,
-        "interval",
-        minutes=SWEEP_INTERVAL_MINUTES,
-        id="source_chapter_sweep",
-        next_run_time=now + timedelta(minutes=SWEEP_FIRST_RUN_MINUTES),
-    )
+    for func, job_id, first_run in (
+        (sweep_mangabuff_chapters_job, "source_chapter_sweep_mangabuff",
+         SWEEP_MANGABUFF_FIRST_RUN_MINUTES),
+        (sweep_mangapoisk_chapters_job, "source_chapter_sweep_mangapoisk",
+         SWEEP_MANGAPOISK_FIRST_RUN_MINUTES),
+        (sweep_other_source_chapters_job, "source_chapter_sweep_other",
+         SWEEP_OTHER_FIRST_RUN_MINUTES),
+        (sweep_mangadex_chapters_job, "source_chapter_sweep_mangadex",
+         SWEEP_MANGADEX_FIRST_RUN_MINUTES),
+    ):
+        scheduler.add_job(
+            func,
+            "interval",
+            minutes=SWEEP_INTERVAL_MINUTES,
+            id=job_id,
+            next_run_time=now + timedelta(minutes=first_run),
+        )
     scheduler.add_job(
         check_orphaned_releases_job,
         "interval",

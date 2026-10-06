@@ -80,7 +80,10 @@ def test_every_recurring_pass_is_registered():
         "mwx_catalog_metadata_sync",
         "source_feed_sync",
         "name_key_drain",
-        "source_chapter_sweep",
+        "source_chapter_sweep_mangabuff",
+        "source_chapter_sweep_mangapoisk",
+        "source_chapter_sweep_other",
+        "source_chapter_sweep_mangadex",
         "orphaned_release_check",
         "rating_seed_import",
         "process_memory_check",
@@ -98,7 +101,11 @@ def test_each_pass_repeats_at_its_own_interval():
             == main.MWX_CATALOG_METADATA_INTERVAL_MINUTES)
     assert jobs["source_feed_sync"]["minutes"] == main.SOURCE_FEED_INTERVAL_MINUTES
     assert jobs["name_key_drain"]["minutes"] == main.NAME_KEY_DRAIN_INTERVAL_MINUTES
-    assert jobs["source_chapter_sweep"]["minutes"] == main.SWEEP_INTERVAL_MINUTES
+    for job_id in (
+        "source_chapter_sweep_mangabuff", "source_chapter_sweep_mangapoisk",
+        "source_chapter_sweep_other", "source_chapter_sweep_mangadex",
+    ):
+        assert jobs[job_id]["minutes"] == main.SWEEP_INTERVAL_MINUTES
     assert (jobs["orphaned_release_check"]["minutes"]
             == main.ORPHAN_CHECK_INTERVAL_MINUTES)
     assert jobs["rating_seed_import"]["minutes"] == main.RATING_SEED_INTERVAL_MINUTES
@@ -113,7 +120,10 @@ def test_each_pass_calls_the_job_it_is_named_after():
     assert jobs["mwx_catalog_metadata_sync"]["func"] is main.sync_mwx_catalog_metadata_job
     assert jobs["source_feed_sync"]["func"] is main.sync_source_feeds_job
     assert jobs["name_key_drain"]["func"] is main.drain_name_keys_job
-    assert jobs["source_chapter_sweep"]["func"] is main.sweep_source_chapters_job
+    assert jobs["source_chapter_sweep_mangabuff"]["func"] is main.sweep_mangabuff_chapters_job
+    assert jobs["source_chapter_sweep_mangapoisk"]["func"] is main.sweep_mangapoisk_chapters_job
+    assert jobs["source_chapter_sweep_other"]["func"] is main.sweep_other_source_chapters_job
+    assert jobs["source_chapter_sweep_mangadex"]["func"] is main.sweep_mangadex_chapters_job
     assert (jobs["orphaned_release_check"]["func"]
             is main.check_orphaned_releases_job)
     assert jobs["rating_seed_import"]["func"] is main.seed_title_ratings_job
@@ -134,18 +144,18 @@ def test_no_two_passes_start_at_the_same_moment():
     assert len(set(starts)) == len(starts)
 
 
-def test_the_sweep_starts_half_an_interval_behind_the_feed():
-    """Both run every 20 minutes and both refresh chapters.
-
-    Started together they would stay together for the life of the process,
-    which is the one arrangement that guarantees the two chapter passes always
-    compete. Half an interval apart they interleave instead.
-    """
+def test_the_sweep_groups_are_five_minutes_apart_and_off_the_feed():
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     jobs = _registered(now=now)
     feed = jobs["source_feed_sync"]["next_run_time"]
-    sweep = jobs["source_chapter_sweep"]["next_run_time"]
-    assert sweep - feed == timedelta(minutes=main.SOURCE_FEED_INTERVAL_MINUTES // 2)
+    sweeps = [jobs[job_id]["next_run_time"] for job_id in (
+        "source_chapter_sweep_mangabuff", "source_chapter_sweep_mangapoisk",
+        "source_chapter_sweep_other", "source_chapter_sweep_mangadex",
+    )]
+    assert all(later - earlier == timedelta(minutes=5)
+               for earlier, later in zip(sweeps, sweeps[1:]))
+    assert all((run - feed) % timedelta(minutes=main.SWEEP_INTERVAL_MINUTES)
+               for run in sweeps)
 
 
 def test_the_first_runs_are_measured_from_one_instant():
@@ -165,9 +175,13 @@ def test_the_first_runs_are_measured_from_one_instant():
     assert jobs["name_key_drain"]["next_run_time"] == now + timedelta(
         minutes=main.NAME_KEY_DRAIN_FIRST_RUN_MINUTES
     )
-    assert jobs["source_chapter_sweep"]["next_run_time"] == now + timedelta(
-        minutes=main.SWEEP_FIRST_RUN_MINUTES
-    )
+    for job_id, first_run in (
+        ("source_chapter_sweep_mangabuff", main.SWEEP_MANGABUFF_FIRST_RUN_MINUTES),
+        ("source_chapter_sweep_mangapoisk", main.SWEEP_MANGAPOISK_FIRST_RUN_MINUTES),
+        ("source_chapter_sweep_other", main.SWEEP_OTHER_FIRST_RUN_MINUTES),
+        ("source_chapter_sweep_mangadex", main.SWEEP_MANGADEX_FIRST_RUN_MINUTES),
+    ):
+        assert jobs[job_id]["next_run_time"] == now + timedelta(minutes=first_run)
 
 
 def test_no_pass_fires_the_moment_the_process_comes_up():

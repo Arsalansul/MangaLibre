@@ -131,6 +131,9 @@ def test_the_rating_pass_never_shares_a_minute_with_a_pass_that_asks_sources():
         (main.NAME_KEY_DRAIN_FIRST_RUN_MINUTES,
          main.NAME_KEY_DRAIN_INTERVAL_MINUTES),
         (main.SOURCE_FEED_FIRST_RUN_MINUTES, main.SOURCE_FEED_INTERVAL_MINUTES),
-        (main.SWEEP_FIRST_RUN_MINUTES, main.SWEEP_INTERVAL_MINUTES),
+        (main.SWEEP_MANGABUFF_FIRST_RUN_MINUTES, main.SWEEP_INTERVAL_MINUTES),
+        (main.SWEEP_MANGAPOISK_FIRST_RUN_MINUTES, main.SWEEP_INTERVAL_MINUTES),
+        (main.SWEEP_OTHER_FIRST_RUN_MINUTES, main.SWEEP_INTERVAL_MINUTES),
+        (main.SWEEP_MANGADEX_FIRST_RUN_MINUTES, main.SWEEP_INTERVAL_MINUTES),
     ):
         assert not ours & minutes(first, interval)

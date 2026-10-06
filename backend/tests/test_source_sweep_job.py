@@ -1,4 +1,4 @@
-"""The scheduled pass over the titles no feed mentions."""
+"""The four scheduled passes over titles that feeds do not cover."""
 
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -26,35 +26,50 @@ class _Session:
         return False
 
 
-async def _run(sweep, lock=_held_lock):
+async def _run(job, sweep, *, available, lock=_held_lock):
     with patch.object(main, "background_session", _Session), \
+         patch.object(main, "sweepable_source_keys", AsyncMock(return_value=available)), \
          patch.object(main, "sweep_sources", sweep), \
          patch.object(main.redis_lock_manager, "lock", lock):
-        await main.sweep_source_chapters_job()
+        await job()
 
 
 @pytest.mark.asyncio
-async def test_the_tick_is_bounded_per_source_before_it_starts():
-    sweep = AsyncMock(return_value={"refreshed": 0, "failed": 0, "sources_dropped": []})
-    await _run(sweep)
+@pytest.mark.parametrize(("job_name", "expected_keys", "expected_budget"), (
+    ("sweep_mangabuff_chapters_job", ["mwx-mangabuff"], 30),
+    ("sweep_mangapoisk_chapters_job", ["mwx-mangapoisk"], 30),
+    ("sweep_other_source_chapters_job", ["mwx-mangahere", "nyora-mangafreak"], 2),
+    ("sweep_mangadex_chapters_job", ["mangadex"], 20),
+))
+async def test_each_tick_owns_only_its_source_group(
+    job_name, expected_keys, expected_budget,
+):
+    sweep = AsyncMock(return_value={
+        "refreshed": 0, "failed": 0, "sources_dropped": [],
+    })
+    available = [
+        "mangadex", "mwx-mangabuff", "mwx-mangapoisk",
+        "mwx-mangahere", "nyora-mangafreak",
+    ]
+
+    await _run(getattr(main, job_name), sweep, available=available)
 
     kwargs = sweep.await_args.kwargs
-    assert kwargs["budget_per_source"] == main.SWEEP_BUDGET_PER_SOURCE
-    assert kwargs["budget_overrides"] == main.SWEEP_BUDGET_OVERRIDES
+    assert kwargs["source_keys"] == expected_keys
+    assert kwargs["budget_per_source"] == expected_budget
     assert kwargs["min_age"] == main.SWEEP_MIN_AGE
     assert kwargs["retry_after"] == main.SWEEP_RETRY_AFTER
-    # No source_keys: the job sweeps whatever the database has mappings for,
-    # so a source added later needs no change here.
-    assert "source_keys" not in kwargs
 
 
 @pytest.mark.asyncio
-async def test_a_second_process_does_not_sweep_the_same_mappings():
+async def test_a_second_process_does_not_sweep_the_same_group():
     sweep = AsyncMock()
-    await _run(sweep, lock=_lock_held_elsewhere)
-
-    # Two web containers on one database would otherwise ask every source
-    # twice per tick, doubling the traffic we are being careful about.
+    await _run(
+        main.sweep_mangabuff_chapters_job,
+        sweep,
+        available=["mwx-mangabuff"],
+        lock=_lock_held_elsewhere,
+    )
     sweep.assert_not_awaited()
 
 
@@ -65,34 +80,33 @@ async def test_a_tick_that_runs_out_of_time_leaves_a_usable_pool_behind():
 
     engine = MagicMock(dispose=AsyncMock())
     with patch.object(main, "background_engine", engine):
-        await _run(never_finishes)
-
+        await _run(
+            main.sweep_mangapoisk_chapters_job,
+            never_finishes,
+            available=["mwx-mangapoisk"],
+        )
     engine.dispose.assert_awaited_once()
 
 
-def test_the_tick_fits_inside_its_own_deadline():
-    """The arithmetic that makes the constants above safe, written down.
-
-    Measured on the live catalogue at 1.0s a title for mangabuff and 1.4s for
-    mangapoisk. At two seconds a title -- pessimistic, and what a slow day
-    looks like -- the whole tick must still finish well inside the timeout,
-    because a tick cut off by the deadline drops the sources at the tail of
-    the wave order every single time.
-    """
-    sources = 25  # what the development catalogue holds today
-    budget = sum(main.SWEEP_BUDGET_OVERRIDES.values()) + (
-        sources - len(main.SWEEP_BUDGET_OVERRIDES)
-    ) * main.SWEEP_BUDGET_PER_SOURCE
-    assert budget * 2 < main.SWEEP_JOB_TIMEOUT_SECONDS / 2
+def test_each_group_fits_before_the_next_one_starts():
+    """At a pessimistic two seconds per title every group stays below 5m."""
+    other_source_count = 22
+    budgets = (
+        main.SWEEP_MANGABUFF_BUDGET,
+        main.SWEEP_MANGAPOISK_BUDGET,
+        other_source_count * main.SWEEP_BUDGET_PER_SOURCE,
+        main.SWEEP_MANGADEX_BUDGET,
+    )
+    assert all(budget * 2 < main.SWEEP_JOB_TIMEOUT_SECONDS for budget in budgets)
+    assert main.SWEEP_JOB_TIMEOUT_SECONDS < 5 * 60
 
 
-def test_the_sweep_runs_half_an_interval_after_the_feed():
-    """Both ask the same sites on the same interval, so they alternate.
-
-    Same interval and the same first run would have them asking one site
-    together every twenty minutes forever -- two passes' worth of traffic in
-    one burst, and nineteen quiet minutes either side of it.
-    """
+def test_the_four_groups_are_spaced_five_minutes_apart():
+    starts = (
+        main.SWEEP_MANGABUFF_FIRST_RUN_MINUTES,
+        main.SWEEP_MANGAPOISK_FIRST_RUN_MINUTES,
+        main.SWEEP_OTHER_FIRST_RUN_MINUTES,
+        main.SWEEP_MANGADEX_FIRST_RUN_MINUTES,
+    )
+    assert all(later - earlier == 5 for earlier, later in zip(starts, starts[1:]))
     assert main.SWEEP_INTERVAL_MINUTES == main.SOURCE_FEED_INTERVAL_MINUTES
-    gap = main.SWEEP_FIRST_RUN_MINUTES - main.SOURCE_FEED_FIRST_RUN_MINUTES
-    assert gap == main.SOURCE_FEED_INTERVAL_MINUTES // 2

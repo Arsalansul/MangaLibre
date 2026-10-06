@@ -53,7 +53,8 @@ from app.services import canaries, canary_store, telegram
 
 logger = logging.getLogger(__name__)
 
-# The six passes that leave a row behind, and the only six there are.
+# The passes that leave a row behind. Chapter sweeping has four independent
+# rows so one slow source group cannot hide the health of the other three.
 #
 # `process_memory_check` is deliberately absent. Its comparison lives in
 # process memory because a restart destroys the thing it measures, so it writes
@@ -68,15 +69,18 @@ WATCHED_PASSES = (
     "mwx_catalog_metadata_sync",
     "source_feed_sync",
     "name_key_drain",
-    "source_chapter_sweep",
+    "source_chapter_sweep_mangabuff",
+    "source_chapter_sweep_mangapoisk",
+    "source_chapter_sweep_other",
+    "source_chapter_sweep_mangadex",
     "orphaned_release_check",
     "rating_seed_import",
 )
 
 # How long one pass may say nothing before the ping is withheld.
 #
-# One number for all seven rather than a mapping, because the arithmetic makes
-# a mapping seven copies of one value. The largest legitimate silence per pass
+# One number for all passes rather than a mapping, because the arithmetic gives
+# them the same operational threshold. The largest legitimate silence per pass
 # is one interval plus one deadline -- `record_pass` is called *inside* the
 # `asyncio.timeout` block, so a pass that reaches its deadline writes no row at
 # all -- and that comes to: catalogue 15 + 25 = 40 minutes, metadata 5 + 25 =

@@ -405,7 +405,9 @@ async def test_with_no_switch_configured_the_check_still_runs_and_says_what_it_f
     """
     sessions = await a_database()
     await a_healthy_deployment(
-        sessions, source_chapter_sweep=heartbeat.PASS_MAX_SILENCE + timedelta(minutes=5)
+        sessions, source_chapter_sweep_mangabuff=(
+            heartbeat.PASS_MAX_SILENCE + timedelta(minutes=5)
+        )
     )
     monkeypatch.setattr(main, "background_session", sessions)
     monkeypatch.setattr(main, "settings", Settings())
