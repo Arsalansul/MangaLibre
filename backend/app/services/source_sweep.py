@@ -18,6 +18,7 @@ Nothing here fetches a page image or asks for chapter pages. It calls
 `sync_title_chapters` and nothing else.
 """
 
+import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 
@@ -174,7 +175,8 @@ OUTAGES_BEFORE_DROPPING_SOURCE = 2
 
 async def sweep_sources(db, *, budget_per_source: int, budget_overrides=None,
                         min_age: timedelta, retry_after: timedelta,
-                        source_keys=None, now=None) -> dict:
+                        source_keys=None, now=None,
+                        min_source_interval_seconds: float = 0) -> dict:
     """Ask a bounded number of titles per source, taking the sources in turn.
 
     One queue per source, then waves drawing one mapping from each: A, B, C,
@@ -207,6 +209,7 @@ async def sweep_sources(db, *, budget_per_source: int, budget_overrides=None,
     sync = SyncService(db)
     failures = dict.fromkeys(queues, 0)
     outages = dict.fromkeys(queues, 0)
+    last_started_at: dict[str, float] = {}
     for wave in range(max((len(queue) for queue in queues.values()), default=0)):
         for source_key, queue in queues.items():
             if (
@@ -215,6 +218,11 @@ async def sweep_sources(db, *, budget_per_source: int, budget_overrides=None,
                 or outages[source_key] >= OUTAGES_BEFORE_DROPPING_SOURCE
             ):
                 continue
+            if min_source_interval_seconds > 0 and source_key in last_started_at:
+                elapsed = asyncio.get_running_loop().time() - last_started_at[source_key]
+                if elapsed < min_source_interval_seconds:
+                    await asyncio.sleep(min_source_interval_seconds - elapsed)
+            last_started_at[source_key] = asyncio.get_running_loop().time()
             mapping_id, title_id = queue[wave]
             try:
                 await sync.sync_title_chapters(title_id, source_key)

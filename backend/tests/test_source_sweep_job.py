@@ -59,6 +59,11 @@ async def test_each_tick_owns_only_its_source_group(
     assert kwargs["budget_per_source"] == expected_budget
     assert kwargs["min_age"] == main.SWEEP_MIN_AGE
     assert kwargs["retry_after"] == main.SWEEP_RETRY_AFTER
+    expected_interval = (
+        main.SWEEP_MANGABUFF_MIN_SOURCE_INTERVAL_SECONDS
+        if job_name == "sweep_mangabuff_chapters_job" else 0
+    )
+    assert kwargs["min_source_interval_seconds"] == expected_interval
 
 
 @pytest.mark.asyncio

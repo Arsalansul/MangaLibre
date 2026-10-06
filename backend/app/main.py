@@ -78,6 +78,11 @@ SWEEP_BUDGET_PER_SOURCE = 2
 SWEEP_MANGABUFF_BUDGET = 30
 SWEEP_MANGAPOISK_BUDGET = 30
 SWEEP_MANGADEX_BUDGET = 20
+# MangaBuff starts returning 429 after a burst of roughly twenty title
+# refreshes. One title can require both its page and lazy chapter endpoint, so
+# pace title starts rather than individual HTTP calls. Thirty titles still fit
+# comfortably inside the four-minute group deadline.
+SWEEP_MANGABUFF_MIN_SOURCE_INTERVAL_SECONDS = 3
 SWEEP_DEDICATED_SOURCE_KEYS = frozenset({
     "mwx-mangabuff", "mwx-mangapoisk", "mangadex",
 })
@@ -340,7 +345,8 @@ async def sync_source_feeds_job() -> None:
 
 
 async def _sweep_source_group(*, job_id: str, source_keys: frozenset[str] | None,
-                              budget_per_source: int) -> None:
+                              budget_per_source: int,
+                              min_source_interval_seconds: float = 0) -> None:
     """Refresh one isolated slice of the chapter-source queues."""
     async with redis_lock_manager.lock(job_id.replace("_", "-"), ttl=300) as acquired:
         if not acquired:
@@ -362,6 +368,7 @@ async def _sweep_source_group(*, job_id: str, source_keys: frozenset[str] | None
                         min_age=SWEEP_MIN_AGE,
                         retry_after=SWEEP_RETRY_AFTER,
                         source_keys=selected,
+                        min_source_interval_seconds=min_source_interval_seconds,
                     )
                     logger.info("Source chapter sweep %s finished: %s", job_id, report)
                     await canaries.record_pass(db, job_id, report)
@@ -386,6 +393,7 @@ async def sweep_mangabuff_chapters_job() -> None:
         job_id="source_chapter_sweep_mangabuff",
         source_keys=frozenset({"mwx-mangabuff"}),
         budget_per_source=SWEEP_MANGABUFF_BUDGET,
+        min_source_interval_seconds=SWEEP_MANGABUFF_MIN_SOURCE_INTERVAL_SECONDS,
     )
 
 

@@ -6,6 +6,7 @@ anything looking wrong.
 """
 
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -505,6 +506,36 @@ async def test_one_bad_row_does_not_cost_a_large_source_its_tick(monkeypatch):
             assert report == {"refreshed": 5, "failed": 1, "sources_dropped": []}
             assert len(fake.asked) == 6
             assert await _stamped(db, "mwx-busy") == []
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_source_can_be_paced_without_sleeping_after_the_last_title(
+    monkeypatch,
+):
+    engine, factory = await _factory()
+    fake = _install(monkeypatch)
+    sleeps = AsyncMock()
+    monkeypatch.setattr(source_sweep.asyncio, "sleep", sleeps)
+    try:
+        async with factory() as db:
+            for n in range(3):
+                await _map(db, "mwx-paced", tag=n)
+            await db.commit()
+
+            report = await source_sweep.sweep_sources(
+                db,
+                budget_per_source=3,
+                min_age=timedelta(hours=24),
+                retry_after=timedelta(days=7),
+                source_keys=["mwx-paced"],
+                min_source_interval_seconds=3,
+            )
+
+        assert report["refreshed"] == 3
+        assert sleeps.await_count == 2
+        assert all(call.args[0] <= 3 for call in sleeps.await_args_list)
     finally:
         await engine.dispose()
 
