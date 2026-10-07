@@ -244,9 +244,6 @@ async def update_me(
             raise HTTPException(status_code=400, detail="Email уже зарегистрирован")
         current_user.email = update_data.email
 
-    if update_data.avatar:
-        current_user.avatar = update_data.avatar
-
     try:
         await db.commit()
     except IntegrityError:

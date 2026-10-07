@@ -12,6 +12,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from app.api.teams import STORED_IMAGE_FILENAME, team_image_key, title_cover_key
+from app.api.profile_avatar import STORED_AVATAR_FILENAME, user_avatar_key
 from app.database.session import async_session
 from app.models.models import ChapterPage
 from app.services.storage import IMMUTABLE_CACHE_CONTROL, LocalDiskStorage, StorageBackend, get_storage
@@ -84,6 +85,18 @@ async def get_team_image_bytes(
         raise HTTPException(status_code=404, detail="Not found")
     content_type = _STORED_IMAGE_TYPES[f".{filename.rsplit('.', 1)[1]}"]
     return await _serve(disk, team_image_key(team_id, kind, filename), content_type)
+
+
+@router.get("/users/{user_id}/avatar/{filename}")
+async def get_user_avatar_bytes(
+    user_id: int,
+    filename: str,
+    storage: StorageBackend = Depends(get_storage),
+):
+    disk = _local(storage)
+    if not STORED_AVATAR_FILENAME.fullmatch(filename):
+        raise HTTPException(status_code=404, detail="Not found")
+    return await _serve(disk, user_avatar_key(user_id, filename), "image/webp")
 
 
 @router.get("/titles/{title_id}/cover/{filename}")

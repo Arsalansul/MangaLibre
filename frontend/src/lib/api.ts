@@ -42,6 +42,7 @@ import type {
   ExternalAccountsState,
   ExternalLinkStart,
   ExternalAccountProvider,
+  PersonalProfileStats,
 } from "@/types/types";
 
 // The browser asks the origin it already has open, which is the only answer
@@ -371,6 +372,23 @@ export async function confirmPasswordReset(token: string, password: string): Pro
 
 export async function fetchMe(): Promise<User> {
   const { data } = await api.get<User>("/api/users/me");
+  return data;
+}
+
+export async function fetchPersonalProfileStats(): Promise<PersonalProfileStats> {
+  const { data } = await api.get<PersonalProfileStats>("/api/users/me/profile-stats");
+  return data;
+}
+
+export async function uploadProfileAvatar(file: File): Promise<User> {
+  const form = new FormData();
+  form.append("file", file);
+  const { data } = await api.post<User>("/api/users/me/avatar", form, multipart());
+  return data;
+}
+
+export async function removeProfileAvatar(): Promise<User> {
+  const { data } = await api.delete<User>("/api/users/me/avatar");
   return data;
 }
 

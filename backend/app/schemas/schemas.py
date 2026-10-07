@@ -278,7 +278,6 @@ class UserCreate(UserBase):
 class UserUpdate(BaseModel):
     username: Optional[str] = Field(default=None, min_length=3, max_length=32)
     email: Optional[EmailStr] = None
-    avatar: Optional[str] = None
 
     @field_validator("username")
     @classmethod
@@ -308,6 +307,33 @@ class UserResponse(UserBase):
 
     class Config:
         from_attributes = True
+
+
+class ProfileStatsSummary(BaseModel):
+    chapters_read: int
+    titles_in_library: int
+    rated_titles: int
+    average_rating: Optional[float] = None
+
+
+class ProfileActivityDay(BaseModel):
+    date: str
+    chapters_read: int
+
+
+class ProfileGenreStat(BaseModel):
+    id: int
+    slug: str
+    name: str
+    title_count: int
+    percent: float
+
+
+class PersonalProfileStatsResponse(BaseModel):
+    summary: ProfileStatsSummary
+    library_statuses: dict[str, int]
+    activity: List[ProfileActivityDay]
+    top_genres: List[ProfileGenreStat]
 
 
 class ExternalAccountResponse(BaseModel):
