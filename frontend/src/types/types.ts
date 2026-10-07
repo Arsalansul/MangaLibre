@@ -132,6 +132,46 @@ export interface User {
   teams: TeamMembership[];
 }
 
+export interface PersonalProfileStats {
+  summary: {
+    chapters_read: number;
+    titles_in_library: number;
+    rated_titles: number;
+    average_rating: number | null;
+  };
+  library_statuses: {
+    reading: number;
+    completed: number;
+    on_hold: number;
+    dropped: number;
+    plan_to_read: number;
+  };
+  activity: Array<{ date: string; chapters_read: number }>;
+  top_genres: Array<{
+    id: number;
+    slug: string;
+    name: string;
+    title_count: number;
+    percent: number;
+  }>;
+}
+
+export interface ProfilePrivacy {
+  is_public: boolean;
+  show_activity: boolean;
+  show_library: boolean;
+  show_ratings: boolean;
+  show_genres: boolean;
+}
+
+export interface PublicProfile {
+  username: string;
+  avatar: string | null;
+  created_at: string;
+  visibility: ProfilePrivacy;
+  stats: PersonalProfileStats;
+}
+
 export type ExternalAccountProvider = "telegram" | "vk";
 
 export interface ExternalAccount {

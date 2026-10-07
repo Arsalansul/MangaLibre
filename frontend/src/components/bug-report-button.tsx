@@ -27,9 +27,10 @@ export function BugReportButton() {
   const [open, setOpen] = useState(false);
 
   const onReader = pathname.startsWith("/read/");
-  const config = useBugReportConfig(!onReader);
+  const onProfile = pathname === "/profile" || pathname.startsWith("/user/");
+  const config = useBugReportConfig(!onReader && !onProfile);
 
-  if (onReader || !config?.enabled) return null;
+  if (onReader || onProfile || !config?.enabled) return null;
 
   return (
     <>
