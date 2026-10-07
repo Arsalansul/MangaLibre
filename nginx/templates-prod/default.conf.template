@@ -30,7 +30,7 @@ limit_req_zone $binary_remote_addr zone=chapter_page_images:10m rate=15r/s;
 # nginx guard is what protects the service before their next policy refresh.
 map "$request_uri|$http_user_agent" $block_ai_crawler {
     default 0;
-    ~*^/(?!robots\.txt(?:\?|\|)).*\|.*(?:GPTBot|ClaudeBot) 1;
+    ~*^/(?!robots\.txt(?:\?|\|)).*\|.*(?:GPTBot|OAI-SearchBot|ChatGPT-User|ClaudeBot|Claude-SearchBot|Claude-User) 1;
 }
 
 server {

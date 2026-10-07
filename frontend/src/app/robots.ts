@@ -9,7 +9,14 @@ export default function robots(): MetadataRoute.Robots {
         disallow: ["/api/", "/read/"],
       },
       {
-        userAgent: ["GPTBot", "ClaudeBot"],
+        userAgent: [
+          "GPTBot",
+          "OAI-SearchBot",
+          "ChatGPT-User",
+          "ClaudeBot",
+          "Claude-SearchBot",
+          "Claude-User",
+        ],
         disallow: "/",
       },
     ],

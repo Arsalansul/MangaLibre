@@ -60,7 +60,11 @@ def test_ai_crawlers_are_blocked_before_the_application():
     config = next(path for path in CANDIDATES if path.exists()).read_text("utf-8")
     template = next(path for path in TEMPLATE_CANDIDATES if path.exists()).read_text("utf-8")
     assert "if ($block_ai_crawler)" in config
-    assert "GPTBot|ClaudeBot" in template
+    for crawler in (
+        "GPTBot", "OAI-SearchBot", "ChatGPT-User",
+        "ClaudeBot", "Claude-SearchBot", "Claude-User",
+    ):
+        assert crawler in template
     assert "robots\\.txt" in template
 
 
