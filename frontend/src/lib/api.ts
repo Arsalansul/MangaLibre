@@ -51,6 +51,7 @@ import type {
   FriendSearchItem,
   FriendRelationshipState,
   FriendComparison,
+  PublicLibraryPage,
 } from "@/types/types";
 
 // The browser asks the origin it already has open, which is the only answer
@@ -400,6 +401,14 @@ export async function updateProfilePrivacy(payload: ProfilePrivacy): Promise<Pro
 
 export async function fetchPublicProfile(username: string): Promise<PublicProfile> {
   const { data } = await api.get<PublicProfile>(`/api/users/public/${encodeURIComponent(username)}`);
+  return data;
+}
+
+export async function fetchPublicLibrary(
+  username: string,
+  params: { status_filter?: LibraryStatus; page?: number; page_size?: number } = {},
+): Promise<PublicLibraryPage> {
+  const { data } = await api.get<PublicLibraryPage>(`/api/users/public/${encodeURIComponent(username)}/library`, { params });
   return data;
 }
 

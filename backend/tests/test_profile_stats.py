@@ -16,7 +16,7 @@ from app.models.models import (
     UserRating,
     UserReadProgress,
 )
-from app.schemas.schemas import PersonalProfileStatsResponse, ProfilePrivacyUpdate
+from app.schemas.schemas import PersonalProfileStatsResponse, ProfilePrivacyUpdate, PublicLibraryResponse
 
 
 async def make_db():
@@ -171,6 +171,129 @@ async def test_public_profile_is_opt_in_and_filters_individual_sections(monkeypa
         assert public["stats"]["summary"]["average_rating"] is None
         assert public["stats"]["top_genres"] == []
         assert public["stats"]["library_statuses"]["reading"] == 0
+    finally:
+        await db.close()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_public_library_is_safe_filterable_and_paginated():
+    engine, db = await make_db()
+    try:
+        user = User(
+            username="Library.Reader",
+            email="library@example.com",
+            hashed_password="unused",
+            profile_is_public=True,
+            profile_show_library=True,
+        )
+        titles = [
+            Title(
+                mangadex_id=f"library-{index}",
+                title=f"Title {index}",
+                cover_image=f"/covers/{index}.jpg",
+                type="manga",
+                year=2020 + index,
+            )
+            for index in range(4)
+        ]
+        db.add_all([user, *titles])
+        await db.flush()
+        entries = [
+            UserLibrary(
+                user_id=user.id,
+                title_id=titles[0].id,
+                status="reading",
+                notes="must stay private",
+                reading_language="ja",
+                score=10,
+                updated_at=datetime(2026, 1, 4, tzinfo=timezone.utc),
+            ),
+            UserLibrary(user_id=user.id, title_id=titles[1].id, status="completed",
+                        updated_at=datetime(2026, 1, 3, tzinfo=timezone.utc)),
+            UserLibrary(user_id=user.id, title_id=titles[2].id, status="reading",
+                        updated_at=datetime(2026, 1, 2, tzinfo=timezone.utc)),
+            UserLibrary(user_id=user.id, title_id=titles[3].id, status="dropped",
+                        updated_at=datetime(2026, 1, 1, tzinfo=timezone.utc)),
+        ]
+        db.add_all(entries)
+        await db.commit()
+
+        first_page = PublicLibraryResponse.model_validate(
+            await profile_stats.get_public_library(
+                "library.reader", status_filter=None, page=1, page_size=2, db=db
+            )
+        )
+        second_page = PublicLibraryResponse.model_validate(
+            await profile_stats.get_public_library(
+                "LIBRARY.READER", status_filter=None, page=2, page_size=2, db=db
+            )
+        )
+        reading = PublicLibraryResponse.model_validate(
+            await profile_stats.get_public_library(
+                "Library.Reader", status_filter="reading", page=1, page_size=24, db=db
+            )
+        )
+
+        assert first_page.total == 4
+        assert first_page.status_counts == {
+            "reading": 2,
+            "completed": 1,
+            "on_hold": 0,
+            "dropped": 1,
+            "plan_to_read": 0,
+        }
+        assert [item.title.title for item in first_page.items] == ["Title 0", "Title 1"]
+        assert [item.title.title for item in second_page.items] == ["Title 2", "Title 3"]
+        assert reading.total == 2
+        assert [item.title.title for item in reading.items] == ["Title 0", "Title 2"]
+
+        payload = first_page.model_dump()
+        serialized = repr(payload)
+        for forbidden in ("notes", "reading_language", "user_id", "progress", "rating", "score"):
+            assert forbidden not in serialized
+        assert set(payload["items"][0]) == {"title", "status"}
+        assert set(payload["items"][0]["title"]) == {"id", "title", "cover_image", "type", "year"}
+    finally:
+        await db.close()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("username", "is_active", "is_public", "show_library"),
+    [
+        ("private", True, False, True),
+        ("hidden", True, True, False),
+        ("inactive", False, True, True),
+    ],
+)
+async def test_public_library_unavailable_states_share_the_same_404(
+    username, is_active, is_public, show_library
+):
+    engine, db = await make_db()
+    try:
+        db.add(User(
+            username=username,
+            email=f"{username}@example.com",
+            hashed_password="unused",
+            is_active=is_active,
+            profile_is_public=is_public,
+            profile_show_library=show_library,
+        ))
+        await db.commit()
+
+        errors = []
+        for lookup in (username, "unknown"):
+            with pytest.raises(Exception) as exc:
+                await profile_stats.get_public_library(
+                    lookup, status_filter=None, page=1, page_size=24, db=db
+                )
+            errors.append((exc.value.status_code, exc.value.detail))
+        assert errors == [
+            (404, "Публичная библиотека не найдена"),
+            (404, "Публичная библиотека не найдена"),
+        ]
     finally:
         await db.close()
         await engine.dispose()
