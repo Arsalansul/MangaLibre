@@ -10,5 +10,5 @@
 .searchSection form svg{top:15px}
 .searchSection input:focus-visible{outline-offset:-3px}
 .readerIdentityLink{display:flex;min-width:0;align-items:center;gap:.75rem}
-.requestIdentity{display:flex;min-width:0;align-items:center;gap:.75rem}.requestIdentity strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.identityAvatar{display:flex}.rowActions a svg{width:16px}
+.requestIdentity{display:flex;min-width:0;align-items:center;gap:.75rem}.requestIdentity strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rowActions a svg{width:16px}
 .moreMenu{position:relative;flex:none}.moreMenu summary{display:grid;width:44px;height:44px;place-items:center;border:1px solid transparent;color:var(--muted-foreground);cursor:pointer;font-size:.9rem;letter-spacing:.08em;list-style:none}.moreMenu summary::-webkit-details-marker{display:none}.moreMenu summary:hover,.moreMenu summary:focus-visible{border-color:var(--border);color:var(--foreground)}.moreMenu>div{position:absolute;z-index:5;top:calc(100% + .3rem);right:0;width:max-content;padding:.35rem;border:1px solid var(--border);background:#111613;box-shadow:0 12px 28px rgba(0,0,0,.28)}.moreMenu button{min-height:44px;padding:.55rem .8rem;color:var(--danger);white-space:nowrap}.moreMenu button:hover{background:#251714;color:#ff7663}
