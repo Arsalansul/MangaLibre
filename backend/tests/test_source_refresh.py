@@ -24,6 +24,17 @@ from app.services.chapter_refresh import (
 from app.vendor.mwx.engine import ParserError
 
 
+@pytest.fixture(autouse=True)
+def no_real_parser_notifications(monkeypatch):
+    """A parser unit test must never reach configured external reporters."""
+    monkeypatch.setattr(
+        chapter_refresh, "send_bug_report", AsyncMock(return_value=False),
+    )
+    monkeypatch.setattr(
+        chapter_refresh, "report_parser_failure", AsyncMock(return_value=False),
+    )
+
+
 def _claim_keeper(granted=True):
     """Stand-in for the module-global manager, recording what it was asked."""
     keeper = MagicMock()
