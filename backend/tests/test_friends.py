@@ -52,7 +52,11 @@ async def test_search_only_returns_public_active_readers_and_relationships():
 
         result = await friends.search_readers("bo", 12, alice, db, None)
         assert [(item["user"]["username"], item["relationship"]) for item in result] == [("Bob", "none")]
+        # Private readers are discoverable only by an exact username, so a
+        # friend can invite them without turning search into an account index.
         assert await friends.search_readers("hid", 12, alice, db, None) == []
+        exact_private = await friends.search_readers("hidden", 12, alice, db, None)
+        assert [(item["user"]["username"], item["user"]["is_public"]) for item in exact_private] == [("Hidden", False)]
         assert await friends.search_readers("ina", 12, alice, db, None) == []
     finally:
         await db.close()
@@ -111,13 +115,8 @@ async def test_request_inbox_accept_decline_and_unfriend():
         assert response.status_code == 204
         assert (await friends.friends_summary(alice, db))["friends_count"] == 0
 
-        # An existing friend can stay visible in the circle after making the
-        # profile private, while a new request to a private reader is refused.
-        with pytest.raises(HTTPException) as hidden:
-            await friends.send_friend_request("hidden", alice, db)
-        assert hidden.value.status_code == 404
-        private.profile_is_public = True
-        await db.commit()
+        # Friendship requests do not expose reading data, so an exact private
+        # username can receive one without publishing the profile.
         await friends.send_friend_request("hidden", alice, db)
         deleted = await friends.delete_friend_request("alice", private, db)
         assert deleted.status_code == 204

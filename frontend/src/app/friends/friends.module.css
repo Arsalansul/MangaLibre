@@ -9,3 +9,4 @@
 .searchResult>a:first-child strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .searchSection form svg{top:15px}
 .searchSection input:focus-visible{outline-offset:-3px}
+.readerIdentityLink{display:flex;min-width:0;align-items:center;gap:.75rem}

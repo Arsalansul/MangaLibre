@@ -178,6 +178,7 @@ export interface FriendUserCard {
   username: string;
   avatar: string | null;
   created_at: string;
+  is_public: boolean;
 }
 
 export interface FriendSnapshot {

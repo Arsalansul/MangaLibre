@@ -360,6 +360,7 @@ class FriendUserCard(BaseModel):
     username: str
     avatar: Optional[str] = None
     created_at: datetime
+    is_public: bool
 
 
 class FriendReadingSnapshot(BaseModel):
