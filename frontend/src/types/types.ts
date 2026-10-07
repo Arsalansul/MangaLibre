@@ -156,6 +156,22 @@ export interface PersonalProfileStats {
   }>;
 }
 
+export interface ProfilePrivacy {
+  is_public: boolean;
+  show_activity: boolean;
+  show_library: boolean;
+  show_ratings: boolean;
+  show_genres: boolean;
+}
+
+export interface PublicProfile {
+  username: string;
+  avatar: string | null;
+  created_at: string;
+  visibility: ProfilePrivacy;
+  stats: PersonalProfileStats;
+}
+
 export type ExternalAccountProvider = "telegram" | "vk";
 
 export interface ExternalAccount {

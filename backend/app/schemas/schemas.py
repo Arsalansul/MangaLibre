@@ -336,6 +336,26 @@ class PersonalProfileStatsResponse(BaseModel):
     top_genres: List[ProfileGenreStat]
 
 
+class ProfilePrivacyResponse(BaseModel):
+    is_public: bool
+    show_activity: bool
+    show_library: bool
+    show_ratings: bool
+    show_genres: bool
+
+
+class ProfilePrivacyUpdate(ProfilePrivacyResponse):
+    pass
+
+
+class PublicProfileResponse(BaseModel):
+    username: str
+    avatar: Optional[str] = None
+    created_at: datetime
+    visibility: ProfilePrivacyResponse
+    stats: PersonalProfileStatsResponse
+
+
 class ExternalAccountResponse(BaseModel):
     provider: str
     username: Optional[str] = None

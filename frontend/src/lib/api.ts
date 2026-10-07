@@ -43,6 +43,8 @@ import type {
   ExternalLinkStart,
   ExternalAccountProvider,
   PersonalProfileStats,
+  ProfilePrivacy,
+  PublicProfile,
 } from "@/types/types";
 
 // The browser asks the origin it already has open, which is the only answer
@@ -377,6 +379,21 @@ export async function fetchMe(): Promise<User> {
 
 export async function fetchPersonalProfileStats(): Promise<PersonalProfileStats> {
   const { data } = await api.get<PersonalProfileStats>("/api/users/me/profile-stats");
+  return data;
+}
+
+export async function fetchProfilePrivacy(): Promise<ProfilePrivacy> {
+  const { data } = await api.get<ProfilePrivacy>("/api/users/me/profile-privacy");
+  return data;
+}
+
+export async function updateProfilePrivacy(payload: ProfilePrivacy): Promise<ProfilePrivacy> {
+  const { data } = await api.put<ProfilePrivacy>("/api/users/me/profile-privacy", payload);
+  return data;
+}
+
+export async function fetchPublicProfile(username: string): Promise<PublicProfile> {
+  const { data } = await api.get<PublicProfile>(`/api/users/public/${encodeURIComponent(username)}`);
   return data;
 }
 

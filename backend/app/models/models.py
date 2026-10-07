@@ -354,6 +354,11 @@ class User(Base):
     rating = Column(Integer, default=0, server_default="0")
     is_active = Column(Boolean, default=True, server_default=sql_text("true"))
     is_admin = Column(Boolean, default=False, server_default=sql_text("false"))
+    profile_is_public = Column(Boolean, default=False, server_default=sql_text("false"), nullable=False)
+    profile_show_activity = Column(Boolean, default=True, server_default=sql_text("true"), nullable=False)
+    profile_show_library = Column(Boolean, default=True, server_default=sql_text("true"), nullable=False)
+    profile_show_ratings = Column(Boolean, default=True, server_default=sql_text("true"), nullable=False)
+    profile_show_genres = Column(Boolean, default=True, server_default=sql_text("true"), nullable=False)
     password_changed_at = Column(DateTime(timezone=True), nullable=True)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())

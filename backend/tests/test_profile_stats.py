@@ -16,7 +16,7 @@ from app.models.models import (
     UserRating,
     UserReadProgress,
 )
-from app.schemas.schemas import PersonalProfileStatsResponse
+from app.schemas.schemas import PersonalProfileStatsResponse, ProfilePrivacyUpdate
 
 
 async def make_db():
@@ -125,6 +125,52 @@ async def test_profile_stats_aggregate_library_activity_ratings_and_genres(monke
             {"id": drama.id, "slug": "drama", "name": "Drama",
              "title_count": 1, "percent": 33.3},
         ]
+    finally:
+        await db.close()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_public_profile_is_opt_in_and_filters_individual_sections(monkeypatch):
+    engine, db = await make_db()
+    try:
+        user = User(username="Public.Reader", email="public@example.com", hashed_password="unused")
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+        monkeypatch.setattr(profile_stats, "utc_today", lambda: date(2026, 10, 7))
+
+        with pytest.raises(Exception) as private_error:
+            await profile_stats.get_public_profile("public.reader", db, None)
+        assert private_error.value.status_code == 404
+
+        privacy = await profile_stats.update_profile_privacy(
+            ProfilePrivacyUpdate(
+                is_public=True,
+                show_activity=False,
+                show_library=True,
+                show_ratings=False,
+                show_genres=False,
+            ),
+            user,
+            db,
+        )
+        assert privacy == {
+            "is_public": True,
+            "show_activity": False,
+            "show_library": True,
+            "show_ratings": False,
+            "show_genres": False,
+        }
+
+        public = await profile_stats.get_public_profile("PUBLIC.READER", db, None)
+        assert public["username"] == "Public.Reader"
+        assert public["stats"]["activity"] == []
+        assert public["stats"]["summary"]["chapters_read"] == 0
+        assert public["stats"]["summary"]["rated_titles"] == 0
+        assert public["stats"]["summary"]["average_rating"] is None
+        assert public["stats"]["top_genres"] == []
+        assert public["stats"]["library_statuses"]["reading"] == 0
     finally:
         await db.close()
         await engine.dispose()

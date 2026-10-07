@@ -1,13 +1,14 @@
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import get_current_user
 from app.database.session import get_db
 from app.models.models import Genre, TitleGenre, User, UserLibrary, UserRating, UserReadProgress
-from app.schemas.schemas import PersonalProfileStatsResponse
+from app.schemas.schemas import PersonalProfileStatsResponse, ProfilePrivacyResponse, ProfilePrivacyUpdate, PublicProfileResponse
+from app.services.storage import StorageBackend, absolute_media_url, get_storage
 
 router = APIRouter()
 LIBRARY_STATUSES = ("reading", "completed", "on_hold", "dropped", "plan_to_read")
@@ -23,7 +24,10 @@ async def get_personal_profile_stats(
     db: AsyncSession = Depends(get_db),
 ):
     """Return private, source-neutral reading statistics for one reader."""
-    user_id = current_user.id
+    return await build_profile_stats(current_user.id, db)
+
+
+async def build_profile_stats(user_id: int, db: AsyncSession):
     titles_in_library = int(await db.scalar(
         select(func.count(distinct(UserLibrary.title_id))).where(UserLibrary.user_id == user_id)
     ) or 0)
@@ -102,4 +106,66 @@ async def get_personal_profile_stats(
         "library_statuses": library_statuses,
         "activity": activity,
         "top_genres": top_genres,
+    }
+
+
+def privacy_for(user: User) -> dict[str, bool]:
+    return {
+        "is_public": user.profile_is_public,
+        "show_activity": user.profile_show_activity,
+        "show_library": user.profile_show_library,
+        "show_ratings": user.profile_show_ratings,
+        "show_genres": user.profile_show_genres,
+    }
+
+
+@router.get("/me/profile-privacy", response_model=ProfilePrivacyResponse)
+async def get_profile_privacy(current_user: User = Depends(get_current_user)):
+    return privacy_for(current_user)
+
+
+@router.put("/me/profile-privacy", response_model=ProfilePrivacyResponse)
+async def update_profile_privacy(
+    payload: ProfilePrivacyUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    for key, value in payload.model_dump().items():
+        setattr(current_user, f"profile_{key}", value)
+    await db.commit()
+    return privacy_for(current_user)
+
+
+@router.get("/public/{username}", response_model=PublicProfileResponse)
+async def get_public_profile(
+    username: str,
+    db: AsyncSession = Depends(get_db),
+    storage: StorageBackend = Depends(get_storage),
+):
+    user = (await db.execute(select(User).where(
+        func.lower(User.username) == username.strip().lower(),
+        User.is_active.is_(True),
+        User.profile_is_public.is_(True),
+    ))).scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=404, detail="Публичный профиль не найден")
+    stats = await build_profile_stats(user.id, db)
+    visibility = privacy_for(user)
+    if not visibility["show_activity"]:
+        stats["summary"]["chapters_read"] = 0
+        stats["activity"] = []
+    if not visibility["show_library"]:
+        stats["summary"]["titles_in_library"] = 0
+        stats["library_statuses"] = {status: 0 for status in LIBRARY_STATUSES}
+    if not visibility["show_ratings"]:
+        stats["summary"]["rated_titles"] = 0
+        stats["summary"]["average_rating"] = None
+    if not visibility["show_genres"]:
+        stats["top_genres"] = []
+    return {
+        "username": user.username,
+        "avatar": absolute_media_url(user.avatar, storage),
+        "created_at": user.created_at,
+        "visibility": visibility,
+        "stats": stats,
     }
