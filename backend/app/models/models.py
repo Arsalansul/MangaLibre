@@ -377,6 +377,31 @@ class User(Base):
     external_link_attempts = relationship("ExternalLinkAttempt", back_populates="user", cascade="all, delete-orphan")
 
 
+class Friendship(Base):
+    """One canonical row for a pair of readers, regardless of request direction."""
+
+    __tablename__ = "friendships"
+    __table_args__ = (
+        UniqueConstraint("user_low_id", "user_high_id", name="uq_friendship_pair"),
+        CheckConstraint("user_low_id < user_high_id", name="ck_friendship_canonical_pair"),
+        CheckConstraint(
+            "requested_by_id = user_low_id OR requested_by_id = user_high_id",
+            name="ck_friendship_requester_in_pair",
+        ),
+        CheckConstraint("status IN ('pending', 'accepted')", name="ck_friendship_status"),
+        Index("ix_friendships_low_status", "user_low_id", "status"),
+        Index("ix_friendships_high_status", "user_high_id", "status"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_low_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    user_high_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    requested_by_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    status = Column(String, nullable=False, default="pending", server_default="pending")
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    accepted_at = Column(DateTime(timezone=True), nullable=True)
+
+
 class ExternalAccount(Base):
     """A verified identity at a provider, never an untrusted profile URL."""
 

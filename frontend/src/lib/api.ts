@@ -45,6 +45,12 @@ import type {
   PersonalProfileStats,
   ProfilePrivacy,
   PublicProfile,
+  FriendItem,
+  FriendRequests,
+  FriendSummary,
+  FriendSearchItem,
+  FriendRelationshipState,
+  FriendComparison,
 } from "@/types/types";
 
 // The browser asks the origin it already has open, which is the only answer
@@ -406,6 +412,59 @@ export async function uploadProfileAvatar(file: File): Promise<User> {
 
 export async function removeProfileAvatar(): Promise<User> {
   const { data } = await api.delete<User>("/api/users/me/avatar");
+  return data;
+}
+
+// ─── Friends ───
+
+export async function fetchFriends(): Promise<FriendItem[]> {
+  const { data } = await api.get<FriendItem[]>("/api/friends");
+  return data;
+}
+
+export async function fetchFriendRequests(): Promise<FriendRequests> {
+  const { data } = await api.get<FriendRequests>("/api/friends/requests");
+  return data;
+}
+
+export async function fetchFriendSummary(): Promise<FriendSummary> {
+  const { data } = await api.get<FriendSummary>("/api/friends/summary");
+  return data;
+}
+
+export async function searchReaders(q: string, signal?: AbortSignal): Promise<FriendSearchItem[]> {
+  const { data } = await api.get<FriendSearchItem[]>("/api/friends/search", {
+    params: { q, limit: 8 },
+    signal,
+  });
+  return data;
+}
+
+export async function fetchFriendRelationship(username: string): Promise<FriendRelationshipState> {
+  const { data } = await api.get<FriendRelationshipState>(`/api/friends/relationship/${encodeURIComponent(username)}`);
+  return data;
+}
+
+export async function sendFriendRequest(username: string): Promise<FriendRelationshipState> {
+  const { data } = await api.post<FriendRelationshipState>(`/api/friends/requests/${encodeURIComponent(username)}`);
+  return data;
+}
+
+export async function acceptFriendRequest(username: string): Promise<FriendRelationshipState> {
+  const { data } = await api.post<FriendRelationshipState>(`/api/friends/requests/${encodeURIComponent(username)}/accept`);
+  return data;
+}
+
+export async function cancelFriendRequest(username: string): Promise<void> {
+  await api.delete(`/api/friends/requests/${encodeURIComponent(username)}`);
+}
+
+export async function removeFriend(username: string): Promise<void> {
+  await api.delete(`/api/friends/${encodeURIComponent(username)}`);
+}
+
+export async function fetchFriendComparison(username: string): Promise<FriendComparison> {
+  const { data } = await api.get<FriendComparison>(`/api/friends/compare/${encodeURIComponent(username)}`);
   return data;
 }
 

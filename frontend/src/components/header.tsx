@@ -4,10 +4,10 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { Menu, Search, User, BookOpen, LogOut, Database, Users } from "lucide-react";
+import { Menu, Search, User, BookOpen, LogOut, Database, Users, UserRoundCheck } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { SearchAutocomplete } from "@/components/search-autocomplete";
-import { UI_LOCALE_LABELS, useTranslations, useUiLocale, type UiLocale } from "@/stores/ui-locale";
+import { localize, UI_LOCALE_LABELS, useTranslations, useUiLocale, type UiLocale } from "@/stores/ui-locale";
 
 // Listed twice below -- as a dropdown from sm up, as flat rows in the burger
 // under it -- so the two copies cannot drift apart.
@@ -211,6 +211,10 @@ export function Header() {
                 <User className="w-4 h-4" />
                 <span className="hidden sm:inline">{user?.username ?? t("profile")}</span>
               </Link>
+              <Link href="/friends" className="header-action hidden sm:flex" aria-label={localize(locale, "Друзья", "Friends")}>
+                <UserRoundCheck className="h-4 w-4" />
+                <span className="hidden 2xl:inline">{localize(locale, "Друзья", "Friends")}</span>
+              </Link>
               {/* From sm up only. Below that it followed teams and admin into
                  the burger: the bar has room for three 44px targets and it
                  spends them on search, profile and the panel itself. It also
@@ -269,6 +273,7 @@ export function Header() {
                 ranking at all. */}
             <Link href="/catalog?sort=rating" onClick={() => setMobileOpen(false)}>{t("popular")}</Link>
             <Link href="/library" onClick={() => setMobileOpen(false)}><BookOpen className="h-4 w-4" />{t("library")}</Link>
+            {isAuthenticated && <Link href="/friends" onClick={() => setMobileOpen(false)}><UserRoundCheck className="h-4 w-4" />{localize(locale, "Друзья", "Friends")}</Link>}
             {/* Below sm the action cluster is already four icons wide, so the
                 team entry lives here instead — flat rows, since a nested menu
                 inside the burger cannot be hit with a thumb. */}

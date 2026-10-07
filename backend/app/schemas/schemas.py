@@ -356,6 +356,64 @@ class PublicProfileResponse(BaseModel):
     stats: PersonalProfileStatsResponse
 
 
+class FriendUserCard(BaseModel):
+    username: str
+    avatar: Optional[str] = None
+    created_at: datetime
+
+
+class FriendReadingSnapshot(BaseModel):
+    chapters_read: Optional[int] = None
+    titles_in_library: Optional[int] = None
+    average_rating: Optional[float] = None
+    favorite_genre: Optional[str] = None
+
+
+class FriendItem(BaseModel):
+    user: FriendUserCard
+    friends_since: datetime
+    snapshot: FriendReadingSnapshot
+
+
+class FriendRequestItem(BaseModel):
+    user: FriendUserCard
+    requested_at: datetime
+
+
+class FriendRequestsResponse(BaseModel):
+    incoming: List[FriendRequestItem] = Field(default_factory=list)
+    outgoing: List[FriendRequestItem] = Field(default_factory=list)
+
+
+class FriendsSummaryResponse(BaseModel):
+    friends_count: int
+    incoming_count: int
+    outgoing_count: int
+
+
+class FriendRelationshipResponse(BaseModel):
+    relationship: str
+    requested_at: Optional[datetime] = None
+    friends_since: Optional[datetime] = None
+
+
+class FriendSearchItem(BaseModel):
+    user: FriendUserCard
+    relationship: str
+
+
+class FriendCompareSide(BaseModel):
+    user: FriendUserCard
+    snapshot: FriendReadingSnapshot
+
+
+class FriendCompareResponse(BaseModel):
+    me: FriendCompareSide
+    friend: FriendCompareSide
+    shared_titles: Optional[int] = None
+    shared_genres: Optional[List[str]] = None
+
+
 class ExternalAccountResponse(BaseModel):
     provider: str
     username: Optional[str] = None

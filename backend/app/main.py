@@ -15,7 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.allocator import configure_allocator
 from app.core.config import get_settings
 from app.api import mwx
-from app.api import catalog, covers, external_accounts, feedback, search, users, profile_avatar, profile_stats, library, ratings, social, reviews, admin, recommendations, mangadex, nyora, teams, uploads
+from app.api import catalog, covers, external_accounts, feedback, friends, search, users, profile_avatar, profile_stats, library, ratings, social, reviews, admin, recommendations, mangadex, nyora, teams, uploads
 from app.database.session import background_engine, background_session, engine
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.catalog_cache import catalog_cache
@@ -964,6 +964,7 @@ app.include_router(search.router, prefix="/api/search", tags=["search"])
 app.include_router(users.router, prefix="/api/users", tags=["users"])
 app.include_router(profile_stats.router, prefix="/api/users", tags=["users"])
 app.include_router(profile_avatar.router, prefix="/api/users", tags=["users"])
+app.include_router(friends.router, prefix="/api/friends", tags=["friends"])
 app.include_router(external_accounts.router, prefix="/api/external-accounts", tags=["external-accounts"])
 app.include_router(library.router, prefix="/api/library", tags=["library"])
 app.include_router(ratings.router, prefix="/api/ratings", tags=["ratings"])
