@@ -44,6 +44,7 @@ def _card(user: User, storage: StorageBackend) -> dict:
         "username": user.username,
         "avatar": absolute_media_url(user.avatar, storage),
         "created_at": user.created_at,
+        "is_public": bool(user.profile_is_public),
     }
 
 
@@ -190,7 +191,10 @@ async def search_readers(
         select(User).where(
             User.id != current_user.id,
             User.is_active.is_(True),
-            User.profile_is_public.is_(True),
+            or_(
+                User.profile_is_public.is_(True),
+                func.lower(User.username) == term,
+            ),
             func.lower(User.username).like(f"%{term}%"),
         ).order_by(
             (func.lower(User.username) == term).desc(),
@@ -234,8 +238,8 @@ async def send_friend_request(
     db: AsyncSession = Depends(get_db),
 ):
     target = await _find_user(db, username)
-    if target is None or not target.profile_is_public:
-        raise HTTPException(status_code=404, detail="Публичный профиль не найден")
+    if target is None:
+        raise HTTPException(status_code=404, detail="Читатель не найден")
     if target.id == current_user.id:
         raise HTTPException(status_code=400, detail="Нельзя добавить в друзья самого себя")
     friendship = await _find_pair(db, current_user.id, target.id)

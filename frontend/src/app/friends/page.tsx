@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "react-query";
 import { ArrowRight, Check, Search, UserPlus, X } from "lucide-react";
 import { Header } from "@/components/header";
@@ -24,6 +24,13 @@ function ReaderAvatar({ user }: { user: FriendUserCard }) {
   return user.avatar
     ? <img className={styles.avatar} src={user.avatar} alt="" />
     : <span className={styles.avatarFallback} aria-hidden="true">{user.username[0]?.toUpperCase()}</span>;
+}
+
+function ReaderIdentity({ user, className, children }: { user: FriendUserCard; className?: string; children?: ReactNode }) {
+  const content = <><ReaderAvatar user={user} />{children ?? <strong>{user.username}</strong>}</>;
+  return user.is_public
+    ? <Link className={className} href={`/user/${encodeURIComponent(user.username)}`}>{content}</Link>
+    : <span className={className}>{content}</span>;
 }
 
 export default function FriendsPage() {
@@ -103,7 +110,7 @@ export default function FriendsPage() {
         {query.length >= 2 && search.isLoading && <p className={styles.state}>{l("Ищем читателей…", "Searching readers…")}</p>}
         {search.isError && <p className={styles.error}>{l("Поиск не загрузился. Измените запрос или повторите позже.", "Search did not load. Change the query or try later.")}</p>}
         {search.data?.length === 0 && <p className={styles.state}>{l("Читатель с таким именем не найден.", "No reader with that username was found.")}</p>}
-        {search.data?.map((item) => <div className={styles.searchResult} key={item.user.username}><Link href={`/user/${encodeURIComponent(item.user.username)}`}><ReaderAvatar user={item.user} /><strong>{item.user.username}</strong></Link>{item.relationship === "none" && <button className="btn btn-primary" disabled={action.isLoading} onClick={() => action.mutate({ kind: "send", username: item.user.username })}><UserPlus aria-hidden="true" />{l("Добавить", "Add")}</button>}{item.relationship === "incoming" && <button className="btn btn-primary" disabled={action.isLoading} onClick={() => action.mutate({ kind: "accept", username: item.user.username })}><Check aria-hidden="true" />{l("Принять", "Accept")}</button>}{item.relationship === "outgoing" && <span>{l("Заявка отправлена", "Request sent")}</span>}{item.relationship === "friends" && <Link href={`/friends/compare/${encodeURIComponent(item.user.username)}`}>{l("Сравнить", "Compare")} <ArrowRight aria-hidden="true" /></Link>}</div>)}
+        {search.data?.map((item) => <div className={styles.searchResult} key={item.user.username}><ReaderIdentity className={styles.readerIdentityLink} user={item.user} />{item.relationship === "none" && <button className="btn btn-primary" disabled={action.isLoading} onClick={() => action.mutate({ kind: "send", username: item.user.username })}><UserPlus aria-hidden="true" />{l("Добавить", "Add")}</button>}{item.relationship === "incoming" && <button className="btn btn-primary" disabled={action.isLoading} onClick={() => action.mutate({ kind: "accept", username: item.user.username })}><Check aria-hidden="true" />{l("Принять", "Accept")}</button>}{item.relationship === "outgoing" && <span>{l("Заявка отправлена", "Request sent")}</span>}{item.relationship === "friends" && <Link href={`/friends/compare/${encodeURIComponent(item.user.username)}`}>{l("Сравнить", "Compare")} <ArrowRight aria-hidden="true" /></Link>}</div>)}
       </div>
     </section>
 
