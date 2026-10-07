@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Camera, CheckCircle2, ExternalLink, Globe2, Link2, Send, Trash2, Unlink } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "react-query";
@@ -20,6 +20,8 @@ function ProfileSkeleton() { return <div className={styles.skeleton} aria-hidden
 
 function ReadingProfile({ stats, locale }: { stats: PersonalProfileStats; locale: "ru" | "en" }) {
   const l = (ru: string, en: string) => localize(locale, ru, en);
+  const activityScroll = useRef<HTMLDivElement>(null);
+  const activityScrollTouched = useRef(false);
   const totalActivity = stats.activity.reduce((sum, day) => sum + day.chapters_read, 0);
   const maxActivity = Math.max(0, ...stats.activity.map((day) => day.chapters_read));
   const maxStatus = Math.max(1, ...STATUS_KEYS.map((key) => stats.library_statuses[key]));
@@ -34,6 +36,21 @@ function ReadingProfile({ stats, locale }: { stats: PersonalProfileStats; locale
   const weekdayLabels = stats.activity.slice(0, 7).map((day) => new Intl.DateTimeFormat(dateLocale, { weekday: "short" }).format(new Date(`${day.date}T12:00:00`)));
   const statusLabels = { reading: l("Читаю", "Reading"), completed: l("Прочитано", "Completed"), plan_to_read: l("В планах", "Plan to read"), on_hold: l("Отложено", "On hold"), dropped: l("Брошено", "Dropped") };
 
+  useLayoutEffect(() => {
+    const scroller = activityScroll.current;
+    if (!scroller) return;
+    activityScrollTouched.current = false;
+    const showLatest = () => {
+      if (!activityScrollTouched.current && scroller.scrollWidth > scroller.clientWidth) {
+        scroller.scrollLeft = scroller.scrollWidth - scroller.clientWidth;
+      }
+    };
+    showLatest();
+    const observer = new ResizeObserver(showLatest);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [stats.activity]);
+
   return <>
     <section className={styles.ledger} aria-labelledby="reading-ledger-title">
       <div className={styles.ledgerMain}><h2 id="reading-ledger-title">{l("Ваша история складывается из", "Your story is written in")} <em>{l("глав", "chapters")}</em></h2><div className={styles.primaryStat}><strong>{number(stats.summary.chapters_read, locale)}</strong><span>{l("глав прочитано за всё время", "chapters read all time")}</span></div></div>
@@ -47,7 +64,7 @@ function ReadingProfile({ stats, locale }: { stats: PersonalProfileStats; locale
       <div className={styles.sectionHeading}><h2 id="activity-title">{l("Ритм чтения", "Reading rhythm")}</h2><p>{l("Один квадрат показывает, сколько глав вы завершили за день.", "Each square shows how many chapters you completed that day.")}</p></div>
       <div className={styles.activityWrap}>{isNewReader ? <div className={styles.emptyActivity}><strong>{l("Начните первую главу", "Start your first chapter")}</strong><p>{l("Здесь появится ритм вашего чтения за последние 13 недель.", "Your reading rhythm for the last 13 weeks will appear here.")}</p></div> : <>
         <div className={styles.activityMeta}><strong>{number(totalActivity, locale)} {l("глав", "chapters")}</strong><span>{l("за последние 13 недель", "in the last 13 weeks")}</span></div>
-        <div className={styles.heatmapScroll} tabIndex={0} aria-label={l("Календарь активности за последние 13 недель", "Activity calendar for the last 13 weeks")}><div className={styles.calendar}>
+        <div ref={activityScroll} className={styles.heatmapScroll} tabIndex={0} aria-label={l("Календарь активности за последние 13 недель. Сначала показаны последние недели.", "Activity calendar for the last 13 weeks. The latest weeks are shown first.")} onPointerDown={() => { activityScrollTouched.current = true; }} onWheel={(event) => { if (event.deltaX || event.shiftKey) activityScrollTouched.current = true; }} onKeyDown={(event) => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) activityScrollTouched.current = true; }}><div className={styles.calendar}>
           <div className={styles.months} aria-hidden="true">{monthLabels.map(({ index, label }) => <span key={`${label}-${index}`} style={{ gridColumnStart: Math.floor(index / 7) + 1 }}>{label}</span>)}</div>
           <div className={styles.weekdays} aria-hidden="true">{weekdayLabels.map((label, index) => <span key={label}>{index % 2 === 0 ? label : ""}</span>)}</div>
           <div className={styles.heatmap}>{stats.activity.map((day) => { const dateLabel = new Intl.DateTimeFormat(dateLocale, { day: "numeric", month: "long" }).format(new Date(`${day.date}T12:00:00`)); const label = day.chapters_read === 0 ? l(`${dateLabel} — главы не прочитаны`, `${dateLabel} — no chapters read`) : l(`${dateLabel} — прочитано глав: ${day.chapters_read}`, `${dateLabel} — chapters read: ${day.chapters_read}`); return <span key={day.date} className={styles.day} data-level={level(day.chapters_read, maxActivity)} title={label} aria-label={label} />; })}</div>
