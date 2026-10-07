@@ -16,6 +16,8 @@ import pytest
 # developer's machine.
 CANDIDATES = [parent / "nginx" / "includes" / "app.conf"
               for parent in Path(__file__).resolve().parents[1:3]]
+TEMPLATE_CANDIDATES = [parent / "nginx" / "templates" / "default.conf.template"
+                       for parent in Path(__file__).resolve().parents[1:3]]
 
 
 def location(matcher: str) -> str:
@@ -43,6 +45,23 @@ def test_page_images_are_not_buffered():
     """A buffered relay holds a whole chapter page before forwarding a byte."""
     block = location("~ ^/api/(mangadex|mwx|nyora)/images/")
     assert "proxy_buffering off;" in block
+    assert "limit_req zone=chapter_page_images" in block
+
+
+def test_expensive_reader_routes_are_rate_limited():
+    block = location("~ ^/api/catalog/(release/[0-9]+|chapter/[^/]+)/pages$")
+    assert "limit_req zone=chapter_page_lists" in block
+    template = next(path for path in TEMPLATE_CANDIDATES if path.exists()).read_text("utf-8")
+    assert "zone=chapter_page_lists:10m rate=30r/m" in template
+    assert "zone=chapter_page_images:10m rate=15r/s" in template
+
+
+def test_ai_crawlers_are_blocked_before_the_application():
+    config = next(path for path in CANDIDATES if path.exists()).read_text("utf-8")
+    template = next(path for path in TEMPLATE_CANDIDATES if path.exists()).read_text("utf-8")
+    assert "if ($block_ai_crawler)" in config
+    assert "GPTBot|ClaudeBot" in template
+    assert "robots\\.txt" in template
 
 
 def test_mwx_covers_are_cached_for_a_week():

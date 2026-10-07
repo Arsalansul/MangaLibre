@@ -20,6 +20,20 @@
 proxy_cache_path /var/cache/nginx/covers levels=1:2 keys_zone=covers:20m
                  max_size=2g inactive=30d use_temp_path=off;
 
+# The page-list endpoint starts a live parser walk on a cache miss. Page images
+# are cheaper, but a whole chapter arrives in a burst, so they get a separate
+# and deliberately much wider budget.
+limit_req_zone $binary_remote_addr zone=chapter_page_lists:10m rate=30r/m;
+limit_req_zone $binary_remote_addr zone=chapter_page_images:10m rate=15r/s;
+
+# These crawlers rendered the reader and fetched thousands of proxied pages.
+# Keep robots.txt reachable so they can learn the same policy themselves; the
+# nginx guard is what protects the service before their next policy refresh.
+map "$request_uri|$http_user_agent" $block_ai_crawler {
+    default 0;
+    ~*^/(?!robots\.txt(?:\?|\|)).*\|.*(?:GPTBot|ClaudeBot) 1;
+}
+
 server {
     listen 80;
     server_name ${DOMAIN};
