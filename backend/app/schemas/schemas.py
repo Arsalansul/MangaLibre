@@ -356,11 +356,42 @@ class PublicProfileResponse(BaseModel):
     stats: PersonalProfileStatsResponse
 
 
+class PublicLibraryTitle(BaseModel):
+    id: int
+    title: str
+    cover_image: Optional[str] = None
+    type: Optional[str] = None
+    year: Optional[int] = None
+
+    @field_validator("cover_image")
+    @classmethod
+    def absolute_cover(cls, value):
+        return public_cover_url(value)
+
+    class Config:
+        from_attributes = True
+
+
+class PublicLibraryItem(BaseModel):
+    title: PublicLibraryTitle
+    status: str
+
+
+class PublicLibraryResponse(BaseModel):
+    username: str
+    total: int
+    page: int
+    page_size: int
+    status_counts: dict[str, int]
+    items: List[PublicLibraryItem] = Field(default_factory=list)
+
+
 class FriendUserCard(BaseModel):
     username: str
     avatar: Optional[str] = None
     created_at: datetime
     is_public: bool
+    can_view_library: bool
 
 
 class FriendReadingSnapshot(BaseModel):

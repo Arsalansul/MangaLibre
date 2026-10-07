@@ -45,6 +45,7 @@ def _card(user: User, storage: StorageBackend) -> dict:
         "avatar": absolute_media_url(user.avatar, storage),
         "created_at": user.created_at,
         "is_public": bool(user.profile_is_public),
+        "can_view_library": bool(user.profile_is_public and user.profile_show_library),
     }
 
 

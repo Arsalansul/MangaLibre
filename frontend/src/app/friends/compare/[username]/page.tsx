@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useQuery } from "react-query";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen } from "lucide-react";
 import { Header } from "@/components/header";
 import { fetchFriendComparison } from "@/lib/api";
 import { localize, useUiLocale } from "@/stores/ui-locale";
@@ -34,7 +34,7 @@ export default function FriendComparisonPage() {
   return <div className="min-h-screen"><Header /><main className={styles.page}>
     <Link className={styles.back} href="/friends"><ArrowLeft aria-hidden="true" />{l("Читательский круг", "Reading circle")}</Link>
     <header><h1>{l("Сверить полки", "Compare shelves")}</h1><p>{l("Не соревнование, а способ заметить общие истории и разные читательские привычки.", "Not a contest—a way to notice shared stories and different reading habits.")}</p></header>
-    <section className={styles.people} aria-label={l("Участники сравнения", "Readers being compared")}><div><Face side={me} /><strong>{me.user.username}</strong><small>{l("Вы", "You")}</small></div><i aria-hidden="true" /><div><Face side={friend} /><strong>{friend.user.username}</strong><small>{l("Ваш друг", "Your friend")}</small></div></section>
+    <section className={styles.people} aria-label={l("Участники сравнения", "Readers being compared")}><div><Face side={me} /><strong>{me.user.username}</strong><small>{l("Вы", "You")}</small></div><i aria-hidden="true" /><div>{friend.user.is_public ? <Link className={styles.personLink} href={`/user/${encodeURIComponent(friend.user.username)}`}><Face side={friend} /><strong>{friend.user.username}</strong></Link> : <><Face side={friend} /><strong>{friend.user.username}</strong></>}<small>{l("Ваш друг", "Your friend")}</small><nav>{friend.user.is_public && <Link href={`/user/${encodeURIComponent(friend.user.username)}`}>{l("Профиль", "Profile")} <ArrowRight aria-hidden="true" /></Link>}{friend.user.can_view_library && <Link href={`/user/${encodeURIComponent(friend.user.username)}/library`}><BookOpen aria-hidden="true" />{l("Библиотека", "Library")}</Link>}</nav></div></section>
     <section className={styles.shared} aria-labelledby="shared-title"><div><h2 id="shared-title">{l("Общая полка", "Shared shelf")}</h2><strong>{n(shared_titles)}</strong><p>{shared_titles == null ? l("Пересечение скрыто настройками приватности", "Shared titles are hidden by privacy settings") : l("тайтлов есть в обеих библиотеках", "titles appear in both libraries")}</p></div><div><h2>{l("Общие жанры", "Shared genres")}</h2>{shared_genres == null ? <p>{l("Жанры скрыты настройками приватности", "Genres are hidden by privacy settings")}</p> : shared_genres.length ? <ul>{shared_genres.map((genre) => <li key={genre}>{genre}</li>)}</ul> : <p>{l("Явных пересечений пока нет — тем интереснее рекомендации.", "No clear overlap yet—that makes recommendations more interesting.")}</p>}</div></section>
     <section className={styles.table} aria-label={l("Сравнение статистики", "Statistics comparison")}>
       <div className={styles.tableHead}><span>{me.user.username}</span><h2>{l("Читательский ритм", "Reading rhythm")}</h2><span>{friend.user.username}</span></div>

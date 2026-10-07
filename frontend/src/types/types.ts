@@ -179,6 +179,29 @@ export interface FriendUserCard {
   avatar: string | null;
   created_at: string;
   is_public: boolean;
+  can_view_library: boolean;
+}
+
+export interface PublicLibraryTitle {
+  id: number;
+  title: string;
+  cover_image: string | null;
+  type: string | null;
+  year: number | null;
+}
+
+export interface PublicLibraryEntry {
+  title: PublicLibraryTitle;
+  status: LibraryStatus;
+}
+
+export interface PublicLibraryPage {
+  username: string;
+  total: number;
+  page: number;
+  page_size: number;
+  status_counts: Record<LibraryStatus, number>;
+  items: PublicLibraryEntry[];
 }
 
 export interface FriendSnapshot {

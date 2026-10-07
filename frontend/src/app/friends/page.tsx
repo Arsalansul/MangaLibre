@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { FormEvent, ReactNode, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "react-query";
-import { ArrowRight, Check, Search, UserPlus, X } from "lucide-react";
+import { ArrowRight, BookOpen, Check, Search, UserPlus, X } from "lucide-react";
 import { Header } from "@/components/header";
 import { useAuth } from "@/lib/auth";
 import {
@@ -85,11 +85,8 @@ export default function FriendsPage() {
   const submit = (event: FormEvent) => { event.preventDefault(); setQuery(input.trim()); };
   const n = (value: number) => new Intl.NumberFormat(locale === "ru" ? "ru-RU" : "en-US").format(value);
   const remove = (username: string) => {
-    if (window.confirm(l(`Удалить ${username} из друзей?`, `Remove ${username} from your friends?`))) {
-      action.mutate({ kind: "remove", username });
-    }
+    if (window.confirm(l(`Удалить ${username} из друзей?`, `Remove ${username} from your friends?`))) action.mutate({ kind: "remove", username });
   };
-
   if (!isAuthenticated) return <div className="min-h-screen"><Header /><main className={`${styles.page} ${styles.signedOut}`}><h1>{l("Ваш читательский круг", "Your reading circle")}</h1><p>{l("Войдите, чтобы находить друзей и сравнивать читательские вкусы.", "Sign in to find friends and compare reading tastes.")}</p><Link className="btn btn-primary" href="/login?next=%2Ffriends">{l("Войти", "Sign in")}</Link></main></div>;
 
   const loading = friends.isLoading || requests.isLoading || summary.isLoading;
@@ -119,17 +116,17 @@ export default function FriendsPage() {
     {failed && !loading && <section className={styles.errorPanel}><h2>{l("Круг не открылся", "The circle did not open")}</h2><p>{l("Не удалось загрузить друзей и заявки.", "Friends and requests could not be loaded.")}</p><button className="btn btn-secondary" onClick={() => refresh()}>{l("Повторить", "Try again")}</button></section>}
 
     {!loading && !failed && <>
-      {incoming.length > 0 && <section className={styles.incoming} aria-labelledby="incoming-title"><div><h2 id="incoming-title">{l("Хотят читать вместе", "Want to read together")}</h2><p>{l("Входящие заявки", "Incoming requests")}</p></div><ul>{incoming.map(({ user }) => <li key={user.username}><Link href={`/user/${encodeURIComponent(user.username)}`}><ReaderAvatar user={user} /><strong>{user.username}</strong></Link><div><button disabled={action.isLoading} onClick={() => action.mutate({ kind: "accept", username: user.username })}><Check aria-hidden="true" />{l("Принять", "Accept")}</button><button disabled={action.isLoading} onClick={() => action.mutate({ kind: "decline", username: user.username })}><X aria-hidden="true" />{l("Отклонить", "Decline")}</button></div></li>)}</ul></section>}
+      {incoming.length > 0 && <section className={styles.incoming} aria-labelledby="incoming-title"><div><h2 id="incoming-title">{l("Хотят читать вместе", "Want to read together")}</h2><p>{l("Входящие заявки", "Incoming requests")}</p></div><ul>{incoming.map(({ user }) => <li key={user.username}><ReaderIdentity user={user} className={styles.requestIdentity} /><div><button disabled={action.isLoading} onClick={() => action.mutate({ kind: "accept", username: user.username })}><Check aria-hidden="true" />{l("Принять", "Accept")}</button><button disabled={action.isLoading} onClick={() => action.mutate({ kind: "decline", username: user.username })}><X aria-hidden="true" />{l("Отклонить", "Decline")}</button></div></li>)}</ul></section>}
 
       <div className={styles.circleGrid}>
         <section className={styles.friendList} aria-labelledby="friends-title"><div className={styles.sectionHead}><h2 id="friends-title">{l("Ваши друзья", "Your friends")}</h2><span>{n(friends.data?.length ?? 0)}</span></div>
           {!friends.data?.length ? <div className={styles.empty}><h3>{l("Здесь пока тихо", "It is quiet here")}</h3><p>{l("Найдите знакомого по имени — его читательский профиль появится здесь после принятия заявки.", "Find someone by username. Their reading profile will appear here after they accept.")}</p></div>
-          : <ul>{friends.data.map(({ user, snapshot }) => <li key={user.username}><Link className={styles.friendIdentity} href={`/user/${encodeURIComponent(user.username)}`}><ReaderAvatar user={user} /><span><strong>{user.username}</strong><small>{snapshot.favorite_genre ?? l("Жанры скрыты", "Genres hidden")}</small></span></Link><dl><div><dt>{l("Глав", "Chapters")}</dt><dd>{snapshot.chapters_read == null ? l("Скрыто", "Hidden") : n(snapshot.chapters_read)}</dd></div><div><dt>{l("В библиотеке", "In library")}</dt><dd>{snapshot.titles_in_library == null ? l("Скрыто", "Hidden") : n(snapshot.titles_in_library)}</dd></div></dl><div className={styles.rowActions}><Link href={`/friends/compare/${encodeURIComponent(user.username)}`}>{l("Сравнить", "Compare")} <ArrowRight aria-hidden="true" /></Link><button disabled={action.isLoading} onClick={() => remove(user.username)}><X aria-hidden="true" />{l("Удалить", "Remove")}</button></div></li>)}</ul>}
+          : <ul>{friends.data.map(({ user, snapshot }) => <li key={user.username}><ReaderIdentity className={styles.friendIdentity} user={user}><><span className={styles.identityAvatar}><ReaderAvatar user={user} /></span><span><strong>{user.username}</strong><small>{snapshot.favorite_genre ?? l("Жанры скрыты", "Genres hidden")}</small></span></></ReaderIdentity><dl><div><dt>{l("Глав", "Chapters")}</dt><dd>{snapshot.chapters_read == null ? l("Скрыто", "Hidden") : n(snapshot.chapters_read)}</dd></div><div><dt>{l("В библиотеке", "In library")}</dt><dd>{snapshot.titles_in_library == null ? l("Скрыто", "Hidden") : n(snapshot.titles_in_library)}</dd></div></dl><div className={styles.rowActions}>{user.can_view_library && <Link href={`/user/${encodeURIComponent(user.username)}/library`}><BookOpen aria-hidden="true" />{l("Библиотека", "Library")}</Link>}<Link href={`/friends/compare/${encodeURIComponent(user.username)}`}>{l("Сравнить", "Compare")} <ArrowRight aria-hidden="true" /></Link><details className={styles.moreMenu}><summary aria-label={l(`Действия с ${user.username}`, `Actions for ${user.username}`)}>•••</summary><div><button disabled={action.isLoading} onClick={() => remove(user.username)}>{l("Удалить из друзей", "Remove friend")}</button></div></details></div></li>)}</ul>}
         </section>
         <aside className={styles.compareNote}><h2>{l("Что у вас общего?", "What do you share?")}</h2><p>{l("Сравнение покажет пересечения библиотек, любимые жанры и читательский ритм — только то, что каждый разрешил видеть.", "Comparison shows shared library titles, favorite genres, and reading rhythm—only what each reader chose to share.")}</p>{friends.data?.[0] && <Link href={`/friends/compare/${encodeURIComponent(friends.data[0].user.username)}`}>{l("Начать сравнение", "Start comparing")} <ArrowRight aria-hidden="true" /></Link>}</aside>
       </div>
 
-      {outgoing.length > 0 && <section className={styles.outgoing}><div className={styles.sectionHead}><h2>{l("Ожидают ответа", "Waiting for a reply")}</h2><span>{outgoing.length}</span></div><ul>{outgoing.map(({ user }) => <li key={user.username}><Link href={`/user/${encodeURIComponent(user.username)}`}><ReaderAvatar user={user} /><strong>{user.username}</strong></Link><button disabled={action.isLoading} onClick={() => action.mutate({ kind: "cancel", username: user.username })}>{l("Отменить заявку", "Cancel request")}</button></li>)}</ul></section>}
+      {outgoing.length > 0 && <section className={styles.outgoing}><div className={styles.sectionHead}><h2>{l("Ожидают ответа", "Waiting for a reply")}</h2><span>{outgoing.length}</span></div><ul>{outgoing.map(({ user }) => <li key={user.username}><ReaderIdentity user={user} className={styles.requestIdentity} /><button disabled={action.isLoading} onClick={() => action.mutate({ kind: "cancel", username: user.username })}>{l("Отменить заявку", "Cancel request")}</button></li>)}</ul></section>}
     </>}
   </main></div>;
 }

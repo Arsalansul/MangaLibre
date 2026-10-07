@@ -154,6 +154,7 @@ async def test_compare_requires_friendship_and_masks_each_private_section(monkey
         visible = FriendCompareResponse.model_validate(
             await friends.compare_with_friend("bob", alice, db, None)
         )
+        assert visible.friend.user.can_view_library is True
         assert visible.shared_titles == 1
         assert visible.shared_genres == ["Экшен"]
         assert visible.friend.snapshot.titles_in_library == 1
@@ -167,6 +168,7 @@ async def test_compare_requires_friendship_and_masks_each_private_section(monkey
         masked = FriendCompareResponse.model_validate(
             await friends.compare_with_friend("bob", alice, db, None)
         )
+        assert masked.friend.user.can_view_library is False
         assert masked.friend.snapshot.model_dump() == {
             "chapters_read": None,
             "titles_in_library": None,

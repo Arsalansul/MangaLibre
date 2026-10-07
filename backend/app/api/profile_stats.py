@@ -1,13 +1,19 @@
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import get_current_user
 from app.database.session import get_db
-from app.models.models import Genre, TitleGenre, User, UserLibrary, UserRating, UserReadProgress
-from app.schemas.schemas import PersonalProfileStatsResponse, ProfilePrivacyResponse, ProfilePrivacyUpdate, PublicProfileResponse
+from app.models.models import Genre, Title, TitleGenre, User, UserLibrary, UserRating, UserReadProgress
+from app.schemas.schemas import (
+    PersonalProfileStatsResponse,
+    ProfilePrivacyResponse,
+    ProfilePrivacyUpdate,
+    PublicLibraryResponse,
+    PublicProfileResponse,
+)
 from app.services.storage import StorageBackend, absolute_media_url, get_storage
 
 router = APIRouter()
@@ -119,6 +125,20 @@ def privacy_for(user: User) -> dict[str, bool]:
     }
 
 
+async def _find_public_library_owner(username: str, db: AsyncSession) -> User:
+    user = (await db.execute(select(User).where(
+        func.lower(User.username) == username.strip().lower(),
+        User.is_active.is_(True),
+        User.profile_is_public.is_(True),
+        User.profile_show_library.is_(True),
+    ))).scalar_one_or_none()
+    if user is None:
+        # Keep every unavailable state indistinguishable: callers must not be
+        # able to enumerate private, inactive, or unknown accounts here.
+        raise HTTPException(status_code=404, detail="Публичная библиотека не найдена")
+    return user
+
+
 @router.get("/me/profile-privacy", response_model=ProfilePrivacyResponse)
 async def get_profile_privacy(current_user: User = Depends(get_current_user)):
     return privacy_for(current_user)
@@ -168,4 +188,64 @@ async def get_public_profile(
         "created_at": user.created_at,
         "visibility": visibility,
         "stats": stats,
+    }
+
+
+@router.get("/public/{username}/library", response_model=PublicLibraryResponse)
+async def get_public_library(
+    username: str,
+    status_filter: str | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=24, ge=1, le=48),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return only the catalogue-facing portion of an opted-in library."""
+    if status_filter is not None and status_filter not in LIBRARY_STATUSES:
+        raise HTTPException(status_code=422, detail="Неизвестный статус библиотеки")
+
+    user = await _find_public_library_owner(username, db)
+    count_rows = (await db.execute(
+        select(UserLibrary.status, func.count(UserLibrary.id))
+        .where(UserLibrary.user_id == user.id)
+        .group_by(UserLibrary.status)
+    )).all()
+    status_counts = {status: 0 for status in LIBRARY_STATUSES}
+    for library_status, count in count_rows:
+        if library_status in status_counts:
+            status_counts[library_status] = int(count)
+
+    total = (
+        status_counts[status_filter]
+        if status_filter is not None
+        else sum(status_counts.values())
+    )
+    query = (
+        select(UserLibrary, Title)
+        .join(Title, Title.id == UserLibrary.title_id)
+        .where(UserLibrary.user_id == user.id)
+    )
+    if status_filter is not None:
+        query = query.where(UserLibrary.status == status_filter)
+    rows = (await db.execute(
+        query.order_by(
+            UserLibrary.updated_at.desc(),
+            UserLibrary.id.desc(),
+            Title.id.desc(),
+        )
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )).all()
+    return {
+        "username": user.username,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "status_counts": status_counts,
+        "items": [
+            {
+                "title": title,
+                "status": entry.status,
+            }
+            for entry, title in rows
+        ],
     }
