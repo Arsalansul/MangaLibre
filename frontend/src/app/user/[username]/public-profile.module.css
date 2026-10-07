@@ -2,6 +2,7 @@
 .identity{display:grid;grid-template-columns:144px minmax(0,1fr);gap:1.75rem;align-items:end;padding-bottom:2.4rem;border-bottom:1px solid var(--border)}
 .identity img,.fallback{width:144px;aspect-ratio:1;object-fit:cover}.fallback{display:grid;place-items:center;background:var(--paper);color:var(--paper-ink);font:400 3.6rem/1 "Amethysta",Georgia,serif}
 .identity h1{overflow:hidden;margin:0;font-size:clamp(2.6rem,5vw,4.75rem);font-weight:400;line-height:.95;text-overflow:ellipsis;white-space:nowrap}.identity p{margin:.7rem 0 0;color:var(--muted-foreground);text-transform:capitalize}
+.friendAction{margin-top:1.2rem}.friendAction button,.friendAction a{min-height:44px}
 .ledger{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(280px,.65fr);min-height:420px;margin-top:2.1rem;border:1px solid var(--border);box-shadow:0 18px 44px rgba(0,0,0,.28)}
 .ledger:has(.side:empty){grid-template-columns:1fr}.ledger:has(.side:empty) .side{display:none}.ledger:not(:has(.primary)){grid-template-columns:1fr;min-height:0}.ledger:not(:has(.primary)) .side{grid-template-columns:repeat(3,minmax(0,1fr))}.ledger:not(:has(.primary)) .side>div{min-height:180px}
 .primary{display:flex;flex-direction:column;padding:clamp(1.8rem,4.5vw,3.6rem);background:var(--paper);color:var(--paper-ink)}.primary p{max-width:12ch;margin:0;font:400 clamp(2.25rem,4.2vw,4rem)/1 "Amethysta",Georgia,serif}.primary strong{margin-top:auto;font:400 clamp(4.8rem,10vw,9.4rem)/.76 "Amethysta",Georgia,serif;letter-spacing:-.04em}.primary span{margin-top:1.5rem;color:#625f55}

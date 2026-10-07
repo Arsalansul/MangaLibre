@@ -172,6 +172,66 @@ export interface PublicProfile {
   stats: PersonalProfileStats;
 }
 
+export type FriendRelationship = "none" | "outgoing" | "incoming" | "friends";
+
+export interface FriendUserCard {
+  username: string;
+  avatar: string | null;
+  created_at: string;
+}
+
+export interface FriendSnapshot {
+  chapters_read: number | null;
+  titles_in_library: number | null;
+  average_rating: number | null;
+  favorite_genre: string | null;
+}
+
+export interface FriendItem {
+  user: FriendUserCard;
+  friends_since: string;
+  snapshot: FriendSnapshot;
+}
+
+export interface FriendRequestItem {
+  user: FriendUserCard;
+  requested_at: string;
+}
+
+export interface FriendRequests {
+  incoming: FriendRequestItem[];
+  outgoing: FriendRequestItem[];
+}
+
+export interface FriendSummary {
+  friends_count: number;
+  incoming_count: number;
+  outgoing_count: number;
+}
+
+export interface FriendSearchItem {
+  user: FriendUserCard;
+  relationship: FriendRelationship;
+}
+
+export interface FriendRelationshipState {
+  relationship: FriendRelationship;
+  requested_at?: string | null;
+  friends_since?: string | null;
+}
+
+export interface FriendComparisonSide {
+  user: FriendUserCard;
+  snapshot: FriendSnapshot | null;
+}
+
+export interface FriendComparison {
+  me: FriendComparisonSide;
+  friend: FriendComparisonSide;
+  shared_titles: number | null;
+  shared_genres: string[] | null;
+}
+
 export type ExternalAccountProvider = "telegram" | "vk";
 
 export interface ExternalAccount {

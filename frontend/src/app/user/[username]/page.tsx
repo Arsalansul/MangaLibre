@@ -3,6 +3,7 @@
 import { useParams } from "next/navigation";
 import { useQuery } from "react-query";
 import { Header } from "@/components/header";
+import { FriendAction } from "@/components/friend-action";
 import { fetchPublicProfile } from "@/lib/api";
 import { localize, useUiLocale } from "@/stores/ui-locale";
 import styles from "./public-profile.module.css";
@@ -29,7 +30,7 @@ export default function PublicProfilePage() {
   const maxDay = Math.max(1, ...stats.activity.map((day) => day.chapters_read));
 
   return <div className="min-h-screen"><Header /><main className={styles.page}>
-    <header className={styles.identity}>{avatar ? <img src={avatar} alt="" /> : <div className={styles.fallback} aria-hidden="true">{username[0]?.toUpperCase()}</div>}<div><h1>{query.data.username}</h1><p>{l(`Читает с ${joined}`, `Reading since ${joined}`)}</p></div></header>
+    <header className={styles.identity}>{avatar ? <img src={avatar} alt="" /> : <div className={styles.fallback} aria-hidden="true">{username[0]?.toUpperCase()}</div>}<div><h1>{query.data.username}</h1><p>{l(`Читает с ${joined}`, `Reading since ${joined}`)}</p><div className={styles.friendAction}><FriendAction username={query.data.username} /></div></div></header>
     {!totalVisible && <section className={styles.quiet}><h2>{l("Здесь пока тихо", "It is quiet here")}</h2><p>{l("Пользователь открыл профиль, но не публикует читательскую статистику.", "This reader has a public profile but keeps their reading statistics private.")}</p></section>}
     {(visibility.show_activity || visibility.show_library || visibility.show_ratings) && <section className={styles.ledger} aria-label={l("Читательская статистика", "Reading statistics")}>
       {visibility.show_activity && <div className={styles.primary}><p>{l("История складывается из", "A reading story in")}</p><strong>{n(stats.summary.chapters_read)}</strong><span>{l("прочитанных глав", "chapters read")}</span></div>}
