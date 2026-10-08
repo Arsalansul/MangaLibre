@@ -11,7 +11,7 @@ import type { FriendComparisonSide, FriendSnapshot } from "@/types/types";
 import styles from "./compare.module.css";
 
 function Face({ side }: { side: FriendComparisonSide }) {
-  return side.user.avatar ? <img src={side.user.avatar} alt="" /> : <span aria-hidden="true">{side.user.username[0]?.toUpperCase()}</span>;
+  return side.user.avatar ? <img className={styles.face} src={side.user.avatar} alt="" /> : <span className={styles.face} aria-hidden="true">{side.user.username[0]?.toUpperCase()}</span>;
 }
 
 export default function FriendComparisonPage() {
