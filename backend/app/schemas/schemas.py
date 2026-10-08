@@ -570,6 +570,7 @@ class CommentResponse(BaseModel):
     edited_at: Optional[datetime]
     created_at: datetime
     username: str
+    avatar: Optional[str] = None
     replies: list["CommentResponse"] = Field(default_factory=list)
 
     class Config:

@@ -48,6 +48,7 @@ async def _social_session():
     title = Title(mangadex_id="title-1", title="Title")
     db.add_all([owner, other, title])
     await db.flush()
+    owner.avatar = f"/api/uploads/users/{owner.id}/avatar/avatar.webp"
     # One chapter, two translations of it -- deliberately in different
     # languages, because the thread hangs off the logical chapter and is
     # shared by every release of it whatever language each one is in. A
@@ -143,11 +144,13 @@ async def test_chapter_comments_are_shared_by_every_release_of_the_chapter() -> 
         from_legacy = await add_chapter_comment(
             chapter.id, CommentCreate(text="read the other one"), owner, db)
         assert from_release.logical_chapter_id == from_legacy.logical_chapter_id
+        assert from_release.avatar and from_release.avatar.endswith("/api/uploads/users/1/avatar/avatar.webp")
 
         # Either address reaches the same thread.
         for chapter_id in (chapter.id, -release_only.id):
             thread = await get_chapter_comments(chapter_id, "newest", owner.id, db)
             assert {c.text for c in thread} == {"read the team's version", "read the other one"}
+            assert all(comment.avatar and comment.avatar.endswith("/api/uploads/users/1/avatar/avatar.webp") for comment in thread)
 
         # A chapter nobody has, rather than an exception.
         assert await get_chapter_comments(-999999, "newest", None, db) == []

@@ -547,6 +547,7 @@ export interface Comment {
   edited_at: string | null;
   created_at: string;
   username: string;
+  avatar: string | null;
   replies: Comment[];
 }
 

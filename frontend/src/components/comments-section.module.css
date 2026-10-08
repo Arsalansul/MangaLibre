@@ -21,7 +21,8 @@
 .comment header div { display:flex; flex-direction:column; gap:.12rem; }
 .comment header strong { font-size:.88rem; }
 .comment header time { color:var(--muted); font-size:.7rem; }
-.avatar { width:2.25rem; height:2.25rem; display:grid; place-items:center; background:#27241f; color:#e9c9ae; font-family:Georgia,serif; }
+.avatar { position:relative; width:2.25rem; height:2.25rem; display:grid; flex:none; place-items:center; overflow:hidden; background:#27241f; color:#e9c9ae; font-family:Georgia,serif; }
+.avatar img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
 .body,.deleted { max-width:72ch; margin:.9rem 0 .8rem 3rem; white-space:pre-wrap; color:#d4d0c8; font-size:.9rem; line-height:1.65; }
 .body small { margin-left:.55rem; color:var(--muted); font-size:.68rem; font-style:italic; }
 .deleted { color:var(--muted); font-style:italic; }
