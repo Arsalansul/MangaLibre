@@ -318,6 +318,20 @@ async def test_chapter_feed_is_never_read_from_or_written_to_redis():
 
 
 @pytest.mark.asyncio
+async def test_chapter_feed_explicitly_includes_every_content_rating():
+    """An existing adult title must not look empty and retire all its chapters."""
+    service = MangaDexService()
+    service._request_json = AsyncMock(return_value={"data": [], "total": 0})
+
+    await service.get_chapters("adult-manga", translated_language=["en"])
+
+    endpoint, params = service._request_json.await_args.args
+    assert endpoint == "/manga/adult-manga/feed"
+    ratings = [value for key, value in params if key == "contentRating[]"]
+    assert ratings == ["safe", "suggestive", "erotica", "pornographic"]
+
+
+@pytest.mark.asyncio
 async def test_the_api_never_sees_more_requests_at_once_than_it_was_promised():
     """Nothing bounded this before: only a backoff once 429 had already come.
 

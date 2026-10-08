@@ -22,6 +22,13 @@ settings = get_settings()
 # minute, which is what the reader-side node URL used to buy and no longer does.
 AT_HOME_CACHE_TTL = 300
 
+# MangaDex feed endpoints default to a narrower content-rating set.  That is
+# useful for an anonymous catalogue, but wrong for a refresh of a title we
+# already store: a pornographic title then returns an empty feed even though
+# its chapters still exist, and the sweep retires every one of them.  Always
+# make the intended set explicit on per-title feeds.
+MANGADEX_FEED_CONTENT_RATINGS = ("safe", "suggestive", "erotica", "pornographic")
+
 
 class MangaDexService:
     """Сервис для работы с MangaDex API"""
@@ -349,6 +356,7 @@ class MangaDexService:
             ("limit", limit),
             ("offset", offset),
             ("includes[]", ["scanlation_group"]),
+            ("contentRating[]", MANGADEX_FEED_CONTENT_RATINGS),
         ]
 
         if translated_language:
