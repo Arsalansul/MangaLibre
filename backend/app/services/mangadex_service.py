@@ -187,7 +187,7 @@ class MangaDexService:
         for key, value in items:
             if value is None:
                 continue
-            if isinstance(value, list):
+            if isinstance(value, (list, tuple)):
                 for v in value:
                     result.append((key, str(v)))
             elif isinstance(value, dict):

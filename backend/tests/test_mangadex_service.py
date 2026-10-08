@@ -321,12 +321,14 @@ async def test_chapter_feed_is_never_read_from_or_written_to_redis():
 async def test_chapter_feed_explicitly_includes_every_content_rating():
     """An existing adult title must not look empty and retire all its chapters."""
     service = MangaDexService()
-    service._request_json = AsyncMock(return_value={"data": [], "total": 0})
+    client = AsyncMock()
+    client.get.return_value = FakeResponse({"data": [], "total": 0})
+    service._get_client = AsyncMock(return_value=client)
 
     await service.get_chapters("adult-manga", translated_language=["en"])
 
-    endpoint, params = service._request_json.await_args.args
-    assert endpoint == "/manga/adult-manga/feed"
+    assert client.get.await_args.args == ("/manga/adult-manga/feed",)
+    params = client.get.await_args.kwargs["params"]
     ratings = [value for key, value in params if key == "contentRating[]"]
     assert ratings == ["safe", "suggestive", "erotica", "pornographic"]
 
