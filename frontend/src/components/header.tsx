@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
+import { useQuery } from "react-query";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Menu, Search, User, BookOpen, LogOut, Database, Users, UserRoundCheck } from "lucide-react";
 import { useAuth } from "@/lib/auth";
+import { fetchFriendSummary } from "@/lib/api";
 import { SearchAutocomplete } from "@/components/search-autocomplete";
 import { localize, UI_LOCALE_LABELS, useTranslations, useUiLocale, type UiLocale } from "@/stores/ui-locale";
 
@@ -33,6 +35,17 @@ export function Header() {
   // the entry point simply follows the list `/api/users/me` returns.
   const teams = user?.teams ?? [];
   const teamsLabel = t(teams.length > 1 ? "teams" : "team");
+  const friendSummary = useQuery("friend-summary", fetchFriendSummary, {
+    enabled: isAuthenticated,
+    retry: false,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+  });
+  const incomingRequests = friendSummary.data?.incoming_count ?? 0;
+  const requestCount = incomingRequests > 9 ? "9+" : String(incomingRequests);
+  const friendsLabel = incomingRequests
+    ? localize(locale, `Друзья, входящих заявок: ${incomingRequests}`, `Friends, incoming requests: ${incomingRequests}`)
+    : localize(locale, "Друзья", "Friends");
 
   // The session itself is hydrated app-wide by AuthBoot; the header only has
   // the interface language to pick up.
@@ -211,9 +224,10 @@ export function Header() {
                 <User className="w-4 h-4" />
                 <span className="hidden sm:inline">{user?.username ?? t("profile")}</span>
               </Link>
-              <Link href="/friends" className="header-action hidden sm:flex" aria-label={localize(locale, "Друзья", "Friends")}>
+              <Link href="/friends" className="header-action hidden sm:flex" aria-label={friendsLabel}>
                 <UserRoundCheck className="h-4 w-4" />
                 <span className="hidden 2xl:inline">{localize(locale, "Друзья", "Friends")}</span>
+                {incomingRequests > 0 && <span className="friend-request-count" aria-hidden="true">{requestCount}</span>}
               </Link>
               {/* From sm up only. Below that it followed teams and admin into
                  the burger: the bar has room for three 44px targets and it
@@ -236,9 +250,12 @@ export function Header() {
             onClick={() => { setSearchOpen(false); setMobileOpen((open) => !open); }}
             aria-expanded={mobileOpen}
             aria-controls="mobile-navigation"
-            aria-label={mobileOpen ? t("closeMenu") : t("openMenu")}
+            aria-label={incomingRequests > 0
+              ? `${mobileOpen ? t("closeMenu") : t("openMenu")}. ${friendsLabel}`
+              : mobileOpen ? t("closeMenu") : t("openMenu")}
           >
             <Menu className="w-5 h-5" />
+            {incomingRequests > 0 && <span className="friend-request-count" aria-hidden="true">{requestCount}</span>}
           </button>
         </div>
       </div>
@@ -273,7 +290,7 @@ export function Header() {
                 ranking at all. */}
             <Link href="/catalog?sort=rating" onClick={() => setMobileOpen(false)}>{t("popular")}</Link>
             <Link href="/library" onClick={() => setMobileOpen(false)}><BookOpen className="h-4 w-4" />{t("library")}</Link>
-            {isAuthenticated && <Link href="/friends" onClick={() => setMobileOpen(false)}><UserRoundCheck className="h-4 w-4" />{localize(locale, "Друзья", "Friends")}</Link>}
+            {isAuthenticated && <Link href="/friends" onClick={() => setMobileOpen(false)} aria-label={friendsLabel}><UserRoundCheck className="h-4 w-4" />{localize(locale, "Друзья", "Friends")}{incomingRequests > 0 && <span className="friend-request-count" aria-hidden="true">{requestCount}</span>}</Link>}
             {/* Below sm the action cluster is already four icons wide, so the
                 team entry lives here instead — flat rows, since a nested menu
                 inside the burger cannot be hit with a thumb. */}
