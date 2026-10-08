@@ -375,6 +375,73 @@ class User(Base):
     password_reset_tokens = relationship("PasswordResetToken", back_populates="user", cascade="all, delete-orphan")
     external_accounts = relationship("ExternalAccount", back_populates="user", cascade="all, delete-orphan")
     external_link_attempts = relationship("ExternalLinkAttempt", back_populates="user", cascade="all, delete-orphan")
+    collections = relationship("Collection", back_populates="owner", cascade="all, delete-orphan")
+    saved_collections = relationship("CollectionSave", back_populates="user", cascade="all, delete-orphan")
+
+
+class Collection(Base):
+    __tablename__ = "collections"
+    __table_args__ = (
+        CheckConstraint("visibility IN ('public', 'unlisted', 'private')", name="ck_collection_visibility"),
+        Index("ix_collections_public_updated", "visibility", "updated_at"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    slug = Column(String(96), unique=True, nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    description = Column(Text, nullable=False, default="", server_default="")
+    visibility = Column(String(16), nullable=False, default="private", server_default="private")
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+    owner = relationship("User", back_populates="collections")
+    items = relationship("CollectionItem", back_populates="collection", cascade="all, delete-orphan", order_by="CollectionItem.position")
+    saves = relationship("CollectionSave", back_populates="collection", cascade="all, delete-orphan")
+    reports = relationship("CollectionReport", back_populates="collection", cascade="all, delete-orphan")
+
+
+class CollectionItem(Base):
+    __tablename__ = "collection_items"
+    __table_args__ = (
+        UniqueConstraint("collection_id", "title_id", name="uq_collection_title"),
+        UniqueConstraint("collection_id", "position", name="uq_collection_position"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    collection_id = Column(Integer, ForeignKey("collections.id", ondelete="CASCADE"), nullable=False, index=True)
+    title_id = Column(Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True)
+    position = Column(Integer, nullable=False)
+    note = Column(Text, nullable=False, default="", server_default="")
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    collection = relationship("Collection", back_populates="items")
+    title = relationship("Title")
+
+
+class CollectionSave(Base):
+    __tablename__ = "collection_saves"
+    __table_args__ = (UniqueConstraint("collection_id", "user_id", name="uq_collection_save"),)
+
+    id = Column(Integer, primary_key=True)
+    collection_id = Column(Integer, ForeignKey("collections.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    collection = relationship("Collection", back_populates="saves")
+    user = relationship("User", back_populates="saved_collections")
+
+
+class CollectionReport(Base):
+    __tablename__ = "collection_reports"
+    __table_args__ = (UniqueConstraint("collection_id", "reporter_id", name="uq_collection_reporter"),)
+
+    id = Column(Integer, primary_key=True)
+    collection_id = Column(Integer, ForeignKey("collections.id", ondelete="CASCADE"), nullable=False, index=True)
+    reporter_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    reason = Column(String(40), nullable=False)
+    details = Column(Text, nullable=False, default="", server_default="")
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    collection = relationship("Collection", back_populates="reports")
+    reporter = relationship("User")
 
 
 class Friendship(Base):

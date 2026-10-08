@@ -52,6 +52,7 @@ import type {
   FriendRelationshipState,
   FriendComparison,
   PublicLibraryPage,
+  CollectionPage, CollectionSummary, CollectionDetail, CollectionVisibility, CollectionItem,
 } from "@/types/types";
 
 // The browser asks the origin it already has open, which is the only answer
@@ -127,6 +128,23 @@ api.interceptors.response.use(
 );
 
 export default api;
+
+// ─── Collections ───
+type RawCollection = Omit<CollectionSummary, "can_edit" | "preview_titles"> & { is_owner?: boolean; covers?: string[]; items?: Array<{ title: Title; position: number; note?: string | null }> };
+function normalizeCollection(raw: RawCollection): CollectionDetail { const items=(raw.items??[]).map(x=>({id:x.title.id,position:x.position,note:x.note,title:x.title}));return {...raw,can_edit:Boolean(raw.is_owner),preview_titles:(raw.covers??[]).map((cover_image,index)=>({id:index,title:"",cover_image})),items}; }
+export async function fetchCollections(params: { q?: string; sort?: string; page?: number; page_size?: number } = {}): Promise<CollectionPage> { const { data } = await api.get("/api/collections", { params }); return {...data,items:data.items.map(normalizeCollection)}; }
+export async function fetchCollection(slug: string): Promise<CollectionDetail> { const { data } = await api.get(`/api/collections/${encodeURIComponent(slug)}`); return normalizeCollection(data); }
+export async function createCollection(payload: { name: string; description?: string; visibility: CollectionVisibility }): Promise<CollectionDetail> { const { data } = await api.post("/api/collections", payload); return normalizeCollection(data); }
+export async function updateCollection(slug: string, payload: Partial<{ name: string; description: string; visibility: CollectionVisibility }>): Promise<CollectionDetail> { const { data } = await api.patch(`/api/collections/${encodeURIComponent(slug)}`, payload); return normalizeCollection(data); }
+export async function deleteCollection(slug: string): Promise<void> { await api.delete(`/api/collections/${encodeURIComponent(slug)}`); }
+export async function fetchMyCollections(kind: "created" | "saved"): Promise<CollectionPage> { const { data } = await api.get(`/api/collections/${kind === "created" ? "mine" : "saved"}`); return {...data,items:data.items.map(normalizeCollection)}; }
+export async function fetchUserCollections(username: string): Promise<CollectionPage> { const { data } = await api.get(`/api/collections/profile/${encodeURIComponent(username)}`); return {...data,items:data.items.map(normalizeCollection)}; }
+export async function saveCollection(slug: string): Promise<void> { await api.post(`/api/collections/${encodeURIComponent(slug)}/save`); }
+export async function unsaveCollection(slug: string): Promise<void> { await api.delete(`/api/collections/${encodeURIComponent(slug)}/save`); }
+export async function addCollectionItem(slug: string, titleId: number, note = ""): Promise<CollectionItem> { const { data } = await api.post(`/api/collections/${encodeURIComponent(slug)}/items`, { title_id: titleId, note }); return data; }
+export async function updateCollectionItem(slug: string, titleId: number, note: string): Promise<CollectionItem> { const { data } = await api.patch(`/api/collections/${encodeURIComponent(slug)}/items/${titleId}`, { note }); return {...data,id:data.title.id}; }
+export async function removeCollectionItem(slug: string, titleId: number): Promise<void> { await api.delete(`/api/collections/${encodeURIComponent(slug)}/items/${titleId}`); }
+export async function reorderCollectionItems(slug: string, titleIds: number[]): Promise<void> { await api.put(`/api/collections/${encodeURIComponent(slug)}/reorder`, { title_ids: titleIds }); }
 
 export async function fetchChapterProviders(): Promise<{ active: string; providers: ChapterProviderInfo[] }> {
   const { data } = await api.get("/api/admin/chapter-providers");

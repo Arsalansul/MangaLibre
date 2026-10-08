@@ -5,6 +5,7 @@ import { fetchTitle, fetchTitleChapters, fetchTitleSources, fetchTitleTeams, fet
 import { TYPE_LABELS, STATUS_LABELS } from "@/types/types";
 import { AddToLibraryButton } from "@/components/add-to-library-button";
 import { FavoriteButton } from "@/components/favorite-button";
+import { CollectionPicker } from "@/components/collection-picker";
 import { TitleRating } from "@/components/title-rating";
 import { UiText } from "@/components/ui-text";
 import { UiMetadataValue } from "@/components/ui-metadata-value";
@@ -95,6 +96,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
               <TitleReadCta titleId={title.id} chapters={chapters} sources={sources} />
               <AddToLibraryButton titleId={title.id} />
               <FavoriteButton titleId={title.id} />
+              <CollectionPicker titleId={title.id} />
             </div>
 
             {/* Who translated it. Above the description because a reader

@@ -1,3 +1,16 @@
+export type CollectionVisibility = "public" | "unlisted" | "private";
+
+export interface CollectionOwner { username: string; avatar?: string | null }
+export interface CollectionPreviewTitle { id: number; title: string; cover_image?: string | null }
+export interface CollectionSummary {
+  id: number; slug: string; name: string; description: string; visibility: CollectionVisibility;
+  item_count: number; save_count: number; is_saved: boolean; can_edit: boolean;
+  owner: CollectionOwner; preview_titles: CollectionPreviewTitle[]; created_at: string; updated_at: string;
+}
+export interface CollectionItem { id: number; position: number; note?: string | null; title: Title }
+export interface CollectionDetail extends CollectionSummary { items: CollectionItem[] }
+export interface CollectionPage { items: CollectionSummary[]; total: number; page: number; page_size?: number; limit?: number }
+
 export interface Title {
   id: number;
   mangadex_id: string;

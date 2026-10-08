@@ -1,5 +1,5 @@
 from pydantic import BaseModel, EmailStr, Field, field_validator
-from typing import Optional, List
+from typing import Optional, List, Literal
 from datetime import datetime
 
 from app.services.cover_urls import public_cover_url
@@ -384,6 +384,107 @@ class PublicLibraryResponse(BaseModel):
     page_size: int
     status_counts: dict[str, int]
     items: List[PublicLibraryItem] = Field(default_factory=list)
+
+
+# --- User collections ---
+
+CollectionVisibility = Literal["public", "unlisted", "private"]
+
+
+class CollectionCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=4000)
+    visibility: CollectionVisibility = "private"
+
+    @field_validator("name")
+    @classmethod
+    def clean_collection_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Название коллекции не может быть пустым")
+        return value
+
+
+class CollectionUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    description: Optional[str] = Field(default=None, max_length=4000)
+    visibility: Optional[CollectionVisibility] = None
+
+    @field_validator("name")
+    @classmethod
+    def clean_collection_update_name(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("Название коллекции не может быть пустым")
+        return value
+
+
+class CollectionItemCreate(BaseModel):
+    title_id: int = Field(gt=0)
+    note: str = Field(default="", max_length=2000)
+
+
+class CollectionItemUpdate(BaseModel):
+    note: str = Field(max_length=2000)
+
+
+class CollectionReorder(BaseModel):
+    title_ids: List[int] = Field(min_length=1, max_length=100)
+
+
+class CollectionTitleCard(BaseModel):
+    id: int
+    title: str
+    cover_image: Optional[str] = None
+    type: Optional[str] = None
+    year: Optional[int] = None
+
+    @field_validator("cover_image")
+    @classmethod
+    def collection_cover(cls, value):
+        return public_cover_url(value)
+
+
+class CollectionItemResponse(BaseModel):
+    title: CollectionTitleCard
+    position: int
+    note: str
+
+
+class CollectionOwner(BaseModel):
+    username: str
+    avatar: Optional[str] = None
+
+
+class CollectionResponse(BaseModel):
+    id: int
+    slug: str
+    name: str
+    description: str
+    visibility: CollectionVisibility
+    owner: CollectionOwner
+    item_count: int
+    save_count: int
+    is_saved: bool = False
+    is_owner: bool = False
+    covers: List[str] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+    items: List[CollectionItemResponse] = Field(default_factory=list)
+
+
+class CollectionListResponse(BaseModel):
+    total: int
+    page: int
+    page_size: int
+    items: List[CollectionResponse] = Field(default_factory=list)
+
+
+class CollectionReportCreate(BaseModel):
+    reason: Literal["spam", "abuse", "copyright", "spoilers", "other"]
+    details: str = Field(default="", max_length=2000)
 
 
 class FriendUserCard(BaseModel):

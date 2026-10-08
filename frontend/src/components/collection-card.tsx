@@ -1,0 +1,5 @@
+import Link from "next/link";
+import type { CollectionSummary } from "@/types/types";
+import { localize, type UiLocale } from "@/stores/ui-locale";
+import styles from "./collections.module.css";
+export function CollectionCard({ collection: c, locale }: { collection: CollectionSummary; locale: UiLocale }) { const l=(ru:string,en:string)=>localize(locale,ru,en); return <article className={styles.card}><Link href={`/collections/${c.slug}`}><div className={styles.covers}>{c.preview_titles.slice(0,4).map(t=>t.cover_image?<img key={t.id} src={t.cover_image} alt=""/>:<span key={t.id} className={styles.blank}>{t.title[0]}</span>)}{!c.preview_titles.length&&<span className={styles.blank}>{l("Пустая коллекция","Empty collection")}</span>}</div><h2>{c.name}</h2></Link><p>{c.description||l("Авторская подборка манги.","A curated manga list.")}</p><div className={styles.meta}><span>{c.owner.username} · {c.item_count} {l("тайтлов","titles")}</span><span>{c.save_count} {l("сохранений","saves")}</span></div></article> }

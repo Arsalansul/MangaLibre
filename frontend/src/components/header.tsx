@@ -110,6 +110,7 @@ export function Header() {
             <Link href="/library" className="nav-link">
               {t("library")}
             </Link>
+            <Link href="/collections" className="nav-link">{localize(locale, "Коллекции", "Collections")}</Link>
           </nav>
         </div>
 
@@ -290,6 +291,7 @@ export function Header() {
                 ranking at all. */}
             <Link href="/catalog?sort=rating" onClick={() => setMobileOpen(false)}>{t("popular")}</Link>
             <Link href="/library" onClick={() => setMobileOpen(false)}><BookOpen className="h-4 w-4" />{t("library")}</Link>
+            <Link href="/collections" onClick={() => setMobileOpen(false)}>{localize(locale, "Коллекции", "Collections")}</Link>
             {isAuthenticated && <Link href="/friends" onClick={() => setMobileOpen(false)} aria-label={friendsLabel}><UserRoundCheck className="h-4 w-4" />{localize(locale, "Друзья", "Friends")}{incomingRequests > 0 && <span className="friend-request-count" aria-hidden="true">{requestCount}</span>}</Link>}
             {/* Below sm the action cluster is already four icons wide, so the
                 team entry lives here instead — flat rows, since a nested menu
