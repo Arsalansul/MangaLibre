@@ -6,6 +6,30 @@
 .count svg { width: 24px; grid-row: 1 / 3; }
 .count strong { font-size: 1.55rem; font-variant-numeric: tabular-nums; }
 .count span { color: var(--muted-foreground); font-size: .75rem; }
+.manualMerge { display: grid; gap: 18px; margin: 28px 0 4px; padding: 20px; border: 1px solid var(--border); border-radius: 6px; background: color-mix(in srgb, var(--muted) 28%, transparent); }
+.manualIntro { display: flex; align-items: flex-start; gap: 12px; }
+.manualIntro > svg { width: 20px; margin-top: 2px; color: var(--primary); }
+.manualIntro h2 { margin: 0; font-family: Georgia, serif; font-size: 1.25rem; font-weight: 500; }
+.manualIntro p { margin: 5px 0 0; color: var(--muted-foreground); font-size: .82rem; }
+.manualMerge form { display: grid; grid-template-columns: minmax(180px, 1fr) auto minmax(180px, 1fr) auto; align-items: end; gap: 12px; }
+.manualMerge form > svg { width: 18px; margin-bottom: 12px; color: var(--muted-foreground); }
+.manualMerge label { display: grid; gap: 6px; color: var(--muted-foreground); font-size: .72rem; text-transform: uppercase; letter-spacing: .07em; }
+.manualMerge input { width: 100%; min-height: 42px; padding: 0 12px; border: 1px solid var(--border); border-radius: 4px; background: var(--background); color: var(--foreground); font-size: .9rem; text-transform: none; letter-spacing: normal; }
+.manualMerge button { min-height: 42px; padding: 0 14px; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: var(--foreground); cursor: pointer; }
+.manualMerge form button, .manualCommit { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+.manualMerge button svg { width: 15px; }
+.manualPreview { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: stretch; padding-top: 18px; border-top: 1px solid var(--border); }
+.manualPreview > svg { width: 18px; align-self: center; color: var(--muted-foreground); }
+.manualCard { display: grid; grid-template-columns: 64px 1fr; gap: 13px; padding: 12px; border: 1px solid var(--border); border-radius: 5px; background: var(--background); }
+.manualCard img, .manualCover { width: 64px; height: 88px; object-fit: cover; border-radius: 3px; background: var(--muted); }
+.manualCard span { color: var(--muted-foreground); font-size: .68rem; text-transform: uppercase; letter-spacing: .08em; }
+.manualCard h3 { margin: 4px 0; font-family: Georgia, serif; font-size: 1.05rem; font-weight: 500; line-height: 1.25; }
+.manualCard a { display: inline-flex; align-items: center; gap: 4px; color: var(--primary); font-size: .76rem; }
+.manualCard a svg { width: 11px; }
+.manualCard p, .manualCard small { display: block; margin: 6px 0 0; color: var(--muted-foreground); font-size: .74rem; line-height: 1.4; }
+.manualKeep { border-color: color-mix(in srgb, #65b785 55%, var(--border)); }
+.manualDrop { border-color: color-mix(in srgb, #c96a6a 55%, var(--border)); }
+.manualPreview .manualCommit { grid-column: 1 / -1; justify-self: end; border-color: #b08b4f; color: #b08b4f; }
 .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 24px 0; }
 .matches input { min-height: 42px; padding: 0 12px; border: 1px solid var(--border); border-radius: 4px; background: var(--background); color: var(--foreground); }
 .toolbar span { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
@@ -80,4 +104,4 @@
 .empty h2 { margin: 14px 0 6px; color: var(--foreground); font-family: Georgia, serif; font-weight: 500; }
 .empty p { margin: 0; }
 @media (max-width: 900px) { .row { grid-template-columns: 1fr; grid-template-areas: "work" "sources" "matches" "actions"; gap: 20px; } .actions { flex-direction: row; } }
-@media (max-width: 620px) { .match, .duplicate { grid-template-columns: 46px 1fr; } .duplicate > button { grid-column: 2; justify-self: start; } .match > button { grid-column: 2; justify-self: start; } .page { width: min(100% - 24px, 560px); padding-top: 32px; } .heading { align-items: flex-start; } .count { display: none; } .toolbar { align-items: stretch; flex-direction: column; } .matches form { grid-template-columns: 1fr; } .actions { flex-direction: column; } }
+@media (max-width: 620px) { .match, .duplicate { grid-template-columns: 46px 1fr; } .duplicate > button { grid-column: 2; justify-self: start; } .match > button { grid-column: 2; justify-self: start; } .page { width: min(100% - 24px, 560px); padding-top: 32px; } .heading { align-items: flex-start; } .count { display: none; } .manualMerge form, .manualPreview { grid-template-columns: 1fr; } .manualMerge form > svg, .manualPreview > svg { display: none; } .manualPreview .manualCommit { grid-column: 1; justify-self: stretch; } .toolbar { align-items: stretch; flex-direction: column; } .matches form { grid-template-columns: 1fr; } .actions { flex-direction: column; } }

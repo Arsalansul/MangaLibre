@@ -3,11 +3,11 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Check, ChevronLeft, ChevronRight, ExternalLink, Merge, Plus, SkipForward } from "lucide-react";
-import { fetchAmbiguousMwx, fetchMe, mergeTitles, resolveAmbiguousGroup } from "@/lib/api";
+import { AlertTriangle, ArrowRight, Check, ChevronLeft, ChevronRight, ExternalLink, Merge, Plus, Search, SkipForward } from "lucide-react";
+import { fetchAmbiguousMwx, fetchMe, fetchTitle, fetchTitleSources, mergeTitles, resolveAmbiguousGroup } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type {
-  AmbiguousDuplicatePair, AmbiguousGroup, AmbiguousMwxCandidate, AmbiguousTitleMatch,
+  AmbiguousDuplicatePair, AmbiguousGroup, AmbiguousMwxCandidate, AmbiguousTitleMatch, Title, TitleSource,
 } from "@/types/types";
 import styles from "./ambiguous.module.css";
 
@@ -32,6 +32,8 @@ const AGREEING = new Set(["exact", "partial", "match"]);
 // link straight back to what it was read from -- the fastest way to settle a
 // case the stored metadata cannot.
 const readable = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+
+type ManualMergeTitle = { title: Title; sources: TitleSource[] };
 
 // The decision is "same work or not", and it is made by comparing the few
 // facts that differ between two works with the same name. Anything absent is
@@ -77,6 +79,11 @@ export default function AmbiguousAdminPage() {
   const [excluded, setExcluded] = useState<Record<number, boolean>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState("");
+  const [manualKeepId, setManualKeepId] = useState("");
+  const [manualDropId, setManualDropId] = useState("");
+  const [manualPreview, setManualPreview] = useState<{
+    keep: ManualMergeTitle; drop: ManualMergeTitle;
+  } | null>(null);
 
   useEffect(() => { loadFromStorage(); setAuthReady(true); }, [loadFromStorage]);
   useEffect(() => { if (authReady && !isAuthenticated) router.replace("/login?next=%2Fadmin%2Fambiguous"); }, [authReady, isAuthenticated, router]);
@@ -144,6 +151,61 @@ export default function AmbiguousAdminPage() {
         + `сведено глав — ${result.chapters_folded}, снято с очереди карточек — ${result.queue_settled}.`);
     } catch { setMessage("Не удалось объединить тайтлы. Обновите страницу и попробуйте снова."); }
     finally { setBusy(null); }
+  };
+
+  const inspectManualMerge = async () => {
+    const keepId = Number(manualKeepId);
+    const dropId = Number(manualDropId);
+    setManualPreview(null); setMessage("");
+    if (!Number.isInteger(keepId) || keepId < 1 || !Number.isInteger(dropId) || dropId < 1) {
+      setMessage("Укажите два существующих числовых ID."); return;
+    }
+    if (keepId === dropId) { setMessage("Нужны два разных тайтла."); return; }
+    setBusy("manual-inspect");
+    try {
+      const [keepTitle, keepSources, dropTitle, dropSources] = await Promise.all([
+        fetchTitle(keepId), fetchTitleSources(keepId), fetchTitle(dropId), fetchTitleSources(dropId),
+      ]);
+      setManualPreview({
+        keep: { title: keepTitle, sources: keepSources },
+        drop: { title: dropTitle, sources: dropSources },
+      });
+    } catch { setMessage("Не удалось найти один из тайтлов. Проверьте ID."); }
+    finally { setBusy(null); }
+  };
+
+  const mergeManual = async () => {
+    if (!manualPreview) return;
+    const keep = manualPreview.keep.title;
+    const drop = manualPreview.drop.title;
+    if (!window.confirm(
+      `Объединить «${drop.title}» #${drop.id} в «${keep.title}» #${keep.id}?\n`
+      + `Все данные перейдут к #${keep.id}, а #${drop.id} перестанет существовать. Отменить будет нельзя.`)) return;
+    setBusy("manual-merge"); setMessage("");
+    try {
+      const result = await mergeTitles(keep.id, drop.id);
+      setManualDropId(""); setManualPreview(null);
+      await load();
+      setMessage(`Тайтл #${result.dropped} объединён в #${result.kept}: `
+        + `сведено глав — ${result.chapters_folded}, снято с очереди карточек — ${result.queue_settled}.`);
+    } catch { setMessage("Не удалось объединить тайтлы. Возможно, один из них уже был удалён."); }
+    finally { setBusy(null); }
+  };
+
+  const renderManualTitle = (entry: ManualMergeTitle, role: "keep" | "drop") => {
+    const title = entry.title;
+    return <article className={`${styles.manualCard} ${role === "keep" ? styles.manualKeep : styles.manualDrop}`}>
+      {title.cover_image ? <img src={title.cover_image} alt="" /> : <div className={styles.manualCover} />}
+      <div>
+        <span>{role === "keep" ? "Останется" : "Будет объединён"}</span>
+        <h3>{title.title}</h3>
+        <Link href={`/title/${title.id}`} target="_blank">#{title.id}<ExternalLink aria-hidden="true" /></Link>
+        <p>{[title.year, title.status && (STATUS_LABELS[title.status] || title.status)].filter(Boolean).join(" · ") || "Метаданных мало"}</p>
+        <small>{entry.sources.length
+          ? `Источники: ${entry.sources.map((source) => source.source_name).join(", ")}`
+          : "Привязанных источников нет"}</small>
+      </div>
+    </article>;
   };
 
   if (!isAuthenticated || !user) return <main className={styles.page}><p>Проверяем доступ…</p></main>;
@@ -230,6 +292,26 @@ export default function AmbiguousAdminPage() {
       <div><h1>Спорные тайтлы</h1><p>Одно произведение — одна карточка, даже если его принесли четыре источника. Выберите существующий тайтл, создайте отдельный или отложите случай.</p></div>
       <div className={styles.count}><AlertTriangle aria-hidden="true" /><strong>{total}</strong><span>произведений ожидают решения</span></div>
     </header>
+    <section className={styles.manualMerge} aria-labelledby="manual-merge-title">
+      <div className={styles.manualIntro}>
+        <Merge aria-hidden="true" />
+        <div><h2 id="manual-merge-title">Объединить по ID</h2><p>Для дублей, которых нет в автоматической очереди. Сначала проверьте обе карточки.</p></div>
+      </div>
+      <form onSubmit={(event) => { event.preventDefault(); void inspectManualMerge(); }}>
+        <label><span>Оставить</span><input inputMode="numeric" value={manualKeepId} onChange={(event) => { setManualKeepId(event.target.value); setManualPreview(null); }} placeholder="ID основной карточки" /></label>
+        <ArrowRight aria-hidden="true" />
+        <label><span>Объединить</span><input inputMode="numeric" value={manualDropId} onChange={(event) => { setManualDropId(event.target.value); setManualPreview(null); }} placeholder="ID дубликата" /></label>
+        <button disabled={busy !== null}><Search aria-hidden="true" />Проверить</button>
+      </form>
+      {manualPreview && <div className={styles.manualPreview}>
+        {renderManualTitle(manualPreview.keep, "keep")}
+        <ArrowRight aria-hidden="true" />
+        {renderManualTitle(manualPreview.drop, "drop")}
+        <button className={styles.manualCommit} disabled={busy !== null} onClick={() => void mergeManual()}>
+          <Merge aria-hidden="true" />Объединить тайтлы
+        </button>
+      </div>}
+    </section>
     <div className={styles.toolbar}>
       <span>{cards} карточек источников со всех MWX</span>
       <span>Страница {page} из {pages}</span>
