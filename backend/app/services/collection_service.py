@@ -58,6 +58,7 @@ def serialize_collection(collection: Collection, user: User | None, *, include_i
             "title": {
                 "id": item.title.id,
                 "title": item.title.title,
+                "localized_titles": item.title.localized_titles or {},
                 "cover_image": public_cover_url(item.title.cover_image),
                 "type": item.title.type,
                 "year": item.title.year,

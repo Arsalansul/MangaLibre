@@ -437,6 +437,7 @@ class CollectionReorder(BaseModel):
 class CollectionTitleCard(BaseModel):
     id: int
     title: str
+    localized_titles: dict[str, str] = Field(default_factory=dict)
     cover_image: Optional[str] = None
     type: Optional[str] = None
     year: Optional[int] = None

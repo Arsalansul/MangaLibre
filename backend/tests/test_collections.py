@@ -244,6 +244,31 @@ async def test_collection_covers_use_the_public_cover_url(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_collection_items_include_localized_titles() -> None:
+    engine, db, owner, reader, _hidden, titles = await make_db()
+    try:
+        titles[0].localized_titles = {"ru": "Русское название", "en": "English title"}
+        await db.commit()
+
+        collection = await draft(db, owner, "Localized titles")
+        await add(db, owner, collection["slug"], titles[0])
+        await api.update_collection(
+            collection["slug"], CollectionUpdate(visibility="public"), db, owner
+        )
+        expire_collection_state(db)
+
+        detail = await api.get_collection(collection["slug"], db, reader)
+
+        assert detail["items"][0]["title"]["localized_titles"] == {
+            "ru": "Русское название",
+            "en": "English title",
+        }
+    finally:
+        await db.close()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_items_are_unique_editable_removable_and_reorder_requires_exact_set() -> None:
     engine, db, owner, _reader, _hidden, titles = await make_db()
     try:
