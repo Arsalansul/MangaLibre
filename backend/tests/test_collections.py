@@ -14,6 +14,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.api import collections as api
 from app.main import app
+from app.services import collection_service
 from app.models.models import (
     Base,
     Collection,
@@ -208,6 +209,35 @@ async def test_visibility_catalog_search_and_profile_are_safe() -> None:
         with pytest.raises(HTTPException) as private_profile:
             await api.profile_collections("hidden", 1, 20, db, reader)
         assert private_profile.value.status_code == 404
+    finally:
+        await db.close()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_collection_covers_use_the_public_cover_url(monkeypatch) -> None:
+    engine, db, owner, reader, _hidden, titles = await make_db()
+    try:
+        titles[0].cover_image = "https://uploads.mangadex.org/covers/manga/cover.jpg"
+        await db.commit()
+        monkeypatch.setattr(
+            collection_service,
+            "public_cover_url",
+            lambda stored: f"https://mangalibre.test/api/covers/proxy/{stored.rsplit('/', 1)[-1]}",
+        )
+
+        collection = await draft(db, owner, "Proxied covers")
+        await add(db, owner, collection["slug"], titles[0])
+        await api.update_collection(
+            collection["slug"], CollectionUpdate(visibility="public"), db, owner
+        )
+        expire_collection_state(db)
+        detail = await api.get_collection(collection["slug"], db, reader)
+        listing = await api.list_collections(None, 1, 20, db, reader)
+
+        expected = "https://mangalibre.test/api/covers/proxy/cover.jpg"
+        assert listing["items"][0]["covers"] == [expected]
+        assert detail["items"][0]["title"]["cover_image"] == expected
     finally:
         await db.close()
         await engine.dispose()

@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.models import Collection, CollectionItem, CollectionSave, User
+from app.services.cover_urls import public_cover_url
 
 MAX_COLLECTIONS_PER_USER = 50
 MAX_ITEMS_PER_COLLECTION = 100
@@ -50,14 +51,14 @@ def serialize_collection(collection: Collection, user: User | None, *, include_i
         "save_count": len(collection.saves),
         "is_saved": bool(user and any(save.user_id == user.id for save in collection.saves)),
         "is_owner": bool(user and collection.owner_id == user.id),
-        "covers": [item.title.cover_image for item in items if item.title.cover_image][:4],
+        "covers": [public_cover_url(item.title.cover_image) for item in items if item.title.cover_image][:4],
         "created_at": collection.created_at,
         "updated_at": collection.updated_at,
         "items": [{
             "title": {
                 "id": item.title.id,
                 "title": item.title.title,
-                "cover_image": item.title.cover_image,
+                "cover_image": public_cover_url(item.title.cover_image),
                 "type": item.title.type,
                 "year": item.title.year,
             },
