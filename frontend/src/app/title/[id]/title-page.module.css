@@ -3,6 +3,23 @@
   max-width: 46rem;
 }
 
+.titleActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem;
+  margin-bottom: 1.5rem;
+}
+
+/* Four actions only just fail to fit beside a desktop cover at these widths.
+   A deliberate 2×2 group is more stable than leaving one orphaned button on
+   a second line. */
+@media (min-width: 641px) and (max-width: 1199px) {
+  .titleActions {
+    display: grid;
+    grid-template-columns: repeat(2, max-content);
+  }
+}
+
 .descriptionText {
   display: -webkit-box;
   overflow: hidden;
@@ -25,6 +42,15 @@
 }
 
 @media (max-width: 640px) {
+  .titleActions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .titleActions > * {
+    justify-self: start;
+  }
+
   .descriptionText {
     -webkit-line-clamp: 7;
     max-height: calc(1.65em * 7);
