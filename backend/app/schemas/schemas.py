@@ -465,6 +465,9 @@ class CollectionResponse(BaseModel):
     name: str
     description: str
     visibility: CollectionVisibility
+    source_key: Optional[str] = None
+    source_url: Optional[str] = None
+    synced_at: Optional[datetime] = None
     owner: CollectionOwner
     item_count: int
     save_count: int

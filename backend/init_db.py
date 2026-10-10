@@ -258,6 +258,17 @@ async def create_tables():
         await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_show_activity BOOLEAN NOT NULL DEFAULT true"))
         await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_show_library BOOLEAN NOT NULL DEFAULT true"))
         await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_show_ratings BOOLEAN NOT NULL DEFAULT true"))
+        # Imported collections keep a stable external identity, making every
+        # later import an update of the same shelf rather than a duplicate.
+        await conn.execute(text("ALTER TABLE collections ADD COLUMN IF NOT EXISTS source_key VARCHAR(32)"))
+        await conn.execute(text("ALTER TABLE collections ADD COLUMN IF NOT EXISTS source_collection_id VARCHAR(160)"))
+        await conn.execute(text("ALTER TABLE collections ADD COLUMN IF NOT EXISTS source_url VARCHAR"))
+        await conn.execute(text("ALTER TABLE collections ADD COLUMN IF NOT EXISTS synced_at TIMESTAMPTZ"))
+        await conn.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_collection_external_source "
+            "ON collections (source_key, source_collection_id) "
+            "WHERE source_key IS NOT NULL AND source_collection_id IS NOT NULL"
+        ))
         await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_show_genres BOOLEAN NOT NULL DEFAULT true"))
         await conn.execute(text("""
             CREATE TABLE IF NOT EXISTS password_reset_tokens (

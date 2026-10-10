@@ -383,6 +383,7 @@ class Collection(Base):
     __tablename__ = "collections"
     __table_args__ = (
         CheckConstraint("visibility IN ('public', 'unlisted', 'private')", name="ck_collection_visibility"),
+        UniqueConstraint("source_key", "source_collection_id", name="uq_collection_external_source"),
         Index("ix_collections_public_updated", "visibility", "updated_at"),
     )
 
@@ -392,6 +393,10 @@ class Collection(Base):
     name = Column(String(120), nullable=False)
     description = Column(Text, nullable=False, default="", server_default="")
     visibility = Column(String(16), nullable=False, default="private", server_default="private")
+    source_key = Column(String(32), nullable=True)
+    source_collection_id = Column(String(160), nullable=True)
+    source_url = Column(String, nullable=True)
+    synced_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
