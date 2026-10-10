@@ -52,7 +52,7 @@ import type {
   FriendRelationshipState,
   FriendComparison,
   PublicLibraryPage,
-  CollectionPage, CollectionSummary, CollectionDetail, CollectionVisibility, CollectionItem,
+  CollectionPage, CollectionSummary, CollectionDetail, CollectionVisibility, CollectionItem, ExternalCollectionImportSummary,
 } from "@/types/types";
 
 // The browser asks the origin it already has open, which is the only answer
@@ -145,6 +145,8 @@ export async function addCollectionItem(slug: string, titleId: number, note = ""
 export async function updateCollectionItem(slug: string, titleId: number, note: string): Promise<CollectionItem> { const { data } = await api.patch(`/api/collections/${encodeURIComponent(slug)}/items/${titleId}`, { note }); return {...data,id:data.title.id}; }
 export async function removeCollectionItem(slug: string, titleId: number): Promise<void> { await api.delete(`/api/collections/${encodeURIComponent(slug)}/items/${titleId}`); }
 export async function reorderCollectionItems(slug: string, titleIds: number[]): Promise<void> { await api.put(`/api/collections/${encodeURIComponent(slug)}/reorder`, { title_ids: titleIds }); }
+export async function importRemangaCollections(): Promise<ExternalCollectionImportSummary> { const { data } = await api.post("/api/admin/collections/import/remanga"); return data; }
+export async function importMangaDexCollection(url: string): Promise<ExternalCollectionImportSummary> { const { data } = await api.post("/api/admin/collections/import/mangadex", { url }); return data; }
 
 export async function fetchChapterProviders(): Promise<{ active: string; providers: ChapterProviderInfo[] }> {
   const { data } = await api.get("/api/admin/chapter-providers");

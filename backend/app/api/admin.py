@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from datetime import timedelta
 
@@ -25,10 +26,12 @@ from app.services.mwx_catalog import import_mwx_title
 from app.services.mwx_metadata import enforce_source_age_rating
 from app.services.title_match import edition_marks, same_work, score_match
 from app.services.title_merge import merge_titles
+from app.services.external_collections import import_mangadex_list, import_remanga_collections
 
 router = APIRouter()
 settings = get_settings()
 logger = logging.getLogger(__name__)
+external_collection_import_lock = asyncio.Lock()
 
 
 async def _sync_resolved_mwx_title(title_id: int, source_key: str) -> None:
@@ -55,6 +58,56 @@ class AmbiguousBulkRequest(AmbiguousResolutionRequest):
     """One decision for every source card that turned out to be the same work."""
 
     candidate_ids: list[int] = Field(min_length=1, max_length=50)
+
+
+class MangaDexCollectionImportRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=300)
+
+
+def _collection_import_summary(results) -> dict:
+    return {
+        "collections": sum(result.collection_id is not None for result in results),
+        "titles": sum(result.imported for result in results),
+        "missing": sum(result.missing for result in results),
+        "ambiguous": sum(result.ambiguous for result in results),
+        "skipped": sum(result.skipped is not None for result in results),
+    }
+
+
+@router.post("/collections/import/remanga")
+async def import_remanga_admin(
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    if external_collection_import_lock.locked():
+        raise HTTPException(status_code=409, detail="Импорт коллекций уже выполняется")
+    async with external_collection_import_lock:
+        try:
+            return _collection_import_summary(await import_remanga_collections(db))
+        except Exception as exc:
+            await db.rollback()
+            logger.warning("ReManga collection import failed", exc_info=True)
+            raise HTTPException(status_code=502, detail=f"ReManga: {exc}") from exc
+
+
+@router.post("/collections/import/mangadex")
+async def import_mangadex_collection_admin(
+    payload: MangaDexCollectionImportRequest,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    if external_collection_import_lock.locked():
+        raise HTTPException(status_code=409, detail="Импорт коллекций уже выполняется")
+    async with external_collection_import_lock:
+        try:
+            return _collection_import_summary([await import_mangadex_list(db, payload.url)])
+        except ValueError as exc:
+            await db.rollback()
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            await db.rollback()
+            logger.warning("MangaDex collection import failed", exc_info=True)
+            raise HTTPException(status_code=502, detail=f"MangaDex: {exc}") from exc
 
 
 DESCRIPTION_PREVIEW = 400

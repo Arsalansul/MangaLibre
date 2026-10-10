@@ -10,6 +10,7 @@ export interface CollectionSummary {
 export interface CollectionItem { id: number; position: number; note?: string | null; title: Title }
 export interface CollectionDetail extends CollectionSummary { items: CollectionItem[] }
 export interface CollectionPage { items: CollectionSummary[]; total: number; page: number; page_size?: number; limit?: number }
+export interface ExternalCollectionImportSummary { collections: number; titles: number; missing: number; ambiguous: number; skipped: number }
 
 export interface Title {
   id: number;

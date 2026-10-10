@@ -14,6 +14,7 @@ import { localize, UI_LOCALE_LABELS, useTranslations, useUiLocale, type UiLocale
 // Listed twice below -- as a dropdown from sm up, as flat rows in the burger
 // under it -- so the two copies cannot drift apart.
 const ADMIN_LINKS = [
+  { href: "/admin/collections", label: "Импорт коллекций" },
   { href: "/admin/sources", label: "Источники глав" },
   { href: "/admin/ambiguous", label: "Спорные тайтлы MWX" },
   { href: "/admin/teams", label: "Команды переводчиков" },
