@@ -84,6 +84,46 @@ async def profile_collections(username: str, page: int = Query(1, ge=1), page_si
             "items": [serialize_collection(row, user) for row in rows]}
 
 
+@router.get("/title/{title_id}", response_model=CollectionListResponse)
+async def title_collections(
+    title_id: int,
+    page_size: int = Query(6, ge=1, le=12),
+    db: AsyncSession = Depends(get_db),
+    user: User | None = Depends(get_optional_user),
+):
+    """Public collections containing a title, ranked for lightweight discovery."""
+    filters = (
+        CollectionItem.title_id == title_id,
+        Collection.visibility == "public",
+    )
+    total = int(await db.scalar(
+        select(func.count(Collection.id)).join(CollectionItem).where(*filters)
+    ) or 0)
+    save_count = (
+        select(func.count(CollectionSave.id))
+        .where(CollectionSave.collection_id == Collection.id)
+        .correlate(Collection)
+        .scalar_subquery()
+    )
+    rows = (await db.execute(
+        select(Collection)
+        .join(CollectionItem)
+        .options(*collection_load())
+        .where(*filters)
+        .order_by(save_count.desc(), Collection.updated_at.desc(), Collection.id.desc())
+        .limit(page_size)
+    )).scalars().all()
+    return {
+        "total": total,
+        "page": 1,
+        "page_size": page_size,
+        "items": [
+            serialize_collection(row, user, cover_exclude_title_id=title_id)
+            for row in rows
+        ],
+    }
+
+
 @router.post("", response_model=CollectionResponse, status_code=status.HTTP_201_CREATED)
 async def create_collection(payload: CollectionCreate, db: AsyncSession = Depends(get_db),
                             user: User = Depends(get_current_user)):

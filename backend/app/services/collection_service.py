@@ -38,7 +38,13 @@ def can_view(collection: Collection, user: User | None) -> bool:
     )
 
 
-def serialize_collection(collection: Collection, user: User | None, *, include_items: bool = False) -> dict:
+def serialize_collection(
+    collection: Collection,
+    user: User | None,
+    *,
+    include_items: bool = False,
+    cover_exclude_title_id: int | None = None,
+) -> dict:
     items = sorted(collection.items, key=lambda item: item.position)
     return {
         "id": collection.id,
@@ -54,7 +60,11 @@ def serialize_collection(collection: Collection, user: User | None, *, include_i
         "save_count": len(collection.saves),
         "is_saved": bool(user and any(save.user_id == user.id for save in collection.saves)),
         "is_owner": bool(user and collection.owner_id == user.id),
-        "covers": [public_cover_url(item.title.cover_image) for item in items if item.title.cover_image][:4],
+        "covers": [
+            public_cover_url(item.title.cover_image)
+            for item in items
+            if item.title.cover_image and item.title_id != cover_exclude_title_id
+        ][:4],
         "created_at": collection.created_at,
         "updated_at": collection.updated_at,
         "items": [{

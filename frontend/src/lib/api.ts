@@ -139,6 +139,7 @@ export async function updateCollection(slug: string, payload: Partial<{ name: st
 export async function deleteCollection(slug: string): Promise<void> { await api.delete(`/api/collections/${encodeURIComponent(slug)}`); }
 export async function fetchMyCollections(kind: "created" | "saved"): Promise<CollectionPage> { const { data } = await api.get(`/api/collections/${kind === "created" ? "mine" : "saved"}`); return {...data,items:data.items.map(normalizeCollection)}; }
 export async function fetchUserCollections(username: string): Promise<CollectionPage> { const { data } = await api.get(`/api/collections/profile/${encodeURIComponent(username)}`); return {...data,items:data.items.map(normalizeCollection)}; }
+export async function fetchTitleCollections(titleId: number, pageSize = 6): Promise<CollectionPage> { const { data } = await api.get(`/api/collections/title/${titleId}`, { params: { page_size: pageSize } }); return {...data,items:data.items.map(normalizeCollection)}; }
 export async function saveCollection(slug: string): Promise<void> { await api.post(`/api/collections/${encodeURIComponent(slug)}/save`); }
 export async function unsaveCollection(slug: string): Promise<void> { await api.delete(`/api/collections/${encodeURIComponent(slug)}/save`); }
 export async function addCollectionItem(slug: string, titleId: number, note = ""): Promise<CollectionItem> { const { data } = await api.post(`/api/collections/${encodeURIComponent(slug)}/items`, { title_id: titleId, note }); return data; }

@@ -9,6 +9,7 @@ import { ChapterList } from "@/components/chapter-list";
 import { CommentsSection } from "@/components/comments-section";
 import { RelatedTitles } from "@/components/related-titles";
 import { SimilarTitles } from "@/components/similar-titles";
+import { TitleCollections } from "@/components/title-collections";
 import { ReviewsSection } from "@/components/reviews-section";
 import { UiText } from "@/components/ui-text";
 import type { Chapter, Comment, TitleSource } from "@/types/types";
@@ -80,7 +81,7 @@ export function TitleTabs({ titleId, chapters, sources, comments, reviewCount, r
       <TabsTrigger value="comments"><UiText ru="Комментарии" en="Comments" /> ({comments.length})</TabsTrigger>
       <TabsTrigger value="reviews"><UiText ru="Отзывы" en="Reviews" /> ({reviewCount})</TabsTrigger>
     </TabsList>
-    <TabsContent value="info" className="mt-6 space-y-8"><RelatedTitles titleId={titleId} /><SimilarTitles titleId={titleId} /></TabsContent>
+    <TabsContent value="info" className="mt-6 space-y-8"><RelatedTitles titleId={titleId} /><SimilarTitles titleId={titleId} /><TitleCollections titleId={titleId} /></TabsContent>
     <TabsContent value="chapters" className="mt-6"><ChapterList titleId={titleId} initialChapters={liveChapters} initialSources={liveSources} /></TabsContent>
     <TabsContent value="comments" className="mt-6"><CommentsSection target={{ type: "title", id: titleId }} initialComments={comments} /></TabsContent>
     <TabsContent value="reviews" className="mt-6"><ReviewsSection titleId={titleId} initialAverage={rating} initialVotes={ratingCount} /></TabsContent>

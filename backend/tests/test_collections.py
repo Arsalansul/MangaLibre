@@ -269,6 +269,51 @@ async def test_collection_items_include_localized_titles() -> None:
 
 
 @pytest.mark.asyncio
+async def test_title_collections_are_public_ranked_and_exclude_current_cover() -> None:
+    engine, db, owner, reader, hidden, titles = await make_db()
+    try:
+        popular = await draft(db, owner, "Popular shelf")
+        await add(db, owner, popular["slug"], titles[0])
+        await add(db, owner, popular["slug"], titles[1])
+        await api.update_collection(
+            popular["slug"], CollectionUpdate(visibility="public"), db, owner
+        )
+        await api.save_collection(popular["slug"], db, reader)
+        await api.save_collection(popular["slug"], db, hidden)
+
+        recent = await draft(db, owner, "Recent shelf")
+        await add(db, owner, recent["slug"], titles[0])
+        await add(db, owner, recent["slug"], titles[2])
+        await api.update_collection(
+            recent["slug"], CollectionUpdate(visibility="public"), db, owner
+        )
+
+        secret = await draft(db, owner, "Secret shelf")
+        await add(db, owner, secret["slug"], titles[0])
+        await api.update_collection(
+            secret["slug"], CollectionUpdate(visibility="unlisted"), db, owner
+        )
+        expire_collection_state(db)
+
+        result = await api.title_collections(titles[0].id, 6, db, reader)
+
+        assert result["total"] == 2
+        assert [item["slug"] for item in result["items"]] == [
+            popular["slug"],
+            recent["slug"],
+        ]
+        assert result["items"][0]["covers"] == [
+            collection_service.public_cover_url(titles[1].cover_image)
+        ]
+        assert result["items"][1]["covers"] == [
+            collection_service.public_cover_url(titles[2].cover_image)
+        ]
+    finally:
+        await db.close()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_items_are_unique_editable_removable_and_reorder_requires_exact_set() -> None:
     engine, db, owner, _reader, _hidden, titles = await make_db()
     try:
