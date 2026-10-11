@@ -275,7 +275,7 @@ def chapter_number(item: dict, *, single: bool = False, parser: str | None = Non
     # MangaPoisk occasionally renders a run of chapter rows with an empty
     # title, while its stable `/chapter/{volume}-{chapter}` identity remains
     # intact. Use that identity only when there is no label to contradict it.
-    if not label and parser == "mangapoisk":
+    if not label and parser in {"mangapoisk", "yaoipoisk"}:
         path_identity = re.search(
             r"/chapter/(-?[0-9]+(?:[.,][0-9]+)?)-(-?[0-9]+(?:[.,][0-9]+)?)/?$",
             path,
@@ -996,6 +996,31 @@ class MwxChapterProvider:
     def chapters_from_metadata(self, metadata):
         chapters = metadata["chapters"]
         publication_now = datetime.now(timezone.utc)
+        # Some UniComics series are a small ordered set of specials rather
+        # than numbered issues (for example, a book followed by its artbook).
+        # When every row is unnumbered, the source order is the only stable
+        # identity it exposes. Mixed lists still go through the strict parser
+        # below so one malformed card cannot silently renumber normal issues.
+        if self.parser == "unicomics" and len(chapters) > 1:
+            all_unnumbered = True
+            for candidate in chapters:
+                try:
+                    chapter_number(candidate, parser=self.parser)
+                except ParserError:
+                    continue
+                all_unnumbered = False
+                break
+            if all_unnumbered:
+                return tuple(SourceChapter(
+                    source_id=normalize_public_url(candidate["link"], self.html_hosts),
+                    chapter_number=str(position),
+                    language=self.language,
+                    title=plain(candidate.get("title", "")),
+                    pages_count=1,
+                    published_at=mwx_published_at(
+                        candidate.get("published_at"), now=publication_now,
+                    ),
+                ) for position, candidate in enumerate(chapters, 1))
         items = {}
         numbers = set()
         number_urls = {}

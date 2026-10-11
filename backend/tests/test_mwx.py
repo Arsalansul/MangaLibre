@@ -266,6 +266,37 @@ def test_unicomics_single_unnumbered_special_is_chapter_one():
     assert chapters[0].chapter_number == "1"
 
 
+def test_unicomics_orders_multiple_unnumbered_specials():
+    provider = MwxChapterProvider({
+        "parser": "unicomics", "name": "UniComics", "language": "ru",
+        "html_hosts": ["unicomics.ru"], "image_hosts": ["unicomics.ru"],
+        "cover_hosts": ["unicomics.ru"], "enabled": True,
+    })
+
+    chapters = provider.chapters_from_metadata({"chapters": [
+        {
+            "link": "https://unicomics.ru/comics/online/assasin-creed",
+            "title": "Assassin's Creed",
+        },
+        {
+            "link": "https://unicomics.ru/comics/online/assasin-creed-artbook",
+            "title": "Assassin's Creed. Artbook",
+        },
+    ]})
+
+    assert [(chapter.chapter_number, chapter.title) for chapter in chapters] == [
+        ("1", "Assassin's Creed"),
+        ("2", "Assassin's Creed. Artbook"),
+    ]
+
+
+def test_yaoipoisk_blank_label_uses_stable_url_identity():
+    assert chapter_number({
+        "title": "",
+        "link": "https://yaoipoisk.net/manga/example/chapter/1-3",
+    }, parser="yaoipoisk") == ("3", "1")
+
+
 def test_mangahere_requests_pass_the_adult_gate_cookie(monkeypatch):
     captured = {}
 
