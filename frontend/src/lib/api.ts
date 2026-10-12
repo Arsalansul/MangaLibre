@@ -52,7 +52,7 @@ import type {
   FriendRelationshipState,
   FriendComparison,
   PublicLibraryPage,
-  CollectionPage, CollectionSummary, CollectionDetail, CollectionVisibility, CollectionItem, ExternalCollectionImportSummary,
+  CollectionPage, CollectionSummary, CollectionDetail, CollectionVisibility, CollectionItem, ExternalCollectionImportSummary, MangaBuffBulkImportStatus,
 } from "@/types/types";
 
 // The browser asks the origin it already has open, which is the only answer
@@ -149,6 +149,8 @@ export async function reorderCollectionItems(slug: string, titleIds: number[]): 
 export async function importRemangaCollections(): Promise<ExternalCollectionImportSummary> { const { data } = await api.post("/api/admin/collections/import/remanga"); return data; }
 export async function importMangaDexCollection(url: string): Promise<ExternalCollectionImportSummary> { const { data } = await api.post("/api/admin/collections/import/mangadex", { url }); return data; }
 export async function importMangaBuffCollection(url: string): Promise<ExternalCollectionImportSummary> { const { data } = await api.post("/api/admin/collections/import/mangabuff", { url }); return data; }
+export async function importAllMangaBuffCollections(): Promise<MangaBuffBulkImportStatus> { const { data } = await api.post("/api/admin/collections/import/mangabuff/all"); return data; }
+export async function fetchMangaBuffImportStatus(): Promise<MangaBuffBulkImportStatus> { const { data } = await api.get("/api/admin/collections/import/mangabuff/status"); return data; }
 
 export async function fetchChapterProviders(): Promise<{ active: string; providers: ChapterProviderInfo[] }> {
   const { data } = await api.get("/api/admin/chapter-providers");

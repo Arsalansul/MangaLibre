@@ -8,8 +8,8 @@ from html import unescape
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Iterable
-from urllib.parse import urljoin, urlsplit
+from typing import Awaitable, Callable, Iterable
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import httpx
 from sqlalchemy import delete, select
@@ -43,6 +43,9 @@ class ImportResult:
     missing: int
     ambiguous: int
     skipped: str | None = None
+
+
+MangaBuffProgress = Callable[[int, int, ImportResult | None], Awaitable[None] | None]
 
 
 async def ensure_mangalibre_owner(db: AsyncSession) -> User:
@@ -283,6 +286,86 @@ def _mangabuff_cards(document: str) -> list[tuple[str, str]]:
     return list(cards.items())
 
 
+def _mangabuff_collection_ids(document: str) -> list[str]:
+    ids: list[str] = []
+    seen: set[str] = set()
+    for match in re.finditer(r'href=(["\'])(.*?)\1', document, re.I | re.S):
+        parts = urlsplit(urljoin(MANGABUFF_SITE, unescape(match.group(2))))
+        if (parts.hostname or "").lower() not in {
+            "mangabuff.ru", "www.mangabuff.ru", "wss2.mangabuff.ru",
+        }:
+            continue
+        collection = MANGABUFF_COLLECTION_PATH_RE.fullmatch(parts.path)
+        if collection and collection.group(1) not in seen:
+            seen.add(collection.group(1))
+            ids.append(collection.group(1))
+    return ids
+
+
+def _mangabuff_last_page(document: str) -> int:
+    pages = [1]
+    for match in re.finditer(r'href=(["\'])(.*?)\1', document, re.I | re.S):
+        parts = urlsplit(urljoin(MANGABUFF_SITE, unescape(match.group(2))))
+        if parts.path.rstrip("/") != "/collections":
+            continue
+        value = (parse_qs(parts.query).get("page") or [""])[0]
+        if value.isdigit():
+            pages.append(int(value))
+    return max(pages)
+
+
+async def _login_mangabuff(client: httpx.AsyncClient) -> None:
+    settings = get_settings()
+    if not (settings.MANGABUFF_LOGIN and settings.MANGABUFF_PASSWORD):
+        raise ValueError("MangaBuff credentials are not configured")
+    login = await client.get(f"{MANGABUFF_SITE}/login")
+    login.raise_for_status()
+    csrf = re.search(r'<meta name="csrf-token" content="([^"]+)"', login.text)
+    if csrf is None:
+        raise ValueError("MangaBuff login page has no CSRF token")
+    auth = await client.post(
+        f"{MANGABUFF_SITE}/login",
+        data={"email": settings.MANGABUFF_LOGIN, "password": settings.MANGABUFF_PASSWORD},
+        headers={
+            "X-CSRF-TOKEN": csrf.group(1),
+            "X-Requested-With": "XMLHttpRequest",
+            "Referer": str(login.url),
+        },
+    )
+    auth.raise_for_status()
+    try:
+        accepted = auth.json().get("status") is True
+    except ValueError:
+        accepted = False
+    if not accepted:
+        raise ValueError("MangaBuff login was refused")
+
+
+async def _import_mangabuff_collection_page(
+    db: AsyncSession, collection_id: str, client: httpx.AsyncClient,
+) -> ImportResult:
+    source_url = f"{MANGABUFF_SITE}/collections/{collection_id}"
+    response = await client.get(source_url)
+    if response.is_redirect or urlsplit(str(response.url)).path == "/login":
+        raise ValueError("MangaBuff collection is unavailable")
+    response.raise_for_status()
+    name = _tag_text(response.text, "h1")
+    cards = _mangabuff_cards(response.text)
+    if not name or not cards:
+        raise ValueError("MangaBuff collection page has an unsupported format")
+    title_ids, missing, ambiguous = await _match_mangabuff_titles(db, cards)
+    if not title_ids:
+        return ImportResult("mangabuff", collection_id, name, None, 0, missing, ambiguous,
+                            "no local titles matched")
+    collection = await _replace_collection(
+        db, source_key="mangabuff", source_collection_id=collection_id,
+        source_url=source_url, name=name,
+        description=_meta_content(response.text, "description"), title_ids=title_ids,
+    )
+    return ImportResult("mangabuff", collection_id, collection.name, collection.id,
+                        min(len(title_ids), MAX_ITEMS_PER_COLLECTION), missing, ambiguous)
+
+
 async def _match_mangabuff_titles(
     db: AsyncSession, cards: list[tuple[str, str]],
 ) -> tuple[list[int], int, int]:
@@ -323,56 +406,66 @@ async def import_mangabuff_collection(
     db: AsyncSession, value: str, *, client: httpx.AsyncClient | None = None,
 ) -> ImportResult:
     collection_id = mangabuff_collection_id(value)
-    settings = get_settings()
-    if not (settings.MANGABUFF_LOGIN and settings.MANGABUFF_PASSWORD):
-        raise ValueError("MangaBuff credentials are not configured")
     own_client = client is None
     client = client or httpx.AsyncClient(
         timeout=30, follow_redirects=False,
         headers={"Accept": "text/html,application/json", "User-Agent": "MangaLibre"},
     )
     try:
-        login = await client.get(f"{MANGABUFF_SITE}/login")
-        login.raise_for_status()
-        csrf = re.search(r'<meta name="csrf-token" content="([^"]+)"', login.text)
-        if csrf is None:
-            raise ValueError("MangaBuff login page has no CSRF token")
-        auth = await client.post(
-            f"{MANGABUFF_SITE}/login",
-            data={"email": settings.MANGABUFF_LOGIN, "password": settings.MANGABUFF_PASSWORD},
-            headers={
-                "X-CSRF-TOKEN": csrf.group(1),
-                "X-Requested-With": "XMLHttpRequest",
-                "Referer": str(login.url),
-            },
-        )
-        auth.raise_for_status()
-        try:
-            accepted = auth.json().get("status") is True
-        except ValueError:
-            accepted = False
-        if not accepted:
-            raise ValueError("MangaBuff login was refused")
-        source_url = f"{MANGABUFF_SITE}/collections/{collection_id}"
-        response = await client.get(source_url)
-        if response.is_redirect or urlsplit(str(response.url)).path == "/login":
-            raise ValueError("MangaBuff collection is unavailable")
-        response.raise_for_status()
-        name = _tag_text(response.text, "h1")
-        cards = _mangabuff_cards(response.text)
-        if not name or not cards:
-            raise ValueError("MangaBuff collection page has an unsupported format")
-        title_ids, missing, ambiguous = await _match_mangabuff_titles(db, cards)
-        if not title_ids:
-            return ImportResult("mangabuff", collection_id, name, None, 0, missing, ambiguous,
-                                "no local titles matched")
-        collection = await _replace_collection(
-            db, source_key="mangabuff", source_collection_id=collection_id,
-            source_url=source_url, name=name,
-            description=_meta_content(response.text, "description"), title_ids=title_ids,
-        )
-        return ImportResult("mangabuff", collection_id, collection.name, collection.id,
-                            min(len(title_ids), MAX_ITEMS_PER_COLLECTION), missing, ambiguous)
+        await _login_mangabuff(client)
+        return await _import_mangabuff_collection_page(db, collection_id, client)
     finally:
         if own_client:
             await client.aclose()
+
+
+async def import_mangabuff_collections(
+    db: AsyncSession, *, client: httpx.AsyncClient | None = None,
+    progress: MangaBuffProgress | None = None, max_pages: int | None = None,
+) -> list[ImportResult]:
+    """Import the complete public MangaBuff collection catalogue.
+
+    The catalogue currently spans hundreds of pages. Authentication is therefore
+    deliberately shared by the whole pass, while collection failures are isolated:
+    one deleted or malformed page must not discard the thousands already imported.
+    """
+    own_client = client is None
+    client = client or httpx.AsyncClient(
+        timeout=30, follow_redirects=False,
+        headers={"Accept": "text/html,application/json", "User-Agent": "MangaLibre"},
+    )
+    results: list[ImportResult] = []
+    try:
+        await _login_mangabuff(client)
+        first = await client.get(f"{MANGABUFF_SITE}/collections")
+        first.raise_for_status()
+        total_pages = _mangabuff_last_page(first.text)
+        if max_pages is not None:
+            total_pages = min(total_pages, max_pages)
+        seen: set[str] = set()
+        for page_number in range(1, total_pages + 1):
+            response = first if page_number == 1 else await client.get(
+                f"{MANGABUFF_SITE}/collections", params={"page": page_number}
+            )
+            response.raise_for_status()
+            for collection_id in _mangabuff_collection_ids(response.text):
+                if collection_id in seen:
+                    continue
+                seen.add(collection_id)
+                try:
+                    result = await _import_mangabuff_collection_page(db, collection_id, client)
+                except Exception:
+                    await db.rollback()
+                    result = ImportResult(
+                        "mangabuff", collection_id, collection_id, None, 0, 0, 0,
+                        "collection could not be imported",
+                    )
+                results.append(result)
+                if progress is not None:
+                    update = progress(page_number, total_pages, result)
+                    if update is not None:
+                        await update
+    finally:
+        if own_client:
+            await client.aclose()
+    return results

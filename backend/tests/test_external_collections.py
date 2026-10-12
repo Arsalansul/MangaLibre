@@ -10,7 +10,8 @@ from app.models.models import (
 )
 from app.services import external_collections
 from app.services.external_collections import (
-    import_mangabuff_collection, import_mangadex_list, import_remanga_collections,
+    import_mangabuff_collection, import_mangabuff_collections,
+    import_mangadex_list, import_remanga_collections,
 )
 from app.services.title_match import normalized_name
 
@@ -181,3 +182,58 @@ def test_mangabuff_import_rejects_untrusted_urls():
         external_collections.mangabuff_collection_id(
             "https://mangabuff.ru.evil.example/collections/3242"
         )
+
+
+@pytest.mark.asyncio
+async def test_mangabuff_bulk_import_logs_in_once_and_walks_all_pages(monkeypatch):
+    engine, db, _titles = await make_db()
+    monkeypatch.setattr(
+        external_collections,
+        "get_settings",
+        lambda: SimpleNamespace(MANGABUFF_LOGIN="reader@example.test", MANGABUFF_PASSWORD="secret"),
+    )
+    requests: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append((request.method, str(request.url)))
+        if request.url.path == "/login" and request.method == "GET":
+            return httpx.Response(200, text='<meta name="csrf-token" content="csrf-test">')
+        if request.url.path == "/login" and request.method == "POST":
+            return httpx.Response(200, json={"status": True})
+        if request.url.path == "/collections":
+            page = request.url.params.get("page", "1")
+            if page == "1":
+                return httpx.Response(200, text='''
+                    <a href="/collections/10">Первая</a>
+                    <a href="https://mangabuff.ru/collections/11">Вторая</a>
+                    <a href="/collections?page=2">2</a>
+                ''')
+            assert page == "2"
+            return httpx.Response(200, text='''
+                <a href="/collections/11">Дубликат со страницы 1</a>
+                <a href="/collections/12">Третья</a>
+            ''')
+        collection_id = request.url.path.rsplit("/", 1)[-1]
+        return httpx.Response(200, text=f'''
+            <html><head><meta name="description" content="Подборка {collection_id}"></head>
+            <body><h1>Коллекция {collection_id}</h1>
+            <a href="/manga/bashnya-boga">Башня Бога</a></body></html>
+        ''')
+
+    progress: list[tuple[int, int, str]] = []
+
+    async def record(page: int, pages: int, result):
+        progress.append((page, pages, result.source_collection_id))
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)
+    try:
+        results = await import_mangabuff_collections(db, client=client, progress=record)
+    finally:
+        await client.aclose()
+
+    assert [result.source_collection_id for result in results] == ["10", "11", "12"]
+    assert progress == [(1, 2, "10"), (1, 2, "11"), (2, 2, "12")]
+    assert sum(path.endswith("/login") for _method, path in requests) == 2
+    assert await db.scalar(select(func.count(Collection.id))) == 3
+    await db.close()
+    await engine.dispose()
