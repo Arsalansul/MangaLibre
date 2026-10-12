@@ -105,9 +105,6 @@ export function Header() {
             <Link href="/catalog" className="nav-link">
               {t("catalog")}
             </Link>
-            <Link href="/catalog?sort=rating" className="nav-link">
-              {t("popular")}
-            </Link>
             <Link href="/library" className="nav-link">
               {t("library")}
             </Link>
@@ -287,10 +284,6 @@ export function Header() {
         <div id="mobile-navigation" className="mobile-navigation lg:hidden">
           <nav aria-label={t("mobileNavigation")}>
             <Link href="/catalog" onClick={() => setMobileOpen(false)}>{t("catalog")}</Link>
-            {/* Same three entries as the lg nav above, in the same order --
-                this one was missing, so the phone had no route to the
-                ranking at all. */}
-            <Link href="/catalog?sort=rating" onClick={() => setMobileOpen(false)}>{t("popular")}</Link>
             <Link href="/library" onClick={() => setMobileOpen(false)}><BookOpen className="h-4 w-4" />{t("library")}</Link>
             <Link href="/collections" onClick={() => setMobileOpen(false)}>{localize(locale, "Коллекции", "Collections")}</Link>
             {isAuthenticated && <Link href="/friends" onClick={() => setMobileOpen(false)} aria-label={friendsLabel}><UserRoundCheck className="h-4 w-4" />{localize(locale, "Друзья", "Friends")}{incomingRequests > 0 && <span className="friend-request-count" aria-hidden="true">{requestCount}</span>}</Link>}
