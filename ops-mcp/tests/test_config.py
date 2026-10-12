@@ -1,0 +1,28 @@
+import pytest
+
+from mangalibre_ops_mcp.config import Settings
+
+
+def test_accepts_ssh_alias_and_https_url():
+    settings = Settings(
+        ssh_host="mangalibre-prod",
+        health_url="https://mangalibre.ru/api/health",
+    )
+    assert settings.allow_deploy is False
+
+
+@pytest.mark.parametrize("host", ["user@host", "host;id", "host name", ""])
+def test_rejects_non_alias_ssh_targets(host):
+    with pytest.raises(ValueError):
+        Settings(ssh_host=host)
+
+
+@pytest.mark.parametrize("path", ["/", "opt/app", "/opt/../root", "/opt/app;id"])
+def test_rejects_unsafe_remote_paths(path):
+    with pytest.raises(ValueError):
+        Settings(ssh_host="prod", remote_dir=path)
+
+
+def test_rejects_non_https_health_url():
+    with pytest.raises(ValueError):
+        Settings(ssh_host="prod", health_url="http://mangalibre.ru/api/health")

@@ -1,0 +1,33 @@
+import asyncio
+
+from mangalibre_ops_mcp.config import Settings
+from mangalibre_ops_mcp.runner import SshRunner
+
+
+class FakeProcess:
+    returncode = 0
+
+    async def communicate(self, payload):
+        assert payload == b"echo ok"
+        return b"x" * 1100, b""
+
+
+def test_runner_uses_argument_list_and_truncates(monkeypatch):
+    captured = {}
+
+    async def fake_exec(*args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        return FakeProcess()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    settings = Settings(
+        ssh_host="prod",
+        health_url="https://mangalibre.ru/api/health",
+        max_output_chars=1000,
+    )
+    result = asyncio.run(SshRunner(settings).run("echo ok"))
+    assert captured["args"][-2:] == ("prod", "bash -se")
+    assert captured["kwargs"].get("shell") is None
+    assert result.truncated is True
+    assert result.stdout.endswith("...[truncated]")
