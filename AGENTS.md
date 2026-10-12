@@ -49,3 +49,8 @@ Choose checks proportional to the changed area:
 - Use `$webmanga-commit` when preparing a commit or commit message.
 - Use `$webmanga-docker-ops` for Docker, deployment, production diagnostics, backups, or rollback preparation.
 - Use `$webmanga-github-app` for GitHub App authentication, parser-failure issue reporting, permissions, or future MCP access to GitHub.
+- Use `$webmanga-design` for frontend design, redesign, visual polish, responsive layout, or UX changes.
+- Use `$webmanga-architecture` for cross-cutting design, service boundaries, data-model evolution, integrations, or substantial refactors.
+- Use `$webmanga-source-ops` for parser failures, provider diagnostics, source mappings, chapter/page retrieval, or source-specific fixes.
+- Use `$webmanga-data-repair` for scoped SQL repairs, production-data correction plans, backfills outside startup schema evolution, or verification of a repair.
+- Use `$webmanga-product-research` when comparing manga products or external services to shape a MangaLibre feature or product decision.

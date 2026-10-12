@@ -7,8 +7,11 @@ description: Implement, debug, or verify MangaLibre backend, frontend, source-pr
 
 Inspect the relevant route, service, model, schema, and tests before editing. Keep HTTP concerns in `backend/app/api`, application and provider behavior in `backend/app/services`, persistence in `backend/app/models`, and external contracts in `backend/app/schemas`.
 
+Route specialized work before editing: use `$webmanga-design` for material UI or UX decisions, `$webmanga-architecture` when a durable boundary changes, `$webmanga-source-ops` for provider/parser diagnosis, and `$webmanga-data-repair` for corrective SQL or production-data plans. A task may use this skill for implementation after the specialized constraints are established.
+
 ## Source and chapter work
 
+- For diagnosis or repair of a particular source, load `$webmanga-source-ops` rather than treating the upstream as a generic HTTP integration.
 - Implement source-specific behavior in its chapter-provider adapter.
 - Convert upstream data into the neutral source models before synchronization.
 - Do not leak an upstream JSON shape into shared synchronization or API responses.

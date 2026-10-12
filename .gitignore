@@ -90,6 +90,16 @@ migration/**/*.gz
 !.agents/skills/webmanga-docker-ops/SKILL.md
 !.agents/skills/webmanga-github-app/
 !.agents/skills/webmanga-github-app/SKILL.md
+!.agents/skills/webmanga-design/
+!.agents/skills/webmanga-design/SKILL.md
+!.agents/skills/webmanga-architecture/
+!.agents/skills/webmanga-architecture/SKILL.md
+!.agents/skills/webmanga-source-ops/
+!.agents/skills/webmanga-source-ops/SKILL.md
+!.agents/skills/webmanga-data-repair/
+!.agents/skills/webmanga-data-repair/SKILL.md
+!.agents/skills/webmanga-product-research/
+!.agents/skills/webmanga-product-research/SKILL.md
 .claude
 .impeccable
 
