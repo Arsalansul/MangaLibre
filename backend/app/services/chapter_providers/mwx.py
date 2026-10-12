@@ -334,6 +334,19 @@ def chapter_number(item: dict, *, single: bool = False, parser: str | None = Non
             return format(Decimal(path_identity.group(1).replace(",", ".")).normalize(), "f"), None
         if re.search(r"/prologue/?$", path, re.I):
             return "0", None
+    # UniComics appends a letter to supplemental issues which share the
+    # preceding issue's integer (for example `#6A` and an URL ending in
+    # `-6a`).  The generic `#6` matcher used to discard that suffix, making
+    # both rows chapter 6 and parking the whole title as ambiguous.  Encode
+    # A/B/... as decimal supplements so the catalogue keeps them distinct and
+    # orders them immediately after the base issue.
+    if parser == "unicomics":
+        lettered_issue = re.search(
+            r"#\s*([0-9]+)\s*([a-z])\b", label, re.I,
+        ) or re.search(r"-([0-9]+)([a-z])/?$", path, re.I)
+        if lettered_issue:
+            suffix = ord(lettered_issue.group(2).casefold()) - ord("a") + 1
+            return f"{lettered_issue.group(1)}.{suffix}", None
     # /c180.2/ is authoritative even if its subtitle mentions "Betsubara #7".
     match = re.search(r"/c" + number_pattern + r"(?:/|$)", path)
     if not match:
