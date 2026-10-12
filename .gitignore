@@ -79,7 +79,17 @@ migration/**/*.gz
 .pytest_cache/
 
 # Agents
-.agents
+.agents/*
+!.agents/skills/
+.agents/skills/*
+!.agents/skills/webmanga-development/
+!.agents/skills/webmanga-development/SKILL.md
+!.agents/skills/webmanga-commit/
+!.agents/skills/webmanga-commit/SKILL.md
+!.agents/skills/webmanga-docker-ops/
+!.agents/skills/webmanga-docker-ops/SKILL.md
+!.agents/skills/webmanga-github-app/
+!.agents/skills/webmanga-github-app/SKILL.md
 .claude
 .impeccable
 
