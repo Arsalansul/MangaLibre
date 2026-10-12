@@ -11,6 +11,13 @@ export interface CollectionItem { id: number; position: number; note?: string | 
 export interface CollectionDetail extends CollectionSummary { items: CollectionItem[] }
 export interface CollectionPage { items: CollectionSummary[]; total: number; page: number; page_size?: number; limit?: number }
 export interface ExternalCollectionImportSummary { collections: number; titles: number; missing: number; ambiguous: number; skipped: number }
+export interface MangaBuffBulkImportStatus extends ExternalCollectionImportSummary {
+  state: "idle" | "running" | "complete" | "failed";
+  page: number;
+  pages: number;
+  processed: number;
+  error: string | null;
+}
 
 export interface Title {
   id: number;

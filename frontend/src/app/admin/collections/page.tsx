@@ -5,8 +5,8 @@ import { useRouter } from "next/navigation";
 
 import { Header } from "@/components/header";
 import { useAuth } from "@/lib/auth";
-import { fetchMe, importMangaBuffCollection, importMangaDexCollection, importRemangaCollections } from "@/lib/api";
-import type { ExternalCollectionImportSummary } from "@/types/types";
+import { fetchMangaBuffImportStatus, fetchMe, importAllMangaBuffCollections, importMangaBuffCollection, importMangaDexCollection, importRemangaCollections } from "@/lib/api";
+import type { ExternalCollectionImportSummary, MangaBuffBulkImportStatus } from "@/types/types";
 import styles from "./page.module.css";
 
 function Result({ value }: { value: ExternalCollectionImportSummary }) {
@@ -25,7 +25,8 @@ export default function CollectionImportsAdminPage() {
   const [authReady, setAuthReady] = useState(false);
   const [mangaDexUrl, setMangaDexUrl] = useState("");
   const [mangaBuffUrl, setMangaBuffUrl] = useState("");
-  const [busy, setBusy] = useState<"remanga" | "mangadex" | "mangabuff" | null>(null);
+  const [busy, setBusy] = useState<"remanga" | "mangadex" | "mangabuff" | "mangabuff-all" | null>(null);
+  const [bulkStatus, setBulkStatus] = useState<MangaBuffBulkImportStatus | null>(null);
   const [message, setMessage] = useState("");
   const [result, setResult] = useState<ExternalCollectionImportSummary | null>(null);
 
@@ -38,6 +39,23 @@ export default function CollectionImportsAdminPage() {
     if (!isAuthenticated || user) return;
     void fetchMe().then(setUser).catch(() => setMessage("Не удалось подтвердить доступ администратора."));
   }, [isAuthenticated, setUser, user]);
+  useEffect(() => {
+    if (!user?.is_admin) return;
+    let stopped = false;
+    const poll = async () => {
+      try {
+        const next = await fetchMangaBuffImportStatus();
+        if (stopped) return;
+        setBulkStatus(next);
+        setBusy((current) => next.state === "running"
+          ? "mangabuff-all"
+          : current === "mangabuff-all" ? null : current);
+      } catch { /* Status is auxiliary; the next manual action still reports errors. */ }
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), 3000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [user?.is_admin]);
 
   const run = async (source: "remanga" | "mangadex" | "mangabuff") => {
     if (source === "mangadex" && !mangaDexUrl.trim()) {
@@ -64,6 +82,18 @@ export default function CollectionImportsAdminPage() {
     }
   };
 
+  const runAllMangaBuff = async () => {
+    setBusy("mangabuff-all"); setMessage(""); setResult(null);
+    try {
+      const started = await importAllMangaBuffCollections();
+      setBulkStatus(started);
+      setMessage("Массовый импорт MangaBuff запущен в фоне. Эту страницу можно закрыть.");
+    } catch (error: any) {
+      setBusy(null);
+      setMessage(error?.response?.data?.detail || "Импорт не выполнен.");
+    }
+  };
+
   return <div className="min-h-screen">
     <Header />
     <main className={styles.page}>
@@ -77,9 +107,17 @@ export default function CollectionImportsAdminPage() {
         <button className="btn btn-primary" disabled={busy !== null} onClick={() => void run("mangadex")}>{busy === "mangadex" ? "Обновляем…" : "Импортировать MangaDex"}</button>
       </section>
       <section className={styles.card}>
-        <div><h2>MangaBuff</h2><p>Добавить или обновить одну подборку через настроенный аккаунт MangaBuff.</p><input value={mangaBuffUrl} onChange={(event) => setMangaBuffUrl(event.target.value)} placeholder="https://mangabuff.ru/collections/…" aria-label="URL подборки MangaBuff" /></div>
-        <button className="btn btn-primary" disabled={busy !== null} onClick={() => void run("mangabuff")}>{busy === "mangabuff" ? "Обновляем…" : "Импортировать MangaBuff"}</button>
+        <div><h2>MangaBuff</h2><p>Добавить одну подборку по адресу или запустить фоновый обход всего публичного каталога. Повторный запуск обновляет коллекции без дублей.</p><input value={mangaBuffUrl} onChange={(event) => setMangaBuffUrl(event.target.value)} placeholder="https://mangabuff.ru/collections/…" aria-label="URL подборки MangaBuff" /></div>
+        <div className={styles.actions}>
+          <button className="btn" disabled={busy !== null} onClick={() => void runAllMangaBuff()}>{busy === "mangabuff-all" ? "Импортируем всё…" : "Импортировать все"}</button>
+          <button className="btn btn-primary" disabled={busy !== null} onClick={() => void run("mangabuff")}>{busy === "mangabuff" ? "Обновляем…" : "Импортировать по URL"}</button>
+        </div>
       </section>
+      {bulkStatus && bulkStatus.state !== "idle" && <section className={styles.progress} aria-live="polite">
+        <strong>{bulkStatus.state === "running" ? "Идёт импорт MangaBuff" : bulkStatus.state === "complete" ? "Импорт MangaBuff завершён" : "Импорт MangaBuff остановлен"}</strong>
+        <span>Страница {bulkStatus.page || "—"} из {bulkStatus.pages || "—"}; обработано {bulkStatus.processed} коллекций.</span>
+        {bulkStatus.error && <span>{bulkStatus.error}</span>}
+      </section>}
       {message && <p className={styles.message} role="status">{message}</p>}
       {result && <Result value={result} />}
     </main>
