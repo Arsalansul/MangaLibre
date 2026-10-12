@@ -9,6 +9,7 @@ from app.services.chapter_providers.base import (
     SourceChapter,
     SourceTitleCandidate,
     TitleSearchProvider,
+    is_mwx_provider,
 )
 from app.services.chapter_providers.local import LocalChapterProvider
 from app.services.chapter_providers.mwx import MwxSearchProvider, build_mwx_providers
@@ -19,6 +20,7 @@ from app.services.chapter_providers.nyora import (
     NyoraSourceSpec,
     build_nyora_providers,
 )
+from app.services.chapter_providers.remanga import ReMangaChapterProvider
 from app.services.chapter_providers.registry import ChapterProviderRegistry
 
 
@@ -28,7 +30,7 @@ chapter_provider_registry.register(MangaDexChapterProvider())
 # Always registered, credentials or not: without it every already uploaded
 # chapter would quietly stop being served (see registered_capabilities).
 chapter_provider_registry.register(LocalChapterProvider())
-_mwx_providers = build_mwx_providers()
+_mwx_providers = (*build_mwx_providers(), ReMangaChapterProvider())
 for mwx_provider in _mwx_providers:
     chapter_provider_registry.register(mwx_provider)
 mwx_search_provider = MwxSearchProvider(_mwx_providers)
@@ -60,6 +62,8 @@ __all__ = [
     "SourceChapter",
     "SourceTitleCandidate",
     "TitleSearchProvider",
+    "ReMangaChapterProvider",
+    "is_mwx_provider",
     "MwxSearchProvider",
     "mwx_search_provider",
     "build_nyora_providers",

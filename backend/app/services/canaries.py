@@ -61,6 +61,7 @@ COMPLAINTS = {
     "source_chapter_sweep": ("sources_dropped", "was dropped after repeated failures"),
     "source_chapter_sweep_mangabuff": ("sources_dropped", "was dropped after repeated failures"),
     "source_chapter_sweep_mangapoisk": ("sources_dropped", "was dropped after repeated failures"),
+    "source_chapter_sweep_remanga": ("sources_dropped", "was dropped after repeated failures"),
     "source_chapter_sweep_other": ("sources_dropped", "was dropped after repeated failures"),
     "source_chapter_sweep_mangadex": ("sources_dropped", "was dropped after repeated failures"),
 }

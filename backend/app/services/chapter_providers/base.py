@@ -205,6 +205,16 @@ class ChapterProvider(Protocol):
     async def close(self) -> None: ...
 
 
+def is_mwx_provider(provider: object) -> bool:
+    """Whether a registered provider belongs to the MWX source family.
+
+    Most MWX sources use the legacy JSON engine, while API-backed sources can
+    implement the same storage and proxy contract directly. The source key is
+    the stable boundary shared by mappings, releases, routes and jobs.
+    """
+    return str(getattr(provider, "key", "")).startswith("mwx-")
+
+
 @dataclass(frozen=True, slots=True)
 class CatalogMetadata:
     """One title as the catalogue candidate queue needs to see it.

@@ -53,8 +53,8 @@ from app.services import canaries, canary_store, telegram
 
 logger = logging.getLogger(__name__)
 
-# The passes that leave a row behind. Chapter sweeping has four independent
-# rows so one slow source group cannot hide the health of the other three.
+# The passes that leave a row behind. Chapter sweeping has five independent
+# rows so one slow source group cannot hide the health of the other four.
 #
 # `process_memory_check` is deliberately absent. Its comparison lives in
 # process memory because a restart destroys the thing it measures, so it writes
@@ -71,6 +71,7 @@ WATCHED_PASSES = (
     "name_key_drain",
     "source_chapter_sweep_mangabuff",
     "source_chapter_sweep_mangapoisk",
+    "source_chapter_sweep_remanga",
     "source_chapter_sweep_other",
     "source_chapter_sweep_mangadex",
     "orphaned_release_check",

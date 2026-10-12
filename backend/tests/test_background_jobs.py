@@ -82,6 +82,7 @@ def test_every_recurring_pass_is_registered():
         "name_key_drain",
         "source_chapter_sweep_mangabuff",
         "source_chapter_sweep_mangapoisk",
+        "source_chapter_sweep_remanga",
         "source_chapter_sweep_other",
         "source_chapter_sweep_mangadex",
         "orphaned_release_check",
@@ -103,7 +104,8 @@ def test_each_pass_repeats_at_its_own_interval():
     assert jobs["name_key_drain"]["minutes"] == main.NAME_KEY_DRAIN_INTERVAL_MINUTES
     for job_id in (
         "source_chapter_sweep_mangabuff", "source_chapter_sweep_mangapoisk",
-        "source_chapter_sweep_other", "source_chapter_sweep_mangadex",
+        "source_chapter_sweep_remanga", "source_chapter_sweep_other",
+        "source_chapter_sweep_mangadex",
     ):
         assert jobs[job_id]["minutes"] == main.SWEEP_INTERVAL_MINUTES
     assert (jobs["orphaned_release_check"]["minutes"]
@@ -122,6 +124,7 @@ def test_each_pass_calls_the_job_it_is_named_after():
     assert jobs["name_key_drain"]["func"] is main.drain_name_keys_job
     assert jobs["source_chapter_sweep_mangabuff"]["func"] is main.sweep_mangabuff_chapters_job
     assert jobs["source_chapter_sweep_mangapoisk"]["func"] is main.sweep_mangapoisk_chapters_job
+    assert jobs["source_chapter_sweep_remanga"]["func"] is main.sweep_remanga_chapters_job
     assert jobs["source_chapter_sweep_other"]["func"] is main.sweep_other_source_chapters_job
     assert jobs["source_chapter_sweep_mangadex"]["func"] is main.sweep_mangadex_chapters_job
     assert (jobs["orphaned_release_check"]["func"]
@@ -150,7 +153,8 @@ def test_the_sweep_groups_are_five_minutes_apart_and_off_the_feed():
     feed = jobs["source_feed_sync"]["next_run_time"]
     sweeps = [jobs[job_id]["next_run_time"] for job_id in (
         "source_chapter_sweep_mangabuff", "source_chapter_sweep_mangapoisk",
-        "source_chapter_sweep_other", "source_chapter_sweep_mangadex",
+        "source_chapter_sweep_remanga", "source_chapter_sweep_other",
+        "source_chapter_sweep_mangadex",
     )]
     assert all(later - earlier == timedelta(minutes=5)
                for earlier, later in zip(sweeps, sweeps[1:]))
@@ -178,6 +182,7 @@ def test_the_first_runs_are_measured_from_one_instant():
     for job_id, first_run in (
         ("source_chapter_sweep_mangabuff", main.SWEEP_MANGABUFF_FIRST_RUN_MINUTES),
         ("source_chapter_sweep_mangapoisk", main.SWEEP_MANGAPOISK_FIRST_RUN_MINUTES),
+        ("source_chapter_sweep_remanga", main.SWEEP_REMANGA_FIRST_RUN_MINUTES),
         ("source_chapter_sweep_other", main.SWEEP_OTHER_FIRST_RUN_MINUTES),
         ("source_chapter_sweep_mangadex", main.SWEEP_MANGADEX_FIRST_RUN_MINUTES),
     ):

@@ -7,14 +7,21 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.models.models import SourceTitleMapping, Title, TitleGenre, is_local_title
-from app.services.chapter_providers import chapter_provider_registry
-from app.services.chapter_providers.mwx import MwxChapterProvider, plain
+from app.services.chapter_providers import (
+    chapter_provider_registry,
+    is_mwx_provider as belongs_to_mwx,
+)
+from app.services.chapter_providers.base import CatalogMetadataProvider
+from app.services.chapter_providers.mwx import plain
 from app.services.authors import author_names, link_authors
 from app.services.genres import normalize_genre_name, resolve_genre_id
 
 
 def is_mwx_provider(provider) -> bool:
-    return isinstance(provider, MwxChapterProvider)
+    return (
+        belongs_to_mwx(provider)
+        and isinstance(provider, CatalogMetadataProvider)
+    )
 
 
 def cover_proxy_url(title_id: int) -> str:
@@ -151,8 +158,9 @@ async def refresh_mwx_metadata(db) -> dict:
             report["skipped_external"] += 1
             continue
         try:
-            metadata = await provider.get_metadata(mapping.source_title_id, include_chapters=False)
-            snapshot = metadata_snapshot(provider, metadata)
+            snapshot = (await provider.catalog_metadata(
+                mapping.source_title_id
+            )).snapshot
             apply_snapshot(mapping.title, mapping.metadata_snapshot, snapshot)
             existing_genre_ids = {genre.id for genre in mapping.title.genres}
             for name in snapshot["genres"]:

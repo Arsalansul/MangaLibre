@@ -10,8 +10,7 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.database.session import async_session
 from app.models.models import SourceTitleMapping
-from app.services.chapter_providers import chapter_provider_registry
-from app.services.chapter_providers.mwx import MwxChapterProvider
+from app.services.chapter_providers import chapter_provider_registry, is_mwx_provider
 from app.services.image_proxy import ImagePolicy, image_budget, image_response
 from app.services.mwx_transport import MAX_IMAGE_BYTES, normalize_public_url
 
@@ -78,7 +77,7 @@ async def mwx_image(token: str):
         data = jwt.decode(token, get_settings().SECRET_KEY, algorithms=["HS256"], audience="mwx-image",
                           options={"require_exp": True, "require_aud": True})
         provider = chapter_provider_registry.get(data["source"])
-        if not isinstance(provider, MwxChapterProvider):
+        if not is_mwx_provider(provider):
             raise ValueError("Not an enabled MWX provider")
         url, chapter = data["url"], data["chapter"]
         if not isinstance(url, str) or not isinstance(chapter, str):
@@ -97,13 +96,13 @@ async def mwx_image(token: str):
     return image_response(content, media_type, _IMAGE_POLICY)
 
 
-def _registered_mwx(source_key: str) -> MwxChapterProvider | None:
+def _registered_mwx(source_key: str):
     """The provider behind a stored mapping, or None if it is no longer built."""
     try:
         provider = chapter_provider_registry.get(source_key)
     except LookupError:
         return None
-    return provider if isinstance(provider, MwxChapterProvider) else None
+    return provider if is_mwx_provider(provider) else None
 
 
 @router.get("/covers/{title_id}")
@@ -140,7 +139,7 @@ async def mwx_cover(title_id: int):
         raise HTTPException(404, "Cover is unavailable")
     try:
         provider = chapter_provider_registry.get(mapping.source_key)
-        if not isinstance(provider, MwxChapterProvider):
+        if not is_mwx_provider(provider):
             raise ValueError("Not an enabled MWX provider")
         cover_url = normalize_public_url(mapping.metadata_snapshot["cover_image"],
                                          provider.cover_hosts)
