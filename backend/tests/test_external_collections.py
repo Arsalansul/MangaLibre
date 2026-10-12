@@ -1,6 +1,7 @@
 import httpx
 import pytest
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
@@ -185,6 +186,29 @@ def test_mangabuff_import_rejects_untrusted_urls():
 
 
 @pytest.mark.asyncio
+async def test_mangabuff_get_waits_and_retries_after_rate_limit(monkeypatch):
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(429, headers={"Retry-After": "2"})
+        return httpx.Response(200, text="ok")
+
+    sleep = AsyncMock()
+    monkeypatch.setattr(external_collections.asyncio, "sleep", sleep)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        response = await external_collections._mangabuff_get(
+            client, "https://mangabuff.ru/collections?page=2", request_interval=1.5,
+        )
+
+    assert response.text == "ok"
+    assert attempts == 2
+    assert [call.args[0] for call in sleep.await_args_list] == [1.5, 60.0, 1.5]
+
+
+@pytest.mark.asyncio
 async def test_mangabuff_bulk_import_logs_in_once_and_walks_all_pages(monkeypatch):
     engine, db, _titles = await make_db()
     monkeypatch.setattr(
@@ -227,7 +251,9 @@ async def test_mangabuff_bulk_import_logs_in_once_and_walks_all_pages(monkeypatc
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)
     try:
-        results = await import_mangabuff_collections(db, client=client, progress=record)
+        results = await import_mangabuff_collections(
+            db, client=client, progress=record, request_interval=0,
+        )
     finally:
         await client.aclose()
 
