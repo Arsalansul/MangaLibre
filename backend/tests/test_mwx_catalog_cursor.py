@@ -19,6 +19,17 @@ class FakeRegistry:
         return self.provider
 
 
+class TwoSourceRegistry:
+    def __init__(self, providers):
+        self.providers = providers
+
+    def keys(self):
+        return tuple(self.providers)
+
+    def get(self, key):
+        return self.providers[key]
+
+
 class EmptyProvider:
     async def get_catalog(self, **kwargs):
         raise EmptyCatalogPage("empty")
@@ -93,4 +104,23 @@ async def test_empty_first_page_remains_a_parser_failure(monkeypatch):
     assert cursor.next_page == 1
     assert cursor.empty_attempts == 0
     assert cursor.exhausted is False
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_discovery_can_be_limited_to_one_source(monkeypatch):
+    engine, sessions = await factory()
+    providers = {"mwx-test": CatalogProvider(), "mwx-other": CatalogProvider()}
+    monkeypatch.setattr(mwx_catalog, "chapter_provider_registry", TwoSourceRegistry(providers))
+    monkeypatch.setattr(mwx_catalog, "is_mwx", lambda provider: True)
+    async with sessions() as db:
+        report = await mwx_catalog.discover_mwx_catalog(
+            db, source_keys={"mwx-test"},
+        )
+        test_cursor = await db.get(MwxCatalogCursor, "mwx-test")
+        other_cursor = await db.get(MwxCatalogCursor, "mwx-other")
+
+    assert report["discovered"] == 1
+    assert test_cursor is not None
+    assert other_cursor is None
     await engine.dispose()

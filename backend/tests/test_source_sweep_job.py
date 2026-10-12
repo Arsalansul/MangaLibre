@@ -1,4 +1,4 @@
-"""The four scheduled passes over titles that feeds do not cover."""
+"""The five scheduled passes over titles that feeds do not cover."""
 
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -38,6 +38,7 @@ async def _run(job, sweep, *, available, lock=_held_lock):
 @pytest.mark.parametrize(("job_name", "expected_keys", "expected_budget"), (
     ("sweep_mangabuff_chapters_job", ["mwx-mangabuff"], 30),
     ("sweep_mangapoisk_chapters_job", ["mwx-mangapoisk"], 30),
+    ("sweep_remanga_chapters_job", ["mwx-remanga"], 20),
     ("sweep_other_source_chapters_job", ["mwx-mangahere", "nyora-mangafreak"], 2),
     ("sweep_mangadex_chapters_job", ["mangadex"], 20),
 ))
@@ -49,7 +50,7 @@ async def test_each_tick_owns_only_its_source_group(
     })
     available = [
         "mangadex", "mwx-mangabuff", "mwx-mangapoisk",
-        "mwx-mangahere", "nyora-mangafreak",
+        "mwx-remanga", "mwx-mangahere", "nyora-mangafreak",
     ]
 
     await _run(getattr(main, job_name), sweep, available=available)
@@ -99,6 +100,7 @@ def test_each_group_fits_before_the_next_one_starts():
     budgets = (
         main.SWEEP_MANGABUFF_BUDGET,
         main.SWEEP_MANGAPOISK_BUDGET,
+        main.SWEEP_REMANGA_BUDGET,
         other_source_count * main.SWEEP_BUDGET_PER_SOURCE,
         main.SWEEP_MANGADEX_BUDGET,
     )
@@ -106,12 +108,14 @@ def test_each_group_fits_before_the_next_one_starts():
     assert main.SWEEP_JOB_TIMEOUT_SECONDS < 5 * 60
 
 
-def test_the_four_groups_are_spaced_five_minutes_apart():
+def test_the_five_groups_are_spaced_five_minutes_apart():
     starts = (
         main.SWEEP_MANGABUFF_FIRST_RUN_MINUTES,
         main.SWEEP_MANGAPOISK_FIRST_RUN_MINUTES,
+        main.SWEEP_REMANGA_FIRST_RUN_MINUTES,
         main.SWEEP_OTHER_FIRST_RUN_MINUTES,
         main.SWEEP_MANGADEX_FIRST_RUN_MINUTES,
     )
     assert all(later - earlier == 5 for earlier, later in zip(starts, starts[1:]))
-    assert main.SWEEP_INTERVAL_MINUTES == main.SOURCE_FEED_INTERVAL_MINUTES
+    assert main.SWEEP_INTERVAL_MINUTES == 30
+    assert main.SOURCE_FEED_INTERVAL_MINUTES == 20

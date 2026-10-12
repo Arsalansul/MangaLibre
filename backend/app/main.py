@@ -59,7 +59,7 @@ SOURCE_FEED_JOB_TIMEOUT_SECONDS = 10 * 60
 # The sweep: what the feed cannot reach. Only MangaDex and nyora publish an
 # updates page at all, so for every MWX source this is the whole of their
 # background chapter refresh.
-SWEEP_INTERVAL_MINUTES = 20
+SWEEP_INTERVAL_MINUTES = 30
 # Deliberately uneven, because the catalogue is. Of the mappings on sources
 # that matter to a reader, 88% sit on MangaDex or nyora and are already served
 # by the feed; the two that matter and have no feed are mangabuff (5205
@@ -77,14 +77,18 @@ SWEEP_INTERVAL_MINUTES = 20
 SWEEP_BUDGET_PER_SOURCE = 2
 SWEEP_MANGABUFF_BUDGET = 30
 SWEEP_MANGAPOISK_BUDGET = 30
+SWEEP_REMANGA_BUDGET = 20
 SWEEP_MANGADEX_BUDGET = 20
+# ReManga exposes a cheap latest-releases feed for fresh chapters. The sweep is
+# the slower safety net for old mappings: a live refresh currently takes about
+# 1.5 seconds, so twenty titles add roughly half a minute to the mixed group.
 # MangaBuff starts returning 429 after a burst of roughly twenty title
 # refreshes. One title can require both its page and lazy chapter endpoint, so
 # pace title starts rather than individual HTTP calls. Thirty titles still fit
 # comfortably inside the four-minute group deadline.
 SWEEP_MANGABUFF_MIN_SOURCE_INTERVAL_SECONDS = 3
 SWEEP_DEDICATED_SOURCE_KEYS = frozenset({
-    "mwx-mangabuff", "mwx-mangapoisk", "mangadex",
+    "mwx-mangabuff", "mwx-mangapoisk", "mwx-remanga", "mangadex",
 })
 # How stale an answer has to be before it is worth asking again. Also what
 # keeps the sweep off a title the feed refreshed minutes ago: both wind the
@@ -98,17 +102,18 @@ SWEEP_MIN_AGE = timedelta(hours=24)
 # mean the column said whichever pass wrote last.
 SWEEP_RETRY_AFTER = timedelta(days=7)
 SWEEP_JOB_TIMEOUT_SECONDS = 4 * 60
-# The feed is the first chapter pass. The four sweep groups below stay away
+# The feed is the first chapter pass. The five sweep groups below stay away
 # from its minute and from each other, so their source reads do not form one
-# burst after every twenty quiet minutes.
+# burst after every scheduler cycle.
 SOURCE_FEED_FIRST_RUN_MINUTES = 2
-# Four smaller passes instead of one 98-title burst. Five minutes between them
+# Five smaller passes instead of one large burst. Five minutes between them
 # is long enough for each measured group and the four-minute deadline prevents
 # an awkward source from overlapping the next group by construction.
 SWEEP_MANGABUFF_FIRST_RUN_MINUTES = 10
 SWEEP_MANGAPOISK_FIRST_RUN_MINUTES = 15
-SWEEP_OTHER_FIRST_RUN_MINUTES = 20
-SWEEP_MANGADEX_FIRST_RUN_MINUTES = 25
+SWEEP_REMANGA_FIRST_RUN_MINUTES = 20
+SWEEP_OTHER_FIRST_RUN_MINUTES = 25
+SWEEP_MANGADEX_FIRST_RUN_MINUTES = 30
 
 # Keeping `title_name_keys` level with the name columns. A trigger notes every
 # title whose names were written and this answers for the notes; until now the
@@ -192,8 +197,8 @@ RATING_SEED_FIRST_RUN_MINUTES = 9
 # Watching for chapters that retired and were not replaced.
 #
 # Fifteen minutes rather than the five this was first drawn at. The feed and
-# the sweep -- the only two passes that move this number -- run every twenty,
-# so at five minutes three of every four readings would be a copy of the one
+# the sweep -- the only two passes that move this number -- run every twenty
+# and thirty minutes, so most five-minute readings would be a copy of the one
 # before it, and sampling faster than the thing you are measuring buys nothing
 # but load on the database readers are using.
 #
@@ -410,6 +415,14 @@ async def sweep_other_source_chapters_job() -> None:
         job_id="source_chapter_sweep_other",
         source_keys=None,
         budget_per_source=SWEEP_BUDGET_PER_SOURCE,
+    )
+
+
+async def sweep_remanga_chapters_job() -> None:
+    await _sweep_source_group(
+        job_id="source_chapter_sweep_remanga",
+        source_keys=frozenset({"mwx-remanga"}),
+        budget_per_source=SWEEP_REMANGA_BUDGET,
     )
 
 
@@ -759,7 +772,7 @@ def register_background_jobs(scheduler, *, now=None) -> None:
     first runs were asserted by nobody.
 
     `now` is an argument for the same reason. The first runs are staggered
-    relative to a single instant -- the feed at +2 minutes, then four sweep
+    relative to a single instant -- the feed at +2 minutes, then five sweep
     groups five minutes apart -- and a test that has to guess what
     `datetime.now` returned between seven calls cannot check the stagger, which
     is the only part of this that is a decision rather than a number.
@@ -798,6 +811,8 @@ def register_background_jobs(scheduler, *, now=None) -> None:
          SWEEP_MANGABUFF_FIRST_RUN_MINUTES),
         (sweep_mangapoisk_chapters_job, "source_chapter_sweep_mangapoisk",
          SWEEP_MANGAPOISK_FIRST_RUN_MINUTES),
+        (sweep_remanga_chapters_job, "source_chapter_sweep_remanga",
+         SWEEP_REMANGA_FIRST_RUN_MINUTES),
         (sweep_other_source_chapters_job, "source_chapter_sweep_other",
          SWEEP_OTHER_FIRST_RUN_MINUTES),
         (sweep_mangadex_chapters_job, "source_chapter_sweep_mangadex",

@@ -9,9 +9,9 @@ from sqlalchemy.orm import selectinload
 
 from app.models.models import MwxCatalogCandidate, MwxCatalogCursor, SourceTitleMapping, Title, TitleGenre
 from app.services.authors import link_authors
-from app.services.chapter_providers import chapter_provider_registry
+from app.services.chapter_providers import chapter_provider_registry, is_mwx_provider
 from app.services.chapter_providers.base import CatalogMetadataProvider, may_create_titles
-from app.services.chapter_providers.mwx import MwxChapterProvider, plain
+from app.services.chapter_providers.mwx import plain
 from app.services.genres import resolve_genre_id
 from app.services.mwx_metadata import cover_proxy_url, enforce_source_age_rating, metadata_snapshot
 from app.services.title_index import matching_titles, reconcile_name_keys, remember_names
@@ -73,12 +73,15 @@ async def scorable_titles(db, title_ids: list[int], cache: dict[int, Title]) -> 
 
 
 def is_mwx(provider) -> bool:
-    return isinstance(provider, MwxChapterProvider)
+    return is_mwx_provider(provider) and callable(getattr(provider, "get_catalog", None))
 
 
-async def discover_mwx_catalog(db, *, pages_per_source=3) -> dict:
+async def discover_mwx_catalog(db, *, pages_per_source=3,
+                               source_keys: set[str] | frozenset[str] | None = None) -> dict:
     report = {"discovered": 0, "sources_failed": [], "sources_exhausted": [], "sources_skipped": []}
     for source_key in chapter_provider_registry.keys():
+        if source_keys is not None and source_key not in source_keys:
+            continue
         provider = chapter_provider_registry.get(source_key)
         if not is_mwx(provider):
             continue
@@ -135,7 +138,10 @@ async def discover_mwx_catalog(db, *, pages_per_source=3) -> dict:
     return report
 
 
-async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
+async def enrich_mwx_metadata(db, *, budget_per_source=200,
+                              source_keys: set[str] | frozenset[str] | None = None,
+                              source_delay_seconds: float = METADATA_SOURCE_DELAY_SECONDS,
+                              per_source_fetch_concurrency: int = 1) -> dict:
     """Enrich a fair, bounded metadata batch from every MWX source."""
     # Everything below matches against the stored keys, so the pass begins by
     # bringing them up to what the name columns currently say.
@@ -146,16 +152,18 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
     # from the same place. With a budget it does what it can and gets on with
     # the work it exists for; the scheduled drain owns the rest.
     await reconcile_name_keys(db, budget=NAME_KEY_BUDGET)
-    source_keys = (await db.execute(
+    pending_source_keys = (await db.execute(
         select(MwxCatalogCandidate.source_key)
         .where(MwxCatalogCandidate.state.in_(("pending", "retry")))
         .distinct()
         .order_by(MwxCatalogCandidate.source_key)
     )).scalars().all()
+    if source_keys is not None:
+        pending_source_keys = [key for key in pending_source_keys if key in source_keys]
     # Keep a separate bounded queue per source. The waves below draw one item
     # from each queue, so a slow site cannot occupy the whole pass.
     candidates_by_source = []
-    for source_key in source_keys:
+    for source_key in pending_source_keys:
         rows = (await db.execute(
             select(MwxCatalogCandidate)
             .where(
@@ -178,7 +186,8 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
             for row in rows
         ])
     report = {"created": 0, "mapped_existing": 0, "ambiguous": 0, "failed": 0,
-              "auto_accepted": 0, "skipped": 0, "unmatched": 0}
+              "auto_accepted": 0, "skipped": 0, "unmatched": 0,
+              "selected": sum(len(rows) for rows in candidates_by_source)}
 
     async def fetch(candidate):
         candidate_id, source_key, source_title_id, catalog_title = candidate
@@ -319,16 +328,18 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200) -> dict:
     # Each wave contains at most one title from a source. Different sites may
     # progress together, while one site receives sequential requests with a
     # short pause instead of a burst of up to twelve detail-page fetches.
+    per_source_fetch_concurrency = max(1, per_source_fetch_concurrency)
     max_source_batch = max((len(rows) for rows in candidates_by_source), default=0)
-    for index in range(max_source_batch):
-        wave = [rows[index] for rows in candidates_by_source if index < len(rows)]
+    for index in range(0, max_source_batch, per_source_fetch_concurrency):
+        wave = [candidate for rows in candidates_by_source
+                for candidate in rows[index:index + per_source_fetch_concurrency]]
         for offset in range(0, len(wave), METADATA_FETCH_CONCURRENCY):
             batch = wave[offset:offset + METADATA_FETCH_CONCURRENCY]
             fetched = await asyncio.gather(*(fetch(candidate) for candidate in batch))
             for result in fetched:
                 await apply_result(*result)
-        if index + 1 < max_source_batch:
-            await asyncio.sleep(METADATA_SOURCE_DELAY_SECONDS)
+        if index + per_source_fetch_concurrency < max_source_batch and source_delay_seconds > 0:
+            await asyncio.sleep(source_delay_seconds)
     return report
 
 
