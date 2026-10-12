@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowRight, Check, ChevronLeft, ChevronRight, ExternalLink, Merge, Plus, Search, SkipForward } from "lucide-react";
-import { fetchAmbiguousMwx, fetchMe, fetchTitle, fetchTitleSources, mergeTitles, resolveAmbiguousGroup } from "@/lib/api";
+import { fetchAmbiguousMwx, fetchMe, fetchTitle, fetchTitleSources, mergeTitles, mergeTitlesAndLink, resolveAmbiguousGroup } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type {
   AmbiguousDuplicatePair, AmbiguousGroup, AmbiguousMwxCandidate, AmbiguousTitleMatch, Title, TitleSource,
@@ -153,6 +153,27 @@ export default function AmbiguousAdminPage() {
     finally { setBusy(null); }
   };
 
+  const mergeHere = async (group: AmbiguousGroup, keepId: number) => {
+    if (group.matches.length !== 2) return;
+    const keep = group.matches.find((match) => match.id === keepId);
+    const drop = group.matches.find((match) => match.id !== keepId);
+    const sources = chosen(group);
+    if (!keep || !drop || !sources.length) return;
+    if (!window.confirm(
+      `Оставить «${keep.title}» #${keep.id}, объединить в него «${drop.title}» #${drop.id} `
+      + `и сразу привязать ${sources.length === 1 ? "карточку источника" : `карточки источников (${sources.length})`}?\n`
+      + `Все данные #${drop.id} перейдут к #${keep.id}. Отменить это действие будет нельзя.`)) return;
+    setBusy(group.key); setMessage("");
+    try {
+      const result = await mergeTitlesAndLink(
+        keep.id, drop.id, sources.map((source) => source.id));
+      await load();
+      setMessage(`Тайтл #${result.dropped} объединён в #${result.kept}; `
+        + `привязано карточек источников: ${result.resolved.length}.`);
+    } catch { setMessage("Не удалось объединить и привязать. Данные не изменены; обновите страницу и попробуйте снова."); }
+    finally { setBusy(null); }
+  };
+
   const inspectManualMerge = async () => {
     const keepId = Number(manualKeepId);
     const dropId = Number(manualDropId);
@@ -260,6 +281,8 @@ export default function AmbiguousAdminPage() {
     <div className={styles.verdict}>
       {match.score !== null && <span className={styles.score} title="Балл совпадения">{match.score.toFixed(2)}</span>}
       <button disabled={busy === group.key} onClick={() => void resolve(group, "link", match.id)}>Привязать</button>
+      {group.matches.length === 2 && <button className={styles.mergeHere} disabled={busy === group.key}
+        onClick={() => void mergeHere(group, match.id)}>Объединить сюда</button>}
     </div>
   </div>;
   };

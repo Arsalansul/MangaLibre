@@ -15,8 +15,10 @@ from app.api import admin
 from app.api.admin import (
     AmbiguousBulkRequest,
     AmbiguousResolutionRequest,
+    MergeAndLinkRequest,
     TitleMergeRequest,
     list_ambiguous_mwx,
+    merge_duplicates_and_link,
     merge_duplicate_titles,
     resolve_ambiguous_mwx,
     resolve_ambiguous_mwx_group,
@@ -386,6 +388,58 @@ async def test_merging_the_pair_takes_the_question_off_the_page():
     row = await db.get(MwxCatalogCandidate, card_id)
     assert row.state == "pending" and row.match_ids is None
     assert (await _queue(db, admin))["total"] == 0
+
+
+@pytest.mark.asyncio
+async def test_merge_and_link_is_one_complete_queue_decision():
+    db = await _session()
+    admin = await _admin(db)
+    keep, drop = await _title(db, "Hero"), await _title(db, "Hero", year=2020)
+    card = _card("mwx-a", "Hero", [keep.id, drop.id])
+    db.add(card)
+    await db.commit()
+    keep_id, drop_id, card_id = keep.id, drop.id, card.id
+
+    report = await merge_duplicates_and_link(
+        MergeAndLinkRequest(
+            keep_id=keep_id, drop_id=drop_id, candidate_ids=[card_id]),
+        background_tasks=BackgroundTasks(), current_user=admin, db=db,
+    )
+
+    assert report["kept"] == keep_id and report["resolved"] == [card_id]
+    assert await db.get(Title, drop_id) is None
+    row = await db.get(MwxCatalogCandidate, card_id)
+    assert row.state == "imported" and row.title_id == keep_id
+    mapping = await db.scalar(select(SourceTitleMapping).where(
+        SourceTitleMapping.title_id == keep_id,
+        SourceTitleMapping.source_key == "mwx-a",
+    ))
+    assert mapping is not None and mapping.source_title_id == "mwx-a-Hero"
+    assert (await _queue(db, admin))["total"] == 0
+
+
+@pytest.mark.asyncio
+async def test_merge_and_link_rolls_the_merge_back_when_the_source_is_taken():
+    db = await _session()
+    admin = await _admin(db)
+    keep, drop = await _title(db, "Hero"), await _title(db, "Hero", year=2020)
+    card = _card("mwx-a", "Hero", [keep.id, drop.id])
+    db.add_all([card, SourceTitleMapping(
+        title_id=keep.id, source_key="mwx-a", source_title_id="another-page")])
+    await db.commit()
+    keep_id, drop_id, card_id = keep.id, drop.id, card.id
+
+    with pytest.raises(HTTPException) as failure:
+        await merge_duplicates_and_link(
+            MergeAndLinkRequest(
+                keep_id=keep_id, drop_id=drop_id, candidate_ids=[card_id]),
+            background_tasks=BackgroundTasks(), current_user=admin, db=db,
+        )
+
+    assert failure.value.status_code == 409
+    assert await db.get(Title, drop_id) is not None
+    row = await db.get(MwxCatalogCandidate, card_id)
+    assert row.state == "ambiguous" and row.title_id is None
 
 
 @pytest.mark.asyncio

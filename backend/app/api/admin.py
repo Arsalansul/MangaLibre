@@ -473,28 +473,7 @@ async def _apply_resolution(db: AsyncSession, candidate: MwxCatalogCandidate,
     title = await db.get(Title, title_id)
     if title is None:
         raise HTTPException(status_code=404, detail="Тайтл не найден")
-    owner = await db.scalar(select(SourceTitleMapping).where(
-        SourceTitleMapping.source_key == candidate.source_key,
-        SourceTitleMapping.source_title_id == candidate.source_title_id,
-    ))
-    if owner is not None and owner.title_id != title.id:
-        raise HTTPException(status_code=409, detail="Эта карточка источника уже привязана")
-    mapping = await db.scalar(select(SourceTitleMapping).where(
-        SourceTitleMapping.title_id == title.id,
-        SourceTitleMapping.source_key == candidate.source_key,
-    ))
-    if mapping is not None and mapping.source_title_id != candidate.source_title_id:
-        raise HTTPException(
-            status_code=409,
-            detail="У выбранного тайтла уже есть другая привязка к этому источнику",
-        )
-    if mapping is None:
-        mapping = SourceTitleMapping(title_id=title.id, source_key=candidate.source_key)
-        db.add(mapping)
-    enforce_source_age_rating(title, candidate.metadata_snapshot or {})
-    mapping.source_title_id = candidate.source_title_id
-    mapping.confirmed = True
-    candidate.state, candidate.title_id, candidate.error = "imported", title.id, None
+    await _link_candidate_to_title(db, candidate, title)
     await db.commit()
     return {"state": "imported", "title_id": title.id}
 
@@ -565,6 +544,41 @@ class TitleMergeRequest(BaseModel):
     drop_id: int = Field(ge=1)
 
 
+class MergeAndLinkRequest(TitleMergeRequest):
+    """Merge a duplicate pair and attach the queue cards in one decision."""
+
+    candidate_ids: list[int] = Field(min_length=1, max_length=50)
+
+
+async def _link_candidate_to_title(
+    db: AsyncSession, candidate: MwxCatalogCandidate, title: Title,
+) -> None:
+    """Write the link half of an ambiguity decision without committing it."""
+    owner = await db.scalar(select(SourceTitleMapping).where(
+        SourceTitleMapping.source_key == candidate.source_key,
+        SourceTitleMapping.source_title_id == candidate.source_title_id,
+    ))
+    if owner is not None and owner.title_id != title.id:
+        raise HTTPException(status_code=409, detail="Эта карточка источника уже привязана")
+    mapping = await db.scalar(select(SourceTitleMapping).where(
+        SourceTitleMapping.title_id == title.id,
+        SourceTitleMapping.source_key == candidate.source_key,
+    ))
+    if mapping is not None and mapping.source_title_id != candidate.source_title_id:
+        raise HTTPException(
+            status_code=409,
+            detail="У выбранного тайтла уже есть другая привязка к этому источнику",
+        )
+    if mapping is None:
+        mapping = SourceTitleMapping(title_id=title.id, source_key=candidate.source_key)
+        db.add(mapping)
+    enforce_source_age_rating(title, candidate.metadata_snapshot or {})
+    mapping.source_title_id = candidate.source_title_id
+    mapping.confirmed = True
+    candidate.state, candidate.title_id, candidate.error = "imported", title.id, None
+    candidate.match_ids = candidate.match_scores = None
+
+
 async def _settle_queue_after_merge(db: AsyncSession, keep_id: int, drop_id: int) -> int:
     """Answer the queue questions the merge just made answerable.
 
@@ -624,6 +638,58 @@ async def merge_duplicate_titles(
     logger.info("Merged title %s into %s by admin %s",
                 payload.drop_id, payload.keep_id, current_user.id)
     return report
+
+
+@router.post("/titles/merge-and-link")
+async def merge_duplicates_and_link(
+    payload: MergeAndLinkRequest,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Keep one duplicate, remove the other and attach the selected cards.
+
+    The administrator is answering one question, so this is one transaction:
+    a source card must never disappear from the queue after a successful merge
+    while still waiting for a later scheduler pass to acquire its mapping.
+    """
+    rows = (await db.execute(select(MwxCatalogCandidate).where(
+        MwxCatalogCandidate.id.in_(payload.candidate_ids),
+        MwxCatalogCandidate.state == "ambiguous",
+    ).order_by(MwxCatalogCandidate.id))).scalars().all()
+    if len(rows) != len(set(payload.candidate_ids)):
+        raise HTTPException(status_code=404, detail="Спорные привязки не найдены")
+    groups = {row.group_key for row in rows}
+    proposed = {title_id for row in rows for title_id in _candidate_match_ids(row)}
+    if len(groups) != 1 or not {payload.keep_id, payload.drop_id}.issubset(proposed):
+        raise HTTPException(
+            status_code=422,
+            detail="Выбранные тайтлы не принадлежат одной спорной группе",
+        )
+    try:
+        report = await merge_titles(db, payload.keep_id, payload.drop_id)
+        report["queue_settled"] = await _settle_queue_after_merge(
+            db, payload.keep_id, payload.drop_id)
+        keep = await db.get(Title, payload.keep_id)
+        for row in rows:
+            await _link_candidate_to_title(db, row, keep)
+        await db.commit()
+    except HTTPException:
+        await db.rollback()
+        raise
+    except ValueError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except LookupError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    for source_key in {row.source_key for row in rows}:
+        background_tasks.add_task(_sync_resolved_mwx_title, payload.keep_id, source_key)
+    logger.info(
+        "Merged title %s into %s and linked %s queue cards by admin %s",
+        payload.drop_id, payload.keep_id, len(rows), current_user.id,
+    )
+    return {**report, "resolved": [row.id for row in rows], "title_id": payload.keep_id}
 
 
 class SourceMappingRequest(BaseModel):

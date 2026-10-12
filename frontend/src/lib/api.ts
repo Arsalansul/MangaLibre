@@ -354,6 +354,22 @@ export async function mergeTitles(keepId: number, dropId: number) {
   return data as { kept: number; dropped: number; chapters_folded: number; queue_settled: number };
 }
 
+export async function mergeTitlesAndLink(keepId: number, dropId: number, candidateIds: number[]) {
+  const { data } = await api.post("/api/admin/titles/merge-and-link", {
+    keep_id: keepId,
+    drop_id: dropId,
+    candidate_ids: candidateIds,
+  });
+  return data as {
+    kept: number;
+    dropped: number;
+    chapters_folded: number;
+    queue_settled: number;
+    resolved: number[];
+    title_id: number;
+  };
+}
+
 export async function fetchExternalSearchSources(): Promise<ExternalSearchSource[]> {
   const { data } = await api.get<{ items: ExternalSearchSource[] }>("/api/search/sources");
   return data.items;

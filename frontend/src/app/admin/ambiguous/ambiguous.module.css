@@ -89,6 +89,7 @@
 .unsure { opacity: .7; }
 .verdict { display: grid; justify-items: end; gap: 7px; }
 .score { font-variant-numeric: tabular-nums; font-size: .82rem; color: var(--muted-foreground); }
+.verdict .mergeHere { border-color: #b08b4f; color: #b08b4f; white-space: nowrap; }
 .match a { display: inline-flex; align-items: center; gap: 4px; color: var(--muted-foreground); font-size: .76rem; }
 .match a svg { width: 12px; }
 .matches button, .actions button, .pagination button { min-height: 40px; padding: 0 13px; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: var(--foreground); cursor: pointer; }
