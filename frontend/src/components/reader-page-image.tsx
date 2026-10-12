@@ -10,14 +10,27 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // listeners below cover the longer outages a timer would sleep through. What
 // survives all of that gets the card at the foot of this file.
 //
-// The retry remounts the element rather than editing the URL. A cache-busting
-// query parameter would be simpler, but page URLs are not all ours to edit: a
-// bucket with no public origin hands out presigned URLs whose signature covers
-// the query string, and a parameter appended to one of those would turn a page
-// that was about to load into SignatureDoesNotMatch. A fresh <img> node asks
-// the network again on its own -- the failures here are transport errors and
-// uncacheable 4xx/5xx bodies, so nothing is held to serve the retry from.
+// WebKit remembers a failed image request more aggressively than Chromium.
+// Remounting an <img> with the same src can therefore replay the failed entry
+// after an iPhone has regained its connection -- even a full page reload can
+// keep showing the hole until Safari's cache is cleared. Our image relays can
+// safely take an otherwise ignored query parameter, so retries get a fresh URL.
+// Third-party and presigned URLs stay byte-for-byte intact: adding a query to a
+// signed bucket URL would invalidate its signature.
 const RETRY_DELAYS_MS = [400, 1200, 3000];
+const RETRYABLE_IMAGE_PATH = /^\/api\/(?:mangadex|mwx|nyora)\/images\//;
+
+function retrySource(src: string, attempt: number, retryKey: string) {
+  if (attempt === 0 || typeof window === "undefined") return src;
+  try {
+    const url = new URL(src, window.location.href);
+    if (!RETRYABLE_IMAGE_PATH.test(url.pathname)) return src;
+    url.searchParams.set("ml_retry", `${retryKey}-${attempt}`);
+    return url.toString();
+  } catch {
+    return src;
+  }
+}
 
 interface Props {
   src: string;
@@ -32,6 +45,9 @@ interface Props {
 
 export function ReaderPageImage({ src, alt, loading, decoding, failedLabel, retryLabel }: Props) {
   const [attempt, setAttempt] = useState(0);
+  // Different for every mount, so reloading the document cannot collide with
+  // failed retry URLs retained in Safari's in-memory cache.
+  const [retryKey] = useState(() => Math.random().toString(36).slice(2));
   // Out of automatic attempts: the card is showing and this page is now waiting
   // for the reader, the network, or the tab to come back.
   const [exhausted, setExhausted] = useState(false);
@@ -91,7 +107,7 @@ export function ReaderPageImage({ src, alt, loading, decoding, failedLabel, retr
     <>
       <img
         key={attempt}
-        src={src}
+        src={retrySource(src, attempt, retryKey)}
         alt={alt}
         className={exhausted ? "hidden" : "block h-auto w-full"}
         // Laziness has done its job by the time anything here has failed, and
