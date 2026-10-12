@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import secrets
 from html import unescape
@@ -31,6 +32,9 @@ MANGADEX_SITE = "https://mangadex.org"
 MANGADEX_LIST_RE = re.compile(r"(?:^|/list/)([0-9a-f]{8}-[0-9a-f-]{27,})", re.I)
 MANGABUFF_SITE = "https://mangabuff.ru"
 MANGABUFF_COLLECTION_PATH_RE = re.compile(r"/collections/([0-9]+)/*$")
+MANGABUFF_BULK_REQUEST_INTERVAL = 1.5
+MANGABUFF_RETRY_ATTEMPTS = 5
+MANGABUFF_DEFAULT_RETRY_AFTER = 60.0
 
 
 @dataclass(slots=True)
@@ -341,11 +345,37 @@ async def _login_mangabuff(client: httpx.AsyncClient) -> None:
         raise ValueError("MangaBuff login was refused")
 
 
+async def _mangabuff_get(
+    client: httpx.AsyncClient, url: str, *, params: dict | None = None,
+    request_interval: float = 0,
+) -> httpx.Response:
+    """GET a MangaBuff page without turning a bulk pass into a traffic burst."""
+    for attempt in range(MANGABUFF_RETRY_ATTEMPTS):
+        if request_interval > 0:
+            await asyncio.sleep(request_interval)
+        response = await client.get(url, params=params)
+        if response.status_code != 429:
+            response.raise_for_status()
+            return response
+        if attempt == MANGABUFF_RETRY_ATTEMPTS - 1:
+            response.raise_for_status()
+        retry_after = response.headers.get("Retry-After", "").strip()
+        try:
+            delay = max(float(retry_after), MANGABUFF_DEFAULT_RETRY_AFTER)
+        except ValueError:
+            delay = MANGABUFF_DEFAULT_RETRY_AFTER * (attempt + 1)
+        await asyncio.sleep(min(delay, 300.0))
+    raise RuntimeError("MangaBuff retry loop ended unexpectedly")
+
+
 async def _import_mangabuff_collection_page(
-    db: AsyncSession, collection_id: str, client: httpx.AsyncClient,
+    db: AsyncSession, collection_id: str, client: httpx.AsyncClient, *,
+    request_interval: float = 0,
 ) -> ImportResult:
     source_url = f"{MANGABUFF_SITE}/collections/{collection_id}"
-    response = await client.get(source_url)
+    response = await _mangabuff_get(
+        client, source_url, request_interval=request_interval,
+    )
     if response.is_redirect or urlsplit(str(response.url)).path == "/login":
         raise ValueError("MangaBuff collection is unavailable")
     response.raise_for_status()
@@ -422,6 +452,7 @@ async def import_mangabuff_collection(
 async def import_mangabuff_collections(
     db: AsyncSession, *, client: httpx.AsyncClient | None = None,
     progress: MangaBuffProgress | None = None, max_pages: int | None = None,
+    request_interval: float = MANGABUFF_BULK_REQUEST_INTERVAL,
 ) -> list[ImportResult]:
     """Import the complete public MangaBuff collection catalogue.
 
@@ -437,23 +468,26 @@ async def import_mangabuff_collections(
     results: list[ImportResult] = []
     try:
         await _login_mangabuff(client)
-        first = await client.get(f"{MANGABUFF_SITE}/collections")
-        first.raise_for_status()
+        first = await _mangabuff_get(
+            client, f"{MANGABUFF_SITE}/collections", request_interval=request_interval,
+        )
         total_pages = _mangabuff_last_page(first.text)
         if max_pages is not None:
             total_pages = min(total_pages, max_pages)
         seen: set[str] = set()
         for page_number in range(1, total_pages + 1):
-            response = first if page_number == 1 else await client.get(
-                f"{MANGABUFF_SITE}/collections", params={"page": page_number}
+            response = first if page_number == 1 else await _mangabuff_get(
+                client, f"{MANGABUFF_SITE}/collections", params={"page": page_number},
+                request_interval=request_interval,
             )
-            response.raise_for_status()
             for collection_id in _mangabuff_collection_ids(response.text):
                 if collection_id in seen:
                     continue
                 seen.add(collection_id)
                 try:
-                    result = await _import_mangabuff_collection_page(db, collection_id, client)
+                    result = await _import_mangabuff_collection_page(
+                        db, collection_id, client, request_interval=request_interval,
+                    )
                 except Exception:
                     await db.rollback()
                     result = ImportResult(
