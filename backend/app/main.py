@@ -64,7 +64,7 @@ SWEEP_INTERVAL_MINUTES = 30
 # that matter to a reader, 88% sit on MangaDex or nyora and are already served
 # by the feed; the two that matter and have no feed are mangabuff (5205
 # mappings) and mangapoisk (6033), and at this budget each is walked end to end
-# in under three days. Measured on the live catalogue at 1.0s and 1.4s a title.
+# in roughly four days. Measured on the live catalogue at 1.0s and 1.4s a title.
 #
 # The rest -- hentai2read at 57k, mangahere at 33k, mangakatana, mangatown --
 # are bulk-imported aggregator catalogues nobody reads from, and they get a

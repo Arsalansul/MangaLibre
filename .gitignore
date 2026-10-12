@@ -70,6 +70,9 @@ htmlcov/
 .tox/
 .nox/
 backend/mwx-probe-results/
+# Generated database-transfer bundles. Keep the migration code in Git and
+# move these archives directly to the target host.
+migration/**/*.gz
 
 # Misc
 .mypy_cache/
