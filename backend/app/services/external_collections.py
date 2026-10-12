@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import re
 import secrets
+from html import unescape
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Iterable
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.models import Collection, CollectionItem, Title, TitleNameKey, User
+from app.core.config import get_settings
+from app.models.models import (
+    Collection, CollectionItem, SourceTitleMapping, Title, TitleNameKey, User,
+)
 from app.services.collection_service import MAX_ITEMS_PER_COLLECTION, make_slug
 from app.services.title_match import is_weak_name, normalized_name
 
@@ -24,6 +29,8 @@ REMANGA_SITE = "https://remanga.org"
 MANGADEX_API = "https://api.mangadex.org"
 MANGADEX_SITE = "https://mangadex.org"
 MANGADEX_LIST_RE = re.compile(r"(?:^|/list/)([0-9a-f]{8}-[0-9a-f-]{27,})", re.I)
+MANGABUFF_SITE = "https://mangabuff.ru"
+MANGABUFF_COLLECTION_PATH_RE = re.compile(r"/collections/([0-9]+)/*$")
 
 
 @dataclass(slots=True)
@@ -220,3 +227,152 @@ async def import_mangadex_list(
     )
     return ImportResult("mangadex-list", list_id, collection.name, collection.id,
                         min(len(title_ids), MAX_ITEMS_PER_COLLECTION), len(manga_ids) - len(title_ids), 0)
+
+
+def mangabuff_collection_id(value: str) -> str:
+    parts = urlsplit(value.strip())
+    if parts.scheme not in {"http", "https"} or (parts.hostname or "").lower() not in {
+        "mangabuff.ru", "www.mangabuff.ru", "wss2.mangabuff.ru",
+    }:
+        raise ValueError("Expected a MangaBuff collection URL")
+    match = MANGABUFF_COLLECTION_PATH_RE.fullmatch(parts.path)
+    if not match:
+        raise ValueError("Expected a MangaBuff collection URL")
+    return match.group(1)
+
+
+def _html_text(value: str) -> str:
+    return " ".join(unescape(re.sub(r"<[^>]+>", " ", value)).split())
+
+
+def _tag_text(document: str, tag: str) -> str:
+    match = re.search(fr"<{tag}\b[^>]*>(.*?)</{tag}>", document, re.I | re.S)
+    return _html_text(match.group(1)) if match else ""
+
+
+def _meta_content(document: str, key: str) -> str:
+    for tag in re.findall(r"<meta\b[^>]*>", document, re.I):
+        attributes = {
+            name.lower(): unescape(value)
+            for name, _quote, value in re.findall(
+                r"([:\w-]+)\s*=\s*([\"'])(.*?)\2", tag, re.I | re.S
+            )
+        }
+        if attributes.get("name", "").lower() == key or attributes.get("property", "").lower() == key:
+            return attributes.get("content", "").strip()
+    return ""
+
+
+def _mangabuff_cards(document: str) -> list[tuple[str, str]]:
+    cards: dict[str, str] = {}
+    for match in re.finditer(
+        r'<a\b[^>]*href=(["\'])(.*?)\1[^>]*>(.*?)</a>', document, re.I | re.S
+    ):
+        url = urljoin(MANGABUFF_SITE, unescape(match.group(2)))
+        parts = urlsplit(url)
+        if parts.hostname not in {"mangabuff.ru", "www.mangabuff.ru", "wss2.mangabuff.ru"}:
+            continue
+        if not re.fullmatch(r"/manga/[^/]+", parts.path):
+            continue
+        if parts.path in {"/manga/top"}:
+            continue
+        canonical = f"{MANGABUFF_SITE}{parts.path}"
+        name = _html_text(match.group(3))
+        if canonical not in cards or (not cards[canonical] and name):
+            cards[canonical] = name
+    return list(cards.items())
+
+
+async def _match_mangabuff_titles(
+    db: AsyncSession, cards: list[tuple[str, str]],
+) -> tuple[list[int], int, int]:
+    urls = [url for url, _name in cards]
+    mapped = dict((await db.execute(
+        select(SourceTitleMapping.source_title_id, SourceTitleMapping.title_id).where(
+            SourceTitleMapping.source_key == "mwx-mangabuff",
+            SourceTitleMapping.source_title_id.in_(urls),
+        )
+    )).all()) if urls else {}
+    keys = {normalized_name(name) for url, name in cards if url not in mapped and normalized_name(name)}
+    keyed_rows = (await db.execute(
+        select(TitleNameKey.name_key, TitleNameKey.title_id).where(TitleNameKey.name_key.in_(keys))
+    )).all() if keys else []
+    by_key: dict[str, set[int]] = {}
+    for key, title_id in keyed_rows:
+        by_key.setdefault(key, set()).add(title_id)
+
+    resolved: list[int] = []
+    used: set[int] = set()
+    missing = ambiguous = 0
+    for url, name in cards:
+        candidates = {mapped[url]} if url in mapped else by_key.get(normalized_name(name), set())
+        if not candidates:
+            missing += 1
+            continue
+        if len(candidates) != 1:
+            ambiguous += 1
+            continue
+        title_id = next(iter(candidates))
+        if title_id not in used:
+            used.add(title_id)
+            resolved.append(title_id)
+    return resolved, missing, ambiguous
+
+
+async def import_mangabuff_collection(
+    db: AsyncSession, value: str, *, client: httpx.AsyncClient | None = None,
+) -> ImportResult:
+    collection_id = mangabuff_collection_id(value)
+    settings = get_settings()
+    if not (settings.MANGABUFF_LOGIN and settings.MANGABUFF_PASSWORD):
+        raise ValueError("MangaBuff credentials are not configured")
+    own_client = client is None
+    client = client or httpx.AsyncClient(
+        timeout=30, follow_redirects=False,
+        headers={"Accept": "text/html,application/json", "User-Agent": "MangaLibre"},
+    )
+    try:
+        login = await client.get(f"{MANGABUFF_SITE}/login")
+        login.raise_for_status()
+        csrf = re.search(r'<meta name="csrf-token" content="([^"]+)"', login.text)
+        if csrf is None:
+            raise ValueError("MangaBuff login page has no CSRF token")
+        auth = await client.post(
+            f"{MANGABUFF_SITE}/login",
+            data={"email": settings.MANGABUFF_LOGIN, "password": settings.MANGABUFF_PASSWORD},
+            headers={
+                "X-CSRF-TOKEN": csrf.group(1),
+                "X-Requested-With": "XMLHttpRequest",
+                "Referer": str(login.url),
+            },
+        )
+        auth.raise_for_status()
+        try:
+            accepted = auth.json().get("status") is True
+        except ValueError:
+            accepted = False
+        if not accepted:
+            raise ValueError("MangaBuff login was refused")
+        source_url = f"{MANGABUFF_SITE}/collections/{collection_id}"
+        response = await client.get(source_url)
+        if response.is_redirect or urlsplit(str(response.url)).path == "/login":
+            raise ValueError("MangaBuff collection is unavailable")
+        response.raise_for_status()
+        name = _tag_text(response.text, "h1")
+        cards = _mangabuff_cards(response.text)
+        if not name or not cards:
+            raise ValueError("MangaBuff collection page has an unsupported format")
+        title_ids, missing, ambiguous = await _match_mangabuff_titles(db, cards)
+        if not title_ids:
+            return ImportResult("mangabuff", collection_id, name, None, 0, missing, ambiguous,
+                                "no local titles matched")
+        collection = await _replace_collection(
+            db, source_key="mangabuff", source_collection_id=collection_id,
+            source_url=source_url, name=name,
+            description=_meta_content(response.text, "description"), title_ids=title_ids,
+        )
+        return ImportResult("mangabuff", collection_id, collection.name, collection.id,
+                            min(len(title_ids), MAX_ITEMS_PER_COLLECTION), missing, ambiguous)
+    finally:
+        if own_client:
+            await client.aclose()

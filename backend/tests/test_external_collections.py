@@ -1,11 +1,17 @@
 import httpx
 import pytest
+from types import SimpleNamespace
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
-from app.models.models import Base, Collection, CollectionItem, Title, TitleNameKey, User
-from app.services.external_collections import import_mangadex_list, import_remanga_collections
+from app.models.models import (
+    Base, Collection, CollectionItem, SourceTitleMapping, Title, TitleNameKey, User,
+)
+from app.services import external_collections
+from app.services.external_collections import (
+    import_mangabuff_collection, import_mangadex_list, import_remanga_collections,
+)
 from app.services.title_match import normalized_name
 
 
@@ -117,3 +123,61 @@ async def test_mangadex_private_list_is_rejected():
         await client.aclose()
         await db.close()
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_mangabuff_import_logs_in_matches_sources_and_falls_back_to_name(monkeypatch):
+    engine, db, titles = await make_db()
+    db.add(SourceTitleMapping(
+        title_id=titles[1].id,
+        source_key="mwx-mangabuff",
+        source_title_id="https://mangabuff.ru/manga/doktor-stoun",
+    ))
+    await db.commit()
+    monkeypatch.setattr(
+        external_collections,
+        "get_settings",
+        lambda: SimpleNamespace(MANGABUFF_LOGIN="reader@example.test", MANGABUFF_PASSWORD="secret"),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/login" and request.method == "GET":
+            return httpx.Response(200, text='<meta name="csrf-token" content="csrf-test">')
+        if request.url.path == "/login" and request.method == "POST":
+            return httpx.Response(200, json={"status": True})
+        assert request.url.path == "/collections/3242"
+        return httpx.Response(200, text="""
+            <html><head><meta name="description" content="Стартовая подборка"></head><body>
+            <h1>Наука и приключения</h1>
+            <a href="/manga/doktor-stoun"><span>Другое отображаемое имя</span></a>
+            <a href="https://mangabuff.ru/manga/bashnya-boga">Башня Бога</a>
+            <a href="/manga/top">Популярное</a>
+            </body></html>
+        """)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)
+    try:
+        result = await import_mangabuff_collection(
+            db, "https://mangabuff.ru/collections/3242", client=client
+        )
+    finally:
+        await client.aclose()
+
+    assert result.imported == 2
+    assert result.missing == 0
+    collection = (await db.execute(select(Collection))).scalar_one()
+    assert collection.source_key == "mangabuff"
+    assert collection.source_collection_id == "3242"
+    assert collection.name == "Наука и приключения"
+    assert collection.description == "Стартовая подборка"
+    rows = (await db.execute(select(CollectionItem).order_by(CollectionItem.position))).scalars().all()
+    assert [row.title_id for row in rows] == [titles[1].id, titles[0].id]
+    await db.close()
+    await engine.dispose()
+
+
+def test_mangabuff_import_rejects_untrusted_urls():
+    with pytest.raises(ValueError, match="MangaBuff collection URL"):
+        external_collections.mangabuff_collection_id(
+            "https://mangabuff.ru.evil.example/collections/3242"
+        )

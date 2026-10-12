@@ -26,7 +26,9 @@ from app.services.mwx_catalog import import_mwx_title
 from app.services.mwx_metadata import enforce_source_age_rating
 from app.services.title_match import edition_marks, same_work, score_match
 from app.services.title_merge import merge_titles
-from app.services.external_collections import import_mangadex_list, import_remanga_collections
+from app.services.external_collections import (
+    import_mangabuff_collection, import_mangadex_list, import_remanga_collections,
+)
 
 router = APIRouter()
 settings = get_settings()
@@ -61,6 +63,10 @@ class AmbiguousBulkRequest(AmbiguousResolutionRequest):
 
 
 class MangaDexCollectionImportRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=300)
+
+
+class MangaBuffCollectionImportRequest(BaseModel):
     url: str = Field(min_length=1, max_length=300)
 
 
@@ -108,6 +114,26 @@ async def import_mangadex_collection_admin(
             await db.rollback()
             logger.warning("MangaDex collection import failed", exc_info=True)
             raise HTTPException(status_code=502, detail=f"MangaDex: {exc}") from exc
+
+
+@router.post("/collections/import/mangabuff")
+async def import_mangabuff_collection_admin(
+    payload: MangaBuffCollectionImportRequest,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    if external_collection_import_lock.locked():
+        raise HTTPException(status_code=409, detail="Импорт коллекций уже выполняется")
+    async with external_collection_import_lock:
+        try:
+            return _collection_import_summary([await import_mangabuff_collection(db, payload.url)])
+        except ValueError as exc:
+            await db.rollback()
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            await db.rollback()
+            logger.warning("MangaBuff collection import failed", exc_info=True)
+            raise HTTPException(status_code=502, detail=f"MangaBuff: {exc}") from exc
 
 
 DESCRIPTION_PREVIEW = 400

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 
 import { Header } from "@/components/header";
 import { useAuth } from "@/lib/auth";
-import { fetchMe, importMangaDexCollection, importRemangaCollections } from "@/lib/api";
+import { fetchMe, importMangaBuffCollection, importMangaDexCollection, importRemangaCollections } from "@/lib/api";
 import type { ExternalCollectionImportSummary } from "@/types/types";
 import styles from "./page.module.css";
 
@@ -24,7 +24,8 @@ export default function CollectionImportsAdminPage() {
   const { user, isAuthenticated, loadFromStorage, setUser } = useAuth();
   const [authReady, setAuthReady] = useState(false);
   const [mangaDexUrl, setMangaDexUrl] = useState("");
-  const [busy, setBusy] = useState<"remanga" | "mangadex" | null>(null);
+  const [mangaBuffUrl, setMangaBuffUrl] = useState("");
+  const [busy, setBusy] = useState<"remanga" | "mangadex" | "mangabuff" | null>(null);
   const [message, setMessage] = useState("");
   const [result, setResult] = useState<ExternalCollectionImportSummary | null>(null);
 
@@ -38,18 +39,24 @@ export default function CollectionImportsAdminPage() {
     void fetchMe().then(setUser).catch(() => setMessage("Не удалось подтвердить доступ администратора."));
   }, [isAuthenticated, setUser, user]);
 
-  const run = async (source: "remanga" | "mangadex") => {
+  const run = async (source: "remanga" | "mangadex" | "mangabuff") => {
     if (source === "mangadex" && !mangaDexUrl.trim()) {
       setMessage("Вставьте URL публичной подборки MangaDex.");
+      return;
+    }
+    if (source === "mangabuff" && !mangaBuffUrl.trim()) {
+      setMessage("Вставьте URL подборки MangaBuff.");
       return;
     }
     setBusy(source); setMessage(""); setResult(null);
     try {
       const next = source === "remanga"
         ? await importRemangaCollections()
-        : await importMangaDexCollection(mangaDexUrl.trim());
+        : source === "mangadex"
+          ? await importMangaDexCollection(mangaDexUrl.trim())
+          : await importMangaBuffCollection(mangaBuffUrl.trim());
       setResult(next);
-      setMessage(source === "remanga" ? "Подборки ReManga обновлены." : "Подборка MangaDex обновлена.");
+      setMessage(source === "remanga" ? "Подборки ReManga обновлены." : source === "mangadex" ? "Подборка MangaDex обновлена." : "Подборка MangaBuff обновлена.");
     } catch (error: any) {
       setMessage(error?.response?.data?.detail || "Импорт не выполнен.");
     } finally {
@@ -68,6 +75,10 @@ export default function CollectionImportsAdminPage() {
       <section className={styles.card}>
         <div><h2>MangaDex</h2><p>Добавить или обновить одну публичную подборку по её адресу.</p><input value={mangaDexUrl} onChange={(event) => setMangaDexUrl(event.target.value)} placeholder="https://mangadex.org/list/…" aria-label="URL подборки MangaDex" /></div>
         <button className="btn btn-primary" disabled={busy !== null} onClick={() => void run("mangadex")}>{busy === "mangadex" ? "Обновляем…" : "Импортировать MangaDex"}</button>
+      </section>
+      <section className={styles.card}>
+        <div><h2>MangaBuff</h2><p>Добавить или обновить одну подборку через настроенный аккаунт MangaBuff.</p><input value={mangaBuffUrl} onChange={(event) => setMangaBuffUrl(event.target.value)} placeholder="https://mangabuff.ru/collections/…" aria-label="URL подборки MangaBuff" /></div>
+        <button className="btn btn-primary" disabled={busy !== null} onClick={() => void run("mangabuff")}>{busy === "mangabuff" ? "Обновляем…" : "Импортировать MangaBuff"}</button>
       </section>
       {message && <p className={styles.message} role="status">{message}</p>}
       {result && <Result value={result} />}

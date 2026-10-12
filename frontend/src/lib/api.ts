@@ -148,6 +148,7 @@ export async function removeCollectionItem(slug: string, titleId: number): Promi
 export async function reorderCollectionItems(slug: string, titleIds: number[]): Promise<void> { await api.put(`/api/collections/${encodeURIComponent(slug)}/reorder`, { title_ids: titleIds }); }
 export async function importRemangaCollections(): Promise<ExternalCollectionImportSummary> { const { data } = await api.post("/api/admin/collections/import/remanga"); return data; }
 export async function importMangaDexCollection(url: string): Promise<ExternalCollectionImportSummary> { const { data } = await api.post("/api/admin/collections/import/mangadex", { url }); return data; }
+export async function importMangaBuffCollection(url: string): Promise<ExternalCollectionImportSummary> { const { data } = await api.post("/api/admin/collections/import/mangabuff", { url }); return data; }
 
 export async function fetchChapterProviders(): Promise<{ active: string; providers: ChapterProviderInfo[] }> {
   const { data } = await api.get("/api/admin/chapter-providers");
