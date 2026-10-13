@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+import shlex
 
 from .config import Settings
 
@@ -33,16 +34,19 @@ class SshRunner:
     def __init__(self, settings: Settings):
         self.settings = settings
 
-    async def run(self, script: str, *, timeout: int | None = None) -> CommandResult:
+    async def run(self, *arguments: str, timeout: int | None = None) -> CommandResult:
+        command = shlex.join(
+            ["sudo", "-n", "--", self.settings.remote_command, *arguments]
+        )
         process = await asyncio.create_subprocess_exec(
             "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-            "-o", "StrictHostKeyChecking=yes", self.settings.ssh_host, "bash -se",
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            "-o", "StrictHostKeyChecking=yes", self.settings.ssh_host, command,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
         try:
             stdout_bytes, stderr_bytes = await asyncio.wait_for(
-                process.communicate(script.encode("utf-8")),
+                process.communicate(),
                 timeout=timeout or self.settings.command_timeout_seconds,
             )
         except TimeoutError:

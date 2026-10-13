@@ -1,0 +1,5 @@
+REPO_DIR=/opt/mangalibre/MangaLibre
+BACKUP_DIR=/opt/backups/mangalibre
+HEALTH_URL=https://mangalibre.ru/api/health
+BRANCH=master
+ALLOW_DEPLOY=false

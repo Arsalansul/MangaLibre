@@ -20,7 +20,7 @@ def test_rejects_non_alias_ssh_targets(host):
 @pytest.mark.parametrize("path", ["/", "opt/app", "/opt/../root", "/opt/app;id"])
 def test_rejects_unsafe_remote_paths(path):
     with pytest.raises(ValueError):
-        Settings(ssh_host="prod", remote_dir=path)
+        Settings(ssh_host="prod", remote_command=path)
 
 
 def test_rejects_non_https_health_url():

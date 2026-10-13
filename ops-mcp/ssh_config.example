@@ -1,0 +1,13 @@
+# Copy this file to C:/Users/arsal/.ssh/config after replacing CHANGE_ME values.
+# Keep the private key in the path below; never paste its contents into this file.
+
+Host mangalibre-prod
+    HostName CHANGE_ME_SERVER_IP_OR_DOMAIN
+    User codexagent
+    Port 22
+    IdentityFile C:/Users/arsal/.ssh/mangalibre_prod
+    IdentitiesOnly yes
+    PreferredAuthentications publickey
+    StrictHostKeyChecking yes
+    ServerAliveInterval 30
+    ServerAliveCountMax 3

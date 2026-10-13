@@ -15,8 +15,8 @@ class FakeRunner:
         self.result = result or CommandResult(0, "ok", "")
         self.calls = []
 
-    async def run(self, script, *, timeout=None):
-        self.calls.append((script, timeout))
+    async def run(self, *arguments, timeout=None):
+        self.calls.append((arguments, timeout))
         return self.result
 
 
@@ -30,7 +30,7 @@ def test_logs_are_allowlisted_and_bounded():
     runner = FakeRunner()
     result = asyncio.run(workflows.get_logs(settings(), runner, "backend", 100))
     assert result["ok"] is True
-    assert "--tail 100 backend" in runner.calls[0][0]
+    assert runner.calls[0] == (("logs", "backend", "100"), None)
     with pytest.raises(ValueError):
         asyncio.run(workflows.get_logs(settings(), runner, "backend; id", 100))
     with pytest.raises(ValueError):
@@ -40,7 +40,7 @@ def test_logs_are_allowlisted_and_bounded():
 def test_database_accepts_only_named_reports():
     runner = FakeRunner()
     asyncio.run(workflows.get_db_report(settings(), runner, "canary_status"))
-    assert "canary_snapshots" in runner.calls[0][0]
+    assert runner.calls[0] == (("db-report", "canary_status"), None)
     with pytest.raises(ValueError):
         asyncio.run(workflows.get_db_report(settings(), runner, "select * from users"))
 
@@ -56,15 +56,9 @@ def test_deploy_requires_full_sha_confirmation_and_feature_flag():
     assert runner.calls == []
 
 
-def test_deploy_script_has_safety_invariants():
+def test_deploy_calls_only_allowlisted_wrapper_operation():
     runner = FakeRunner()
     asyncio.run(workflows.deploy(settings(allow_deploy=True), runner, SHA, SHA))
-    script, timeout = runner.calls[0]
-    assert "flock -n" in script
-    assert "pg_dump" in script
-    assert "git merge --ff-only" in script
-    assert "releases.orphaned" in script
-    assert "docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build" in script
-    assert "down -v" not in script
-    assert "reset --hard" not in script
+    arguments, timeout = runner.calls[0]
+    assert arguments == ("deploy", SHA)
     assert timeout == 900

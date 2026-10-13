@@ -26,10 +26,8 @@ def _bool_env(name: str, default: bool = False) -> bool:
 @dataclass(frozen=True)
 class Settings:
     ssh_host: str
-    remote_dir: str = "/opt/mangalibre"
     health_url: str = "https://example.invalid/api/health"
-    backup_dir: str = "/opt/backups/mangalibre"
-    deploy_branch: str = "master"
+    remote_command: str = "/usr/local/sbin/mangalibre-ops"
     allow_deploy: bool = False
     command_timeout_seconds: int = 60
     deploy_timeout_seconds: int = 900
@@ -38,10 +36,7 @@ class Settings:
     def __post_init__(self) -> None:
         if not _SSH_ALIAS.fullmatch(self.ssh_host):
             raise ValueError("ssh_host must be a simple SSH config alias")
-        self._validate_path("remote_dir", self.remote_dir)
-        self._validate_path("backup_dir", self.backup_dir)
-        if not re.fullmatch(r"[A-Za-z0-9._/-]+", self.deploy_branch):
-            raise ValueError("deploy_branch contains unsupported characters")
+        self._validate_path("remote_command", self.remote_command)
         parsed = urlparse(self.health_url)
         if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
             raise ValueError("health_url must be an HTTPS URL without credentials")
@@ -63,10 +58,10 @@ class Settings:
             raise ValueError("MANGALIBRE_OPS_SSH_HOST is required")
         return cls(
             ssh_host=host,
-            remote_dir=os.getenv("MANGALIBRE_OPS_REMOTE_DIR", "/opt/mangalibre"),
             health_url=os.getenv("MANGALIBRE_OPS_HEALTH_URL", "https://example.invalid/api/health"),
-            backup_dir=os.getenv("MANGALIBRE_OPS_BACKUP_DIR", "/opt/backups/mangalibre"),
-            deploy_branch=os.getenv("MANGALIBRE_OPS_DEPLOY_BRANCH", "master"),
+            remote_command=os.getenv(
+                "MANGALIBRE_OPS_REMOTE_COMMAND", "/usr/local/sbin/mangalibre-ops"
+            ),
             allow_deploy=_bool_env("MANGALIBRE_OPS_ALLOW_DEPLOY"),
             command_timeout_seconds=int(os.getenv("MANGALIBRE_OPS_COMMAND_TIMEOUT_SECONDS", "60")),
             deploy_timeout_seconds=int(os.getenv("MANGALIBRE_OPS_DEPLOY_TIMEOUT_SECONDS", "900")),

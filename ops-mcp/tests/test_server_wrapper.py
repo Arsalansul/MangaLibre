@@ -1,0 +1,24 @@
+from pathlib import Path
+
+
+WRAPPER = Path(__file__).parents[1] / "server" / "mangalibre-ops"
+
+
+def test_wrapper_contains_deploy_safety_invariants():
+    script = WRAPPER.read_text(encoding="utf-8")
+    assert "flock -n" in script
+    assert "pg_dump" in script
+    assert 'git merge --ff-only "$target"' in script
+    assert "releases.orphaned" in script
+    assert script.count("orphaned-release canary is stale") == 2
+    assert '"${COMPOSE[@]}" up -d --build' in script
+    assert "[JWT_REDACTED]" in script
+    assert "observed_at" in script
+    assert "updated_at, observed" not in script
+    assert "down -v" not in script
+    assert "reset --hard" not in script
+
+
+def test_wrapper_rejects_unknown_commands():
+    script = WRAPPER.read_text(encoding="utf-8")
+    assert "allowed commands: status, logs, db-report, preflight, deploy" in script

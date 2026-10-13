@@ -22,20 +22,87 @@
 
 ## Доступ и секреты
 
-Создайте локальный SSH alias `mangalibre-prod` в `~/.ssh/config`. Приватный ключ
+Скопируйте [`ssh_config.example`](./ssh_config.example) в
+`C:\Users\arsal\.ssh\config`, заменив значения `CHANGE_ME`. Приватный ключ
 остаётся в системном `ssh-agent`/хранилище ОС. Не помещайте ключ, пароль БД или
 GitHub App private key в репозиторий и переменные MCP.
+
+Создайте отдельную пару ключей в PowerShell. Команда спросит passphrase — лучше
+задать её, а не оставлять ключ без защиты:
+
+```powershell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.ssh" | Out-Null
+ssh-keygen -t ed25519 -a 100 -f "$env:USERPROFILE\.ssh\mangalibre_prod" -C "mangalibre-ops"
+```
+
+Получатся два файла:
+
+- `mangalibre_prod` — приватный ключ, он остаётся только на этом компьютере;
+- `mangalibre_prod.pub` — публичный ключ, его нужно добавить на VPS пользователю
+  `codexagent` в `~/.ssh/authorized_keys`.
+
+Если пользователь `codexagent` ещё не создан на VPS, сначала создайте его через
+существующую административную учётную запись. Имя Linux-пользователя
+регистрозависимо. После
+установки публичного ключа каталог `~/.ssh` должен иметь режим `700`, а файл
+`authorized_keys` — `600`, и оба должны принадлежать `codexagent`.
+
+Добавьте приватный ключ в Windows OpenSSH agent:
+
+```powershell
+Get-Service ssh-agent | Set-Service -StartupType Automatic
+Start-Service ssh-agent
+ssh-add "$env:USERPROFILE\.ssh\mangalibre_prod"
+```
+
+Изменение режима и запуск `ssh-agent` могут потребовать PowerShell от имени
+администратора. Сам MCP получает доступ через агент и не читает passphrase.
 
 ```sshconfig
 Host mangalibre-prod
     HostName SERVER_ADDRESS
-    User deploy
-    IdentityFile ~/.ssh/mangalibre_prod
+    User codexagent
+    IdentityFile C:/Users/arsal/.ssh/mangalibre_prod
     IdentitiesOnly yes
 ```
 
-Сначала проверьте вручную: `ssh mangalibre-prod true`. Fingerprint хоста должен
-быть заранее проверен: MCP использует `StrictHostKeyChecking=yes`.
+Первое подключение выполните вручную и сверьте показанный fingerprint с VPS:
+
+```powershell
+ssh mangalibre-prod
+ssh mangalibre-prod true
+```
+
+MCP использует `StrictHostKeyChecking=yes`, поэтому неизвестный или изменившийся
+ключ сервера автоматически принят не будет.
+
+## Root wrapper на VPS
+
+`codexagent` не получает доступ к Docker socket и не владеет production-кодом.
+MCP вызывает через passwordless sudo только root-owned wrapper
+`/usr/local/sbin/mangalibre-ops`. Wrapper принимает фиксированный набор команд
+и повторно проверяет сервисы, отчёты, SHA и разрешение deploy на стороне VPS.
+
+Скопируйте каталог установки из PowerShell в корне локального репозитория:
+
+```powershell
+ssh mangalibre-prod 'mkdir -p ~/mangalibre-ops-install'
+scp ops-mcp/server/mangalibre-ops ops-mcp/server/mangalibre-ops.conf.example ops-mcp/server/install.sh mangalibre-prod:~/mangalibre-ops-install/
+```
+
+Затем один раз из root-сессии на VPS:
+
+```bash
+cd /home/codexagent/mangalibre-ops-install
+cp mangalibre-ops.conf.example mangalibre-ops.conf
+nano mangalibre-ops.conf
+bash install.sh
+```
+
+Установщик копирует wrapper и конфиг в root-owned системные пути, проверяет
+отдельное правило `sudoers` через `visudo` и сразу запускает read-only `status`
+от имени `codexagent`. В `/etc/mangalibre-ops.conf` сначала оставьте
+`ALLOW_DEPLOY=false`.
 
 ## Установка
 
@@ -56,16 +123,20 @@ args = ["-m", "mangalibre_ops_mcp.server"]
 
 [mcp_servers.mangalibre_ops.env]
 MANGALIBRE_OPS_SSH_HOST = "mangalibre-prod"
-MANGALIBRE_OPS_REMOTE_DIR = "/opt/mangalibre"
 MANGALIBRE_OPS_HEALTH_URL = "https://mangalibre.ru/api/health"
-MANGALIBRE_OPS_BACKUP_DIR = "/opt/backups/mangalibre"
-MANGALIBRE_OPS_DEPLOY_BRANCH = "master"
+MANGALIBRE_OPS_REMOTE_COMMAND = "/usr/local/sbin/mangalibre-ops"
 MANGALIBRE_OPS_ALLOW_DEPLOY = "false"
 ```
 
 Начинайте с `MANGALIBRE_OPS_ALLOW_DEPLOY=false`. После проверки read-only
 инструментов и SSH-доступа включите deploy вручную и перезапустите MCP. Для
 выкладки требуется дважды передать один и тот же полный 40-символьный SHA.
+
+После регистрации через `codex mcp add` Codex сам запускает этот stdio-процесс
+в тех сессиях, где загружена конфигурация MCP, и завершает его вместе с сессией.
+Отдельно запускать сервер в терминале не нужно. Это не Windows-служба и не
+постоянный процесс: при закрытом Codex MCP не работает. Соединение с VPS и
+нагрузка на production появляются только при вызове конкретного инструмента.
 
 ## Ограничения deploy
 

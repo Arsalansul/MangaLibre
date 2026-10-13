@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+readonly CONFIG=/etc/mangalibre-ops.conf
+[[ -r "$CONFIG" ]] || { echo "missing $CONFIG" >&2; exit 78; }
+# shellcheck source=/dev/null
+source "$CONFIG"
+
+readonly COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
+cd "$REPO_DIR"
+
+db_query() {
+  "${COMPOSE[@]}" exec -T db psql -U webmanga -d webmanga "$@"
+}
+
+fresh_canary() {
+  db_query -Atqc "select observed->>'measured_at' from canary_snapshots where signal='releases.orphaned' and (observed->>'measured_at')::timestamptz > now() - interval '30 minutes'"
+}
+
+case "${1:-}" in
+  status)
+    [[ $# = 1 ]]
+    printf '%s\n' '--- git ---'
+    git status --short --branch
+    git rev-parse HEAD
+    printf '%s\n' '--- compose ---'
+    "${COMPOSE[@]}" ps --format json
+    printf '%s\n' '--- disk ---'
+    df -h --output=source,size,used,avail,pcent,target / | tail -n 1
+    ;;
+  logs)
+    [[ $# = 3 ]]
+    case "$2" in backend|frontend|nginx|nyora-bridge|db|redis) ;; *) exit 64 ;; esac
+    [[ "$3" =~ ^[0-9]+$ ]] && (( 10#$3 >= 20 && 10#$3 <= 500 )) || exit 64
+    "${COMPOSE[@]}" logs --no-color --tail "$3" "$2" |
+      sed -E 's/(Bearer )[A-Za-z0-9._-]+/\1[REDACTED]/g; s/eyJ[A-Za-z0-9._-]+/[JWT_REDACTED]/g'
+    ;;
+  db-report)
+    [[ $# = 2 ]]
+    case "$2" in
+      canary_status) query="select signal, streak, observed_at, observed->>'measured_at' as measured_at from canary_snapshots order by signal" ;;
+      catalog_counts) query="select 'titles' as metric, count(*)::text as value from titles union all select 'chapters', count(*)::text from chapters" ;;
+      unavailable_releases) query="select source_key, count(*)::text as unavailable from source_releases where not is_available group by source_key order by count(*) desc" ;;
+      *) exit 64 ;;
+    esac
+    db_query --csv -c "$query"
+    ;;
+  preflight)
+    [[ $# = 2 && "$2" =~ ^[0-9a-f]{40}$ ]] || exit 64
+    [[ -z "$(git status --porcelain)" ]] || { echo 'working tree is dirty' >&2; exit 20; }
+    current=$(git rev-parse HEAD)
+    target=$(git ls-remote --exit-code origin "refs/heads/$BRANCH" | cut -f1)
+    [[ "$target" = "$2" ]] || { echo "requested SHA is not origin/$BRANCH: $target" >&2; exit 21; }
+    git merge-base --is-ancestor "$current" "$target" || { echo 'deployment is not fast-forward' >&2; exit 22; }
+    [[ -n "$(fresh_canary)" ]] || { echo 'orphaned-release canary is stale' >&2; exit 23; }
+    "${COMPOSE[@]}" ps
+    df -h --output=avail,pcent,target / | tail -n 1
+    ;;
+  deploy)
+    [[ $# = 2 && "$2" =~ ^[0-9a-f]{40}$ ]] || exit 64
+    [[ "${ALLOW_DEPLOY:-false}" = true ]] || { echo 'deploy is disabled in /etc/mangalibre-ops.conf' >&2; exit 77; }
+    exec 9>/run/lock/mangalibre-ops.lock
+    flock -n 9 || { echo 'another deployment is running' >&2; exit 30; }
+    [[ -z "$(git status --porcelain)" ]] || { echo 'working tree is dirty' >&2; exit 20; }
+    git fetch --prune origin "$BRANCH"
+    target=$(git rev-parse "origin/$BRANCH")
+    [[ "$target" = "$2" ]] || { echo "requested SHA is not origin/$BRANCH: $target" >&2; exit 21; }
+    current=$(git rev-parse HEAD)
+    git merge-base --is-ancestor "$current" "$target" || { echo 'deployment is not fast-forward' >&2; exit 22; }
+    [[ -n "$(fresh_canary)" ]] || { echo 'orphaned-release canary is stale' >&2; exit 23; }
+    install -d -m 700 "$BACKUP_DIR"
+    stamp=$(date -u +%Y%m%dT%H%M%SZ)
+    dump="/tmp/webmanga-mcp-$stamp.dump"
+    "${COMPOSE[@]}" exec -T db pg_dump -U webmanga -d webmanga --format=custom --no-owner --no-acl -f "$dump"
+    "${COMPOSE[@]}" cp "db:$dump" "$BACKUP_DIR/webmanga-$stamp.dump"
+    "${COMPOSE[@]}" exec -T db rm -f "$dump"
+    git merge --ff-only "$target"
+    "${COMPOSE[@]}" up -d --build
+    "${COMPOSE[@]}" ps
+    healthy=0
+    for _ in $(seq 1 12); do
+      if curl --fail --silent --show-error --max-time 20 "$HEALTH_URL"; then healthy=1; break; fi
+      sleep 10
+    done
+    [[ "$healthy" = 1 ]] || { echo 'public health endpoint did not recover' >&2; exit 24; }
+    printf '\nDEPLOYED_SHA=%s\nBACKUP=%s\n' "$(git rev-parse HEAD)" "$BACKUP_DIR/webmanga-$stamp.dump"
+    ;;
+  *) echo 'allowed commands: status, logs, db-report, preflight, deploy' >&2; exit 64 ;;
+esac
