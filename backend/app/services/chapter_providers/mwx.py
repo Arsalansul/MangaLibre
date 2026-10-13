@@ -1034,6 +1034,40 @@ class MwxChapterProvider:
                         candidate.get("published_at"), now=publication_now,
                     ),
                 ) for position, candidate in enumerate(chapters, 1))
+        # UniComics sometimes appends a named epilogue after an otherwise
+        # numbered run. The title and URL contain no issue number, but its
+        # position after the highest numbered issue is explicit. Give these
+        # recognised trailing releases decimal supplements without weakening
+        # strict handling for arbitrary malformed cards.
+        unicomics_trailing_numbers = {}
+        if self.parser == "unicomics":
+            regular_numbers = []
+            for candidate in chapters:
+                try:
+                    candidate_number, _ = chapter_number(
+                        candidate, single=len(chapters) == 1, parser=self.parser,
+                    )
+                    regular_numbers.append(Decimal(candidate_number))
+                except ParserError:
+                    continue
+            if regular_numbers:
+                base = max(regular_numbers)
+                suffix = 1
+                occupied = set(regular_numbers)
+                for candidate in chapters:
+                    label = plain(candidate.get("title", ""))
+                    path = urlsplit(candidate.get("link", "")).path
+                    if not re.search(r"(?:epilogue|epilog|эпилог)", f"{label} {path}", re.I):
+                        continue
+                    number = base + Decimal(suffix) / Decimal(10)
+                    while number in occupied:
+                        suffix += 1
+                        number = base + Decimal(suffix) / Decimal(10)
+                    unicomics_trailing_numbers[candidate.get("link", "")] = format(
+                        number.normalize(), "f",
+                    )
+                    occupied.add(number)
+                    suffix += 1
         items = {}
         numbers = set()
         number_urls = {}
@@ -1057,8 +1091,13 @@ class MwxChapterProvider:
             if is_placeholder_chapter(item, self.parser):
                 continue
             url = normalize_public_url(item["link"], self.html_hosts)
+            number = unicomics_trailing_numbers.get(item.get("link", ""))
+            volume = None
             try:
-                number, volume = chapter_number(item, single=len(chapters) == 1, parser=self.parser)
+                if number is None:
+                    number, volume = chapter_number(
+                        item, single=len(chapters) == 1, parser=self.parser,
+                    )
             except ParserError:
                 # MangaPoisk and YaoiPoisk publish unnumbered prose/bonus entries as
                 # `[extra]`. They cannot be merged or ordered reliably, but one

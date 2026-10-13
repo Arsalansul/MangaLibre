@@ -311,6 +311,31 @@ def test_unicomics_lettered_issue_is_a_decimal_supplement():
     assert [chapter.chapter_number for chapter in chapters] == ["6", "6.1"]
 
 
+def test_unicomics_epilogue_follows_numbered_issues():
+    provider = MwxChapterProvider({
+        "parser": "unicomics", "name": "UniComics", "language": "ru",
+        "html_hosts": ["unicomics.ru"], "image_hosts": ["unicomics.ru"],
+        "cover_hosts": ["unicomics.ru"], "enabled": True,
+    })
+
+    chapters = provider.chapters_from_metadata({"chapters": [
+        {
+            "link": "https://unicomics.ru/comics/online/world-of-warcraft-ashbringer-3",
+            "title": "World of Warcraft: Ashbringer #3",
+        },
+        {
+            "link": "https://unicomics.ru/comics/online/world-of-warcraft-ashbringer-4",
+            "title": "World of Warcraft: Ashbringer #4",
+        },
+        {
+            "link": "https://unicomics.ru/comics/online/world-of-warcraft-ashbringer-epilog",
+            "title": "World of Warcraft: Ashbringer. Epilogue",
+        },
+    ]})
+
+    assert [chapter.chapter_number for chapter in chapters] == ["3", "4", "4.1"]
+
+
 def test_yaoipoisk_blank_label_uses_stable_url_identity():
     assert chapter_number({
         "title": "",
