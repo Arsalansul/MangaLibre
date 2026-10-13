@@ -100,6 +100,8 @@ migration/**/*.gz
 !.agents/skills/webmanga-data-repair/SKILL.md
 !.agents/skills/webmanga-product-research/
 !.agents/skills/webmanga-product-research/SKILL.md
+!.agents/skills/webmanga-testing/
+!.agents/skills/webmanga-testing/SKILL.md
 .claude
 .impeccable
 
