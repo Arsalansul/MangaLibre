@@ -11,7 +11,10 @@
 - `mangalibre_health` — публичный HTTPS `/api/health`.
 - `mangalibre_logs` — последние 20–500 строк одного разрешённого сервиса.
 - `mangalibre_db_report` — только именованные read-only отчёты:
-  `canary_status`, `catalog_counts`, `unavailable_releases`.
+  `canary_status`, `catalog_counts`, `unavailable_releases`,
+  `retired_chapter_diagnostics`. Последний показывает сохранённые baseline,
+  settled/young, streak и до пяти затронутых тайтлов на источник за последние
+  48 часов; он не принимает SQL или параметры выборки от вызывающей стороны.
 - `mangalibre_deploy_preflight` — clean tree, точный SHA `origin/master`,
   fast-forward, свежая канарейка, Compose и диск.
 - `mangalibre_deploy` — backup PostgreSQL и выкладка точного SHA через

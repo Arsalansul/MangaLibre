@@ -15,6 +15,10 @@ def test_wrapper_contains_deploy_safety_invariants():
     assert "[JWT_REDACTED]" in script
     assert "observed_at" in script
     assert "updated_at, observed" not in script
+    assert "retired_chapter_diagnostics" in script
+    assert "recent_orphans" in script
+    assert "release.updated_at >= now() - interval '48 hours'" in script
+    assert "source_rank <= 5" in script
     assert "down -v" not in script
     assert "reset --hard" not in script
 

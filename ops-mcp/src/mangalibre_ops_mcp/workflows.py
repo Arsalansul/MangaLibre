@@ -9,7 +9,12 @@ from .runner import CommandResult, RemoteCommandError
 
 
 SERVICES = frozenset({"backend", "frontend", "nginx", "nyora-bridge", "db", "redis"})
-REPORTS = frozenset({"canary_status", "catalog_counts", "unavailable_releases"})
+REPORTS = frozenset({
+    "canary_status",
+    "catalog_counts",
+    "retired_chapter_diagnostics",
+    "unavailable_releases",
+})
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 
 

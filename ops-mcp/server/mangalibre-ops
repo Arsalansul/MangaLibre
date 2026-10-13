@@ -40,6 +40,99 @@ case "${1:-}" in
     case "$2" in
       canary_status) query="select signal, streak, observed_at, observed->>'measured_at' as measured_at from canary_snapshots order by signal" ;;
       catalog_counts) query="select 'titles' as metric, count(*)::text as value from titles union all select 'chapters', count(*)::text from chapters" ;;
+      retired_chapter_diagnostics) query="
+        with snapshot as (
+          select observed
+          from canary_snapshots
+          where signal = 'releases.orphaned'
+        ), source_keys as (
+          select jsonb_object_keys(coalesce(observed::jsonb->'baselines', '{}'::jsonb)) as source_key from snapshot
+          union
+          select jsonb_object_keys(coalesce(observed::jsonb->'settled', '{}'::jsonb)) from snapshot
+          union
+          select jsonb_object_keys(coalesce(observed::jsonb->'young', '{}'::jsonb)) from snapshot
+          union
+          select jsonb_object_keys(coalesce(observed::jsonb->'streaks', '{}'::jsonb)) from snapshot
+        ), summaries as (
+          select
+            key.source_key,
+            coalesce((snapshot.observed->'baselines'->>key.source_key)::bigint, 0) as baseline,
+            coalesce((snapshot.observed->'settled'->>key.source_key)::bigint, 0) as settled,
+            coalesce((snapshot.observed->'young'->>key.source_key)::bigint, 0) as young,
+            coalesce((snapshot.observed->'streaks'->>key.source_key)::integer, 0) as streak,
+            snapshot.observed->>'measured_at' as measured_at
+          from snapshot
+          cross join source_keys as key
+        ), recent_orphans as (
+          select
+            release.source_key,
+            chapter.title_id,
+            title.title,
+            release.language,
+            count(*)::bigint as retired_chapters,
+            (array_agg(chapter.chapter_number order by release.updated_at desc, chapter.id desc))[1:10] as sample_chapters,
+            min(release.updated_at) as first_retired_at,
+            max(release.updated_at) as last_retired_at
+          from source_releases as release
+          join logical_chapters as chapter on chapter.id = release.logical_chapter_id
+          join titles as title on title.id = chapter.title_id
+          where not release.is_available
+            and release.updated_at >= now() - interval '48 hours'
+            and not exists (
+              select 1
+              from source_releases as available
+              where available.logical_chapter_id = release.logical_chapter_id
+                and available.language = release.language
+                and available.is_available
+            )
+          group by release.source_key, chapter.title_id, title.title, release.language
+        ), ranked_orphans as (
+          select recent_orphans.*,
+                 row_number() over (
+                   partition by source_key
+                   order by retired_chapters desc, last_retired_at desc, title_id
+                 ) as source_rank
+          from recent_orphans
+        )
+        select
+          'summary'::text as row_type,
+          summary.source_key,
+          summary.baseline,
+          summary.settled,
+          summary.young,
+          summary.streak,
+          summary.settled - summary.baseline as delta,
+          null::integer as title_id,
+          null::text as title,
+          null::text as language,
+          null::bigint as retired_chapters,
+          null::text[] as sample_chapters,
+          null::timestamptz as first_retired_at,
+          null::timestamptz as last_retired_at,
+          summary.measured_at
+        from summaries as summary
+        union all
+        select
+          'recent_example',
+          orphan.source_key,
+          coalesce(summary.baseline, 0),
+          coalesce(summary.settled, 0),
+          coalesce(summary.young, 0),
+          coalesce(summary.streak, 0),
+          coalesce(summary.settled - summary.baseline, 0),
+          orphan.title_id,
+          orphan.title,
+          orphan.language,
+          orphan.retired_chapters,
+          orphan.sample_chapters,
+          orphan.first_retired_at,
+          orphan.last_retired_at,
+          summary.measured_at
+        from ranked_orphans as orphan
+        left join summaries as summary using (source_key)
+        where orphan.source_rank <= 5
+        order by source_key, row_type desc, retired_chapters desc nulls last, title_id
+      " ;;
       unavailable_releases) query="select source_key, count(*)::text as unavailable from source_releases where not is_available group by source_key order by count(*) desc" ;;
       *) exit 64 ;;
     esac

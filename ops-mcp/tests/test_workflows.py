@@ -41,6 +41,12 @@ def test_database_accepts_only_named_reports():
     runner = FakeRunner()
     asyncio.run(workflows.get_db_report(settings(), runner, "canary_status"))
     assert runner.calls[0] == (("db-report", "canary_status"), None)
+    asyncio.run(
+        workflows.get_db_report(settings(), runner, "retired_chapter_diagnostics")
+    )
+    assert runner.calls[1] == (
+        ("db-report", "retired_chapter_diagnostics"), None
+    )
     with pytest.raises(ValueError):
         asyncio.run(workflows.get_db_report(settings(), runner, "select * from users"))
 
