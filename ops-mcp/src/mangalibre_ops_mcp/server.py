@@ -86,6 +86,79 @@ async def mangalibre_db_report(report: str) -> dict[str, object]:
 @mcp.tool(annotations=ToolAnnotations(
     readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True
 ))
+async def mangalibre_ambiguous_queue(page: int = 1, limit: int = 10,
+                                     source: str = "") -> dict[str, object]:
+    """List scored ambiguous groups exactly as the admin queue sees them."""
+    try:
+        settings, runner = _context()
+        return await workflows.get_ambiguous_queue(
+            settings, runner, page=page, limit=limit, source=source,
+        )
+    except Exception as exc:
+        return _safe_error(exc)
+
+
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True
+))
+async def mangalibre_ambiguous_requeue_preview() -> dict[str, object]:
+    """Preview rows current matching rules can return to automatic import."""
+    try:
+        settings, runner = _context()
+        return await workflows.preview_ambiguous_requeue(settings, runner)
+    except Exception as exc:
+        return _safe_error(exc)
+
+
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True
+))
+async def mangalibre_ambiguous_requeue(confirm: bool = False) -> dict[str, object]:
+    """Re-score the full queue and requeue only rows current rules can decide."""
+    try:
+        settings, runner = _context()
+        return await workflows.requeue_ambiguous(settings, runner, confirm)
+    except Exception as exc:
+        return _safe_error(exc)
+
+
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True
+))
+async def mangalibre_ambiguous_resolve(candidate_ids: list[int], action: str,
+                                       title_id: int | None = None,
+                                       confirm: bool = False) -> dict[str, object]:
+    """Resolve one exact group by linking, creating a title, or skipping it."""
+    try:
+        settings, runner = _context()
+        return await workflows.resolve_ambiguous(
+            settings, runner, candidate_ids=candidate_ids, action=action,
+            title_id=title_id, confirm=confirm,
+        )
+    except Exception as exc:
+        return _safe_error(exc)
+
+
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True
+))
+async def mangalibre_ambiguous_merge_link(candidate_ids: list[int], keep_id: int,
+                                          drop_id: int,
+                                          confirm: bool = False) -> dict[str, object]:
+    """Merge a duplicate pair and attach one exact ambiguous group atomically."""
+    try:
+        settings, runner = _context()
+        return await workflows.merge_link_ambiguous(
+            settings, runner, candidate_ids=candidate_ids,
+            keep_id=keep_id, drop_id=drop_id, confirm=confirm,
+        )
+    except Exception as exc:
+        return _safe_error(exc)
+
+
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True
+))
 async def mangalibre_deploy_preflight(commit_sha: str) -> dict[str, object]:
     """Verify exact origin SHA, clean fast-forward state, canary evidence, services, and disk."""
     try:

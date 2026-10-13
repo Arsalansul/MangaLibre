@@ -47,8 +47,63 @@ def test_database_accepts_only_named_reports():
     assert runner.calls[1] == (
         ("db-report", "retired_chapter_diagnostics"), None
     )
+    asyncio.run(workflows.get_db_report(settings(), runner, "ambiguous_queue"))
+    assert runner.calls[2] == (("db-report", "ambiguous_queue"), None)
     with pytest.raises(ValueError):
         asyncio.run(workflows.get_db_report(settings(), runner, "select * from users"))
+
+
+def test_ambiguous_queue_arguments_are_bounded():
+    runner = FakeRunner()
+    asyncio.run(workflows.get_ambiguous_queue(
+        settings(), runner, page=2, limit=10, source="mwx-remanga",
+    ))
+    assert runner.calls[0] == (
+        ("ambiguous-list", "mwx-remanga", "2", "10"), 120,
+    )
+    with pytest.raises(ValueError):
+        asyncio.run(workflows.get_ambiguous_queue(
+            settings(), runner, page=1, limit=100, source="",
+        ))
+    with pytest.raises(ValueError):
+        asyncio.run(workflows.get_ambiguous_queue(
+            settings(), runner, page=1, limit=10, source="x;id",
+        ))
+
+
+def test_ambiguous_mutations_require_both_feature_flag_and_confirmation():
+    runner = FakeRunner()
+    with pytest.raises(PermissionError):
+        asyncio.run(workflows.resolve_ambiguous(
+            settings(), runner, candidate_ids=[1], action="skip",
+            title_id=None, confirm=True,
+        ))
+    enabled = settings(allow_ambiguous_mutations=True)
+    with pytest.raises(ValueError):
+        asyncio.run(workflows.resolve_ambiguous(
+            enabled, runner, candidate_ids=[1], action="skip",
+            title_id=None, confirm=False,
+        ))
+    asyncio.run(workflows.resolve_ambiguous(
+        enabled, runner, candidate_ids=[1, 2], action="link",
+        title_id=9, confirm=True,
+    ))
+    assert runner.calls == [(("ambiguous-resolve", "1,2", "link", "9"), 300)]
+
+
+def test_merge_link_requires_distinct_positive_titles():
+    runner = FakeRunner()
+    enabled = settings(allow_ambiguous_mutations=True)
+    with pytest.raises(ValueError):
+        asyncio.run(workflows.merge_link_ambiguous(
+            enabled, runner, candidate_ids=[1], keep_id=5, drop_id=5, confirm=True,
+        ))
+    asyncio.run(workflows.merge_link_ambiguous(
+        enabled, runner, candidate_ids=[1], keep_id=5, drop_id=6, confirm=True,
+    ))
+    assert runner.calls == [
+        (("ambiguous-merge-link", "1", "5", "6"), 600),
+    ]
 
 
 def test_deploy_requires_full_sha_confirmation_and_feature_flag():

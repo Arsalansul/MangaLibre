@@ -5,6 +5,8 @@ what matters here is which rows end up grouped together and what a single
 decision does to all of them, neither of which a request round trip shows
 better.
 """
+import argparse
+
 import pytest
 from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy import select
@@ -27,6 +29,7 @@ from app.models.models import (
     Author, Base, LogicalChapter, MwxCatalogCandidate, SourceTitleMapping, Title,
     TitleAuthor, TitleRelation, User,
 )
+from app.scripts.ambiguous_ops import _assert_one_group, _candidate_ids
 from app.services.title_match import group_key_for
 
 
@@ -76,6 +79,29 @@ def _card(source_key: str, name: str, matches, scores=None, **snapshot) -> MwxCa
 
 async def _queue(db, admin, **kwargs):
     return await list_ambiguous_mwx(page=1, limit=25, source=None, current_user=admin, db=db, **kwargs)
+
+
+def test_ops_candidate_ids_are_strict_and_bounded():
+    assert _candidate_ids("3,5") == [3, 5]
+    with pytest.raises(argparse.ArgumentTypeError):
+        _candidate_ids("3,3")
+    with pytest.raises(argparse.ArgumentTypeError):
+        _candidate_ids("3;5")
+
+
+@pytest.mark.asyncio
+async def test_ops_mutation_requires_exactly_one_queue_group():
+    db = await _session()
+    first = await _title(db, "First")
+    second = await _title(db, "Second")
+    one = _card("mwx-a", "First", [first.id])
+    two = _card("mwx-b", "Second", [second.id])
+    db.add_all([one, two])
+    await db.commit()
+
+    await _assert_one_group(db, [one.id])
+    with pytest.raises(ValueError, match="one ambiguous group"):
+        await _assert_one_group(db, [one.id, two.id])
 
 
 @pytest.mark.asyncio

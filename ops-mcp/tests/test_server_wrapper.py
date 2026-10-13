@@ -16,6 +16,11 @@ def test_wrapper_contains_deploy_safety_invariants():
     assert "observed_at" in script
     assert "updated_at, observed" not in script
     assert "retired_chapter_diagnostics" in script
+    assert "ambiguous_queue" in script
+    assert "ambiguous-list" in script
+    assert "ALLOW_AMBIGUOUS_MUTATIONS" in script
+    assert "mangalibre-ambiguous.lock" in script
+    assert "app.scripts.ambiguous_ops" in script
     assert "recent_orphans" in script
     assert "release.updated_at >= now() - interval '48 hours'" in script
     assert "source_rank <= 5" in script
@@ -25,4 +30,4 @@ def test_wrapper_contains_deploy_safety_invariants():
 
 def test_wrapper_rejects_unknown_commands():
     script = WRAPPER.read_text(encoding="utf-8")
-    assert "allowed commands: status, logs, db-report, preflight, deploy" in script
+    assert "ambiguous-merge-link, preflight, deploy" in script

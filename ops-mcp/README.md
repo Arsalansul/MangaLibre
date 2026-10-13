@@ -11,7 +11,7 @@
 - `mangalibre_health` — публичный HTTPS `/api/health`.
 - `mangalibre_logs` — последние 20–500 строк одного разрешённого сервиса.
 - `mangalibre_db_report` — только именованные read-only отчёты:
-  `canary_status`, `catalog_counts`, `unavailable_releases`,
+  `canary_status`, `catalog_counts`, `ambiguous_queue`, `unavailable_releases`,
   `retired_chapter_diagnostics`. Последний показывает сохранённые baseline,
   settled/young, streak и до пяти затронутых тайтлов на источник за последние
   48 часов; он не принимает SQL или параметры выборки от вызывающей стороны.
@@ -19,9 +19,22 @@
   fast-forward, свежая канарейка, Compose и диск.
 - `mangalibre_deploy` — backup PostgreSQL и выкладка точного SHA через
   `git merge --ff-only` и production Compose.
+- `mangalibre_ambiguous_queue` — постранично показывает спорные группы с
+  карточками источников, актуальными оценками совпадения и возможными дублями.
+- `mangalibre_ambiguous_requeue_preview` — без записи оценивает, сколько
+  старых вопросов уже умеют решить текущие правила сопоставления.
+- `mangalibre_ambiguous_requeue` — после явного подтверждения возвращает такие
+  строки автоматическому импорту; слепые строки без описания не трогает.
+- `mangalibre_ambiguous_resolve` — решает одну точную группу: привязать к ID,
+  создать отдельный тайтл или пропустить.
+- `mangalibre_ambiguous_merge_link` — атомарно объединяет два предложенных
+  дубля и привязывает к оставшемуся тайтлу карточки одной группы.
 
-Произвольных SQL и shell-команд намеренно нет. Restore, rollback, удаление
-данных и изменение canary baseline не входят в MCP.
+Произвольных SQL и shell-команд намеренно нет. Каждая запись в спорную очередь
+проверяет точные числовые ID и принадлежность одной группе, сериализуется
+отдельным production lock и по умолчанию отключена с обеих сторон. Restore,
+rollback, удаление произвольных данных и изменение canary baseline не входят в
+MCP.
 
 ## Доступ и секреты
 
@@ -105,7 +118,7 @@ bash install.sh
 Установщик копирует wrapper и конфиг в root-owned системные пути, проверяет
 отдельное правило `sudoers` через `visudo` и сразу запускает read-only `status`
 от имени `codexagent`. В `/etc/mangalibre-ops.conf` сначала оставьте
-`ALLOW_DEPLOY=false`.
+`ALLOW_DEPLOY=false` и `ALLOW_AMBIGUOUS_MUTATIONS=false`.
 
 ## Установка
 
@@ -129,11 +142,18 @@ MANGALIBRE_OPS_SSH_HOST = "mangalibre-prod"
 MANGALIBRE_OPS_HEALTH_URL = "https://mangalibre.ru/api/health"
 MANGALIBRE_OPS_REMOTE_COMMAND = "/usr/local/sbin/mangalibre-ops"
 MANGALIBRE_OPS_ALLOW_DEPLOY = "false"
+MANGALIBRE_OPS_ALLOW_AMBIGUOUS_MUTATIONS = "false"
 ```
 
 Начинайте с `MANGALIBRE_OPS_ALLOW_DEPLOY=false`. После проверки read-only
 инструментов и SSH-доступа включите deploy вручную и перезапустите MCP. Для
 выкладки требуется дважды передать один и тот же полный 40-символьный SHA.
+
+Изменения спорной очереди требуют одновременно установить
+`ALLOW_AMBIGUOUS_MUTATIONS=true` в root-owned конфиге VPS и
+`MANGALIBRE_OPS_ALLOW_AMBIGUOUS_MUTATIONS=true` в локальном окружении MCP,
+после чего перезапустить MCP. Каждый изменяющий инструмент дополнительно
+требует `confirm=true`; read-only просмотр и preview доступны без флагов.
 
 После регистрации через `codex mcp add` Codex сам запускает этот stdio-процесс
 в тех сессиях, где загружена конфигурация MCP, и завершает его вместе с сессией.

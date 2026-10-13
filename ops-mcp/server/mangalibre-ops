@@ -38,6 +38,26 @@ case "${1:-}" in
   db-report)
     [[ $# = 2 ]]
     case "$2" in
+      ambiguous_queue) query="
+        with queue as (
+          select source_key,
+                 coalesce(group_key, 'row-' || id::text) as effective_group,
+                 updated_at
+          from mwx_catalog_candidates
+          where state = 'ambiguous'
+        ), by_source as (
+          select source_key, count(*)::bigint as cards,
+                 count(distinct effective_group)::bigint as groups,
+                 min(updated_at) as oldest, max(updated_at) as newest
+          from queue group by source_key
+        )
+        select source_key, cards, groups, oldest, newest from by_source
+        union all
+        select '__total__', count(*), count(distinct effective_group),
+               min(updated_at), max(updated_at)
+        from queue
+        order by source_key
+      " ;;
       canary_status) query="select signal, streak, observed_at, observed->>'measured_at' as measured_at from canary_snapshots order by signal" ;;
       catalog_counts) query="select 'titles' as metric, count(*)::text as value from titles union all select 'chapters', count(*)::text from chapters" ;;
       retired_chapter_diagnostics) query="
@@ -138,6 +158,60 @@ case "${1:-}" in
     esac
     db_query --csv -c "$query"
     ;;
+  ambiguous-list)
+    [[ $# = 4 ]] || exit 64
+    [[ "$2" = - || "$2" =~ ^[a-z0-9_-]{1,64}$ ]] || exit 64
+    [[ "$3" =~ ^[0-9]+$ ]] && (( 10#$3 >= 1 )) || exit 64
+    [[ "$4" =~ ^[0-9]+$ ]] && (( 10#$4 >= 1 && 10#$4 <= 25 )) || exit 64
+    args=(python -m app.scripts.ambiguous_ops list --page "$3" --limit "$4")
+    [[ "$2" = - ]] || args+=(--source "$2")
+    "${COMPOSE[@]}" exec -T backend "${args[@]}"
+    ;;
+  ambiguous-requeue-preview)
+    [[ $# = 1 ]] || exit 64
+    "${COMPOSE[@]}" exec -T backend \
+      python -m app.scripts.backfill_ambiguous_matches --dry-run --show 10
+    ;;
+  ambiguous-requeue)
+    [[ $# = 1 ]] || exit 64
+    [[ "${ALLOW_AMBIGUOUS_MUTATIONS:-false}" = true ]] || {
+      echo 'ambiguous mutations are disabled in /etc/mangalibre-ops.conf' >&2
+      exit 77
+    }
+    exec 9>/run/lock/mangalibre-ambiguous.lock
+    flock -n 9 || { echo 'another ambiguity operation is running' >&2; exit 30; }
+    "${COMPOSE[@]}" exec -T backend \
+      python -m app.scripts.backfill_ambiguous_matches
+    ;;
+  ambiguous-resolve)
+    [[ $# = 4 ]] || exit 64
+    [[ "$2" =~ ^[1-9][0-9]*(,[1-9][0-9]*){0,49}$ ]] || exit 64
+    case "$3" in link|create|skip) ;; *) exit 64 ;; esac
+    [[ "$4" =~ ^[0-9]+$ ]] || exit 64
+    if [[ "$3" = link ]]; then (( 10#$4 >= 1 )) || exit 64; else [[ "$4" = 0 ]] || exit 64; fi
+    [[ "${ALLOW_AMBIGUOUS_MUTATIONS:-false}" = true ]] || {
+      echo 'ambiguous mutations are disabled in /etc/mangalibre-ops.conf' >&2
+      exit 77
+    }
+    exec 9>/run/lock/mangalibre-ambiguous.lock
+    flock -n 9 || { echo 'another ambiguity operation is running' >&2; exit 30; }
+    args=(python -m app.scripts.ambiguous_ops resolve --candidate-ids "$2" --action "$3")
+    [[ "$3" = link ]] && args+=(--title-id "$4")
+    "${COMPOSE[@]}" exec -T backend "${args[@]}"
+    ;;
+  ambiguous-merge-link)
+    [[ $# = 4 ]] || exit 64
+    [[ "$2" =~ ^[1-9][0-9]*(,[1-9][0-9]*){0,49}$ ]] || exit 64
+    [[ "$3" =~ ^[1-9][0-9]*$ && "$4" =~ ^[1-9][0-9]*$ && "$3" != "$4" ]] || exit 64
+    [[ "${ALLOW_AMBIGUOUS_MUTATIONS:-false}" = true ]] || {
+      echo 'ambiguous mutations are disabled in /etc/mangalibre-ops.conf' >&2
+      exit 77
+    }
+    exec 9>/run/lock/mangalibre-ambiguous.lock
+    flock -n 9 || { echo 'another ambiguity operation is running' >&2; exit 30; }
+    "${COMPOSE[@]}" exec -T backend python -m app.scripts.ambiguous_ops merge-link \
+      --candidate-ids "$2" --keep-id "$3" --drop-id "$4"
+    ;;
   preflight)
     [[ $# = 2 && "$2" =~ ^[0-9a-f]{40}$ ]] || exit 64
     [[ -z "$(git status --porcelain)" ]] || { echo 'working tree is dirty' >&2; exit 20; }
@@ -178,5 +252,5 @@ case "${1:-}" in
     [[ "$healthy" = 1 ]] || { echo 'public health endpoint did not recover' >&2; exit 24; }
     printf '\nDEPLOYED_SHA=%s\nBACKUP=%s\n' "$(git rev-parse HEAD)" "$BACKUP_DIR/webmanga-$stamp.dump"
     ;;
-  *) echo 'allowed commands: status, logs, db-report, preflight, deploy' >&2; exit 64 ;;
+  *) echo 'allowed commands: status, logs, db-report, ambiguous-list, ambiguous-requeue-preview, ambiguous-requeue, ambiguous-resolve, ambiguous-merge-link, preflight, deploy' >&2; exit 64 ;;
 esac

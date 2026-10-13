@@ -9,6 +9,7 @@ def test_accepts_ssh_alias_and_https_url():
         health_url="https://mangalibre.ru/api/health",
     )
     assert settings.allow_deploy is False
+    assert settings.allow_ambiguous_mutations is False
 
 
 @pytest.mark.parametrize("host", ["user@host", "host;id", "host name", ""])

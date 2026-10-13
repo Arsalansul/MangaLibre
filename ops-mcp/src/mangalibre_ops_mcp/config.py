@@ -29,6 +29,7 @@ class Settings:
     health_url: str = "https://example.invalid/api/health"
     remote_command: str = "/usr/local/sbin/mangalibre-ops"
     allow_deploy: bool = False
+    allow_ambiguous_mutations: bool = False
     command_timeout_seconds: int = 60
     deploy_timeout_seconds: int = 900
     max_output_chars: int = 30_000
@@ -63,6 +64,9 @@ class Settings:
                 "MANGALIBRE_OPS_REMOTE_COMMAND", "/usr/local/sbin/mangalibre-ops"
             ),
             allow_deploy=_bool_env("MANGALIBRE_OPS_ALLOW_DEPLOY"),
+            allow_ambiguous_mutations=_bool_env(
+                "MANGALIBRE_OPS_ALLOW_AMBIGUOUS_MUTATIONS"
+            ),
             command_timeout_seconds=int(os.getenv("MANGALIBRE_OPS_COMMAND_TIMEOUT_SECONDS", "60")),
             deploy_timeout_seconds=int(os.getenv("MANGALIBRE_OPS_DEPLOY_TIMEOUT_SECONDS", "900")),
             max_output_chars=int(os.getenv("MANGALIBRE_OPS_MAX_OUTPUT_CHARS", "30000")),

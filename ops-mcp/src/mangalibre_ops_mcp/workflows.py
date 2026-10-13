@@ -10,12 +10,14 @@ from .runner import CommandResult, RemoteCommandError
 
 SERVICES = frozenset({"backend", "frontend", "nginx", "nyora-bridge", "db", "redis"})
 REPORTS = frozenset({
+    "ambiguous_queue",
     "canary_status",
     "catalog_counts",
     "retired_chapter_diagnostics",
     "unavailable_releases",
 })
 _SHA = re.compile(r"^[0-9a-f]{40}$")
+_SOURCE = re.compile(r"^[a-z0-9_-]{0,64}$")
 
 
 class Runner(Protocol):
@@ -47,6 +49,94 @@ async def get_db_report(settings: Settings, runner: Runner,
     if report not in REPORTS:
         raise ValueError(f"report must be one of: {', '.join(sorted(REPORTS))}")
     return _result(f"db_report:{report}", await runner.run("db-report", report))
+
+
+async def get_ambiguous_queue(settings: Settings, runner: Runner, *, page: int,
+                              limit: int, source: str = "") -> dict[str, object]:
+    if page < 1:
+        raise ValueError("page must be positive")
+    if not 1 <= limit <= 25:
+        raise ValueError("limit must be between 1 and 25")
+    if not _SOURCE.fullmatch(source):
+        raise ValueError("source must contain only lowercase letters, digits, _ or -")
+    return _result(
+        "ambiguous_queue",
+        await runner.run("ambiguous-list", source or "-", str(page), str(limit), timeout=120),
+    )
+
+
+async def preview_ambiguous_requeue(settings: Settings, runner: Runner) -> dict[str, object]:
+    return _result(
+        "ambiguous_requeue_preview",
+        await runner.run("ambiguous-requeue-preview", timeout=300),
+    )
+
+
+def _candidate_csv(candidate_ids: list[int]) -> str:
+    if not 1 <= len(candidate_ids) <= 50:
+        raise ValueError("provide between 1 and 50 candidate ids")
+    if len(candidate_ids) != len(set(candidate_ids)) or any(
+        not isinstance(value, int) or isinstance(value, bool) or value < 1
+        for value in candidate_ids
+    ):
+        raise ValueError("candidate ids must be unique positive integers")
+    return ",".join(str(value) for value in candidate_ids)
+
+
+def _require_ambiguous_mutations(settings: Settings, confirm: bool) -> None:
+    if not confirm:
+        raise ValueError("confirm must be true")
+    if not settings.allow_ambiguous_mutations:
+        raise PermissionError(
+            "ambiguous mutations are disabled locally; set "
+            "MANGALIBRE_OPS_ALLOW_AMBIGUOUS_MUTATIONS=true"
+        )
+
+
+async def requeue_ambiguous(settings: Settings, runner: Runner,
+                            confirm: bool) -> dict[str, object]:
+    _require_ambiguous_mutations(settings, confirm)
+    return _result(
+        "ambiguous_requeue",
+        await runner.run("ambiguous-requeue", timeout=600),
+    )
+
+
+async def resolve_ambiguous(settings: Settings, runner: Runner, *,
+                            candidate_ids: list[int], action: str,
+                            title_id: int | None, confirm: bool) -> dict[str, object]:
+    _require_ambiguous_mutations(settings, confirm)
+    if action not in {"link", "create", "skip"}:
+        raise ValueError("action must be link, create or skip")
+    if action == "link" and (not isinstance(title_id, int) or isinstance(title_id, bool)
+                             or title_id < 1):
+        raise ValueError("link requires a positive title_id")
+    if action != "link" and title_id is not None:
+        raise ValueError("title_id is accepted only for link")
+    return _result(
+        "ambiguous_resolve",
+        await runner.run(
+            "ambiguous-resolve", _candidate_csv(candidate_ids), action,
+            str(title_id or 0), timeout=300,
+        ),
+    )
+
+
+async def merge_link_ambiguous(settings: Settings, runner: Runner, *,
+                               candidate_ids: list[int], keep_id: int,
+                               drop_id: int, confirm: bool) -> dict[str, object]:
+    _require_ambiguous_mutations(settings, confirm)
+    if (not isinstance(keep_id, int) or isinstance(keep_id, bool) or keep_id < 1
+            or not isinstance(drop_id, int) or isinstance(drop_id, bool) or drop_id < 1
+            or keep_id == drop_id):
+        raise ValueError("keep_id and drop_id must be different positive integers")
+    return _result(
+        "ambiguous_merge_link",
+        await runner.run(
+            "ambiguous-merge-link", _candidate_csv(candidate_ids),
+            str(keep_id), str(drop_id), timeout=600,
+        ),
+    )
 
 
 async def deploy_preflight(settings: Settings, runner: Runner,
