@@ -272,3 +272,45 @@ async def test_a_refused_sign_in_does_not_park_the_mapping(monkeypatch):
     await module._refresh_one(1, 2, "mwx-mangabuff", "https://mangabuff.ru/manga/a")
 
     stop.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_missing_mwx_page_is_parked_without_a_parser_issue(monkeypatch):
+    """A removed title URL is a stale mapping, not evidence of bad markup."""
+    module = chapter_refresh_module
+
+    class _Db:
+        async def rollback(self):
+            pass
+
+    class _Session:
+        async def __aenter__(self):
+            return _Db()
+
+        async def __aexit__(self, *exc):
+            return False
+
+    request = httpx.Request("GET", "https://example.test/title")
+    missing = httpx.HTTPStatusError(
+        "404", request=request, response=httpx.Response(404, request=request),
+    )
+    wrapped = ParserError("chapters not found")
+    wrapped.__cause__ = missing
+
+    class _Sync:
+        def __init__(self, db):
+            pass
+
+        async def sync_title_chapters(self, title_id, source_key=None):
+            raise wrapped
+
+    stop = AsyncMock()
+    monkeypatch.setattr(module, "background_session", lambda: _Session())
+    monkeypatch.setattr(module, "SyncService", _Sync)
+    monkeypatch.setattr(module, "_stop_source", stop)
+    monkeypatch.setattr(module.redis_lock_manager, "shorten", AsyncMock())
+
+    await module._refresh_one(1, 2, "mwx-mangapoisk", "https://example.test/title")
+
+    stop.assert_awaited_once()
+    assert stop.await_args.kwargs["report_parser_failure"] is False
