@@ -52,3 +52,31 @@ the commit SHA and tests and has then been closed. If commenting or closing
 fails, report that failure and leave the run incomplete instead of presenting
 the code commit as a completed issue pass. Issues intentionally left unresolved
 must remain open and receive no misleading completion comment.
+
+## Production handoff
+
+After completing one or more parser-error repairs, always give the user a
+copy-pasteable production rollout block for the verified commit. Derive it from
+the actual diff and `docs/deploy.html`; do not claim that every repair needs a
+database migration or a full-stack rebuild.
+
+- Use both production Compose files in every Compose command:
+  `docker-compose.yml` and `docker-compose.prod.yml`.
+- Begin in `/opt/mangalibre/MangaLibre`, require `git pull --ff-only`, and name
+  the expected commit SHA so the user can verify what was fetched.
+- Rebuild and restart only the affected services. Parser/backend changes
+  normally require `backend`; include `frontend`, `nyora-bridge`, or `nginx`
+  only when their files or build inputs changed.
+- If `backend/init_db.py` or another schema authority changed, explicitly say
+  that the normal backend startup applies the repeatable schema update. Include
+  the runbook's pre-deploy PostgreSQL backup step for a material schema or data
+  change. Never recommend Alembic for this repository.
+- Include `docker compose ... config`, `up -d --build <services>`, `ps`, the
+  public `/api/health` check, and bounded logs for the restarted services.
+- Mention any separate, reviewed data-repair command only when the commit
+  actually requires it. Do not invent a database update step for parser-only
+  code.
+- Do not execute the production commands. The user performs the deployment.
+
+Keep the rollout commands together at the end of the report, after the commit
+SHA, tests, and closed issue numbers.
