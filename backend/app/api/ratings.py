@@ -66,6 +66,7 @@ async def rate_title(
     # Rebuild from the imported starting weight plus current local votes. This
     # also handles a reader changing an existing vote without double counting.
     await rebuild_title_rating(db, title)
+    current_user.recommendation_profile_version += 1
     await db.commit()
 
     return {"title_id": title_id, "average_score": title.rating, "total_votes": title.rating_count, "user_score": score}

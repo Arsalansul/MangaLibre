@@ -53,6 +53,7 @@ import type {
   FriendComparison,
   PublicLibraryPage,
   CollectionPage, CollectionSummary, CollectionDetail, CollectionVisibility, CollectionItem, ExternalCollectionImportSummary, MangaBuffBulkImportStatus,
+  RecommendationPreferences, PersonalRecommendations,
 } from "@/types/types";
 
 // The browser asks the origin it already has open, which is the only answer
@@ -422,6 +423,32 @@ export async function confirmPasswordReset(token: string, password: string): Pro
 export async function fetchMe(): Promise<User> {
   const { data } = await api.get<User>("/api/users/me");
   return data;
+}
+
+export async function fetchRecommendationPreferences(): Promise<RecommendationPreferences> {
+  const { data } = await api.get<RecommendationPreferences>("/api/recommendations/preferences");
+  return data;
+}
+
+export async function updateRecommendationPreferences(genreIds: number[]): Promise<RecommendationPreferences> {
+  const { data } = await api.put<RecommendationPreferences>("/api/recommendations/preferences", {
+    genre_ids: genreIds,
+    completed: true,
+  });
+  return data;
+}
+
+export async function fetchPersonalRecommendations(language: "ru" | "en", limit = 8): Promise<PersonalRecommendations> {
+  const { data } = await api.get<PersonalRecommendations>("/api/recommendations/for-me", {
+    // Bypass a max-age response cached by an older deployment. Redis still
+    // caches the ranked row server-side, so this does not repeat heavy work.
+    params: { language, limit, fresh: Date.now() },
+  });
+  return data;
+}
+
+export async function dismissPersonalRecommendation(titleId: number): Promise<void> {
+  await api.put(`/api/recommendations/feedback/${titleId}`);
 }
 
 export async function fetchPersonalProfileStats(): Promise<PersonalProfileStats> {

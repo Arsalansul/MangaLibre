@@ -258,6 +258,57 @@ async def create_tables():
         await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_show_activity BOOLEAN NOT NULL DEFAULT true"))
         await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_show_library BOOLEAN NOT NULL DEFAULT true"))
         await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_show_ratings BOOLEAN NOT NULL DEFAULT true"))
+        # Recommendation onboarding is opt-in for existing installations: only
+        # accounts created by the new registration route set pending=true.
+        await conn.execute(text(
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS "
+            "recommendation_onboarding_pending BOOLEAN NOT NULL DEFAULT false"
+        ))
+        await conn.execute(text(
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS "
+            "recommendation_profile_version INTEGER NOT NULL DEFAULT 1"
+        ))
+        await conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS user_recommendation_preferences (
+                id SERIAL PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                genre_id INTEGER NOT NULL REFERENCES genres(id) ON DELETE CASCADE,
+                weight INTEGER NOT NULL DEFAULT 1 CHECK (weight BETWEEN 1 AND 3),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                CONSTRAINT uq_user_recommendation_preference UNIQUE (user_id, genre_id)
+            )
+        """))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_user_recommendation_preferences_user_id "
+            "ON user_recommendation_preferences (user_id)"
+        ))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_user_recommendation_preferences_genre_id "
+            "ON user_recommendation_preferences (genre_id)"
+        ))
+        await conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS user_recommendation_feedback (
+                id SERIAL PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                title_id INTEGER NOT NULL REFERENCES titles(id) ON DELETE CASCADE,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                CONSTRAINT uq_user_recommendation_feedback UNIQUE (user_id, title_id)
+            )
+        """))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_user_recommendation_feedback_user_id "
+            "ON user_recommendation_feedback (user_id)"
+        ))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_user_recommendation_feedback_title_id "
+            "ON user_recommendation_feedback (title_id)"
+        ))
+        # Personalized candidate exclusion begins with this pair. Older
+        # databases may contain duplicate shelf rows, so keep it non-unique.
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_user_library_user_title "
+            "ON user_library (user_id, title_id)"
+        ))
         # Imported collections keep a stable external identity, making every
         # later import an update of the same shelf rather than a duplicate.
         await conn.execute(text("ALTER TABLE collections ADD COLUMN IF NOT EXISTS source_key VARCHAR(32)"))

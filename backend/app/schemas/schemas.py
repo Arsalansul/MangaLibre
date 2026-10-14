@@ -301,12 +301,43 @@ class UserResponse(UserBase):
     rating: int
     is_active: bool
     is_admin: bool
+    recommendation_onboarding_pending: bool = False
     # Membership is the only marker of a translator account, so the header
     # decides whether to show the uploads entry point from this list.
     teams: List["TeamMembershipResponse"] = Field(default_factory=list)
 
     class Config:
         from_attributes = True
+
+
+class RecommendationPreferenceUpdate(BaseModel):
+    genre_ids: List[int] = Field(default_factory=list, max_length=12)
+    completed: bool = True
+
+    @field_validator("genre_ids")
+    @classmethod
+    def unique_positive_ids(cls, value: List[int]) -> List[int]:
+        if any(item <= 0 for item in value):
+            raise ValueError("Некорректный идентификатор жанра")
+        if len(set(value)) != len(value):
+            raise ValueError("Жанры не должны повторяться")
+        return value
+
+
+class RecommendationPreferenceResponse(BaseModel):
+    genre_ids: List[int]
+    onboarding_pending: bool
+
+
+class PersonalRecommendationItem(BaseModel):
+    title: TitleResponse
+    reasons: List[str]
+
+
+class PersonalRecommendationResponse(BaseModel):
+    items: List[PersonalRecommendationItem]
+    personalized: bool
+    needs_more_taste: bool
 
 
 class ProfileStatsSummary(BaseModel):

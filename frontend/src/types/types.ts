@@ -147,10 +147,27 @@ export interface User {
   rating: number;
   is_active: boolean;
   is_admin: boolean;
+  recommendation_onboarding_pending: boolean;
   // Membership is the whole "translator" role: a user who belongs to a team can
   // manage that team's uploads, and nobody else can. There is deliberately no
   // separate flag that could disagree with this list.
   teams: TeamMembership[];
+}
+
+export interface RecommendationPreferences {
+  genre_ids: number[];
+  onboarding_pending: boolean;
+}
+
+export interface PersonalRecommendationItem {
+  title: Title;
+  reasons: string[];
+}
+
+export interface PersonalRecommendations {
+  items: PersonalRecommendationItem[];
+  personalized: boolean;
+  needs_more_taste: boolean;
 }
 
 export interface PersonalProfileStats {

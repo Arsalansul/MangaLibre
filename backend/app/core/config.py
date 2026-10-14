@@ -74,6 +74,10 @@ class Settings(BaseSettings):
     # number beside each filter option, and the vocabulary itself only
     # changes when someone edits `genre_vocabulary.py` and redeploys.
     CATALOG_VOCABULARY_CACHE_TTL: int = 900  # 15 minutes
+    # Personalized rows are disposable: PostgreSQL remains the source of
+    # truth, while the profile version in the key makes mutations miss stale
+    # values immediately without a Redis key scan.
+    RECOMMENDATIONS_CACHE_TTL: int = 1800  # 30 minutes
     CHAPTER_PROVIDER: str = "mangadex"
     MANGAPDF_API_URL: str = "https://api.mangapdf.org"
     MANGAPDF_TIMEOUT_SECONDS: float = 20.0

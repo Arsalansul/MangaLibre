@@ -360,6 +360,17 @@ class User(Base):
     profile_show_ratings = Column(Boolean, default=True, server_default=sql_text("true"), nullable=False)
     profile_show_genres = Column(Boolean, default=True, server_default=sql_text("true"), nullable=False)
     password_changed_at = Column(DateTime(timezone=True), nullable=True)
+    # Existing readers are never forced through a new registration step. New
+    # accounts set this flag explicitly and clear it when they save or skip the
+    # taste survey.
+    recommendation_onboarding_pending = Column(
+        Boolean, nullable=False, default=False, server_default=sql_text("false")
+    )
+    # Cache keys carry the version, so a preference/library/rating write can
+    # invalidate recommendations without scanning Redis for old keys.
+    recommendation_profile_version = Column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -377,6 +388,44 @@ class User(Base):
     external_link_attempts = relationship("ExternalLinkAttempt", back_populates="user", cascade="all, delete-orphan")
     collections = relationship("Collection", back_populates="owner", cascade="all, delete-orphan")
     saved_collections = relationship("CollectionSave", back_populates="user", cascade="all, delete-orphan")
+    recommendation_preferences = relationship(
+        "UserRecommendationPreference", back_populates="user", cascade="all, delete-orphan"
+    )
+    recommendation_feedback = relationship(
+        "UserRecommendationFeedback", back_populates="user", cascade="all, delete-orphan"
+    )
+
+
+class UserRecommendationPreference(Base):
+    __tablename__ = "user_recommendation_preferences"
+    __table_args__ = (
+        UniqueConstraint("user_id", "genre_id", name="uq_user_recommendation_preference"),
+        CheckConstraint("weight BETWEEN 1 AND 3", name="ck_recommendation_preference_weight"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    genre_id = Column(Integer, ForeignKey("genres.id", ondelete="CASCADE"), nullable=False, index=True)
+    weight = Column(Integer, nullable=False, default=1, server_default="1")
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    user = relationship("User", back_populates="recommendation_preferences")
+    genre = relationship("Genre")
+
+
+class UserRecommendationFeedback(Base):
+    __tablename__ = "user_recommendation_feedback"
+    __table_args__ = (
+        UniqueConstraint("user_id", "title_id", name="uq_user_recommendation_feedback"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    title_id = Column(Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    user = relationship("User", back_populates="recommendation_feedback")
+    title = relationship("Title")
 
 
 class Collection(Base):
