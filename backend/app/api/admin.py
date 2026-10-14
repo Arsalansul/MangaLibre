@@ -5,6 +5,7 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import String, cast, func, literal, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -589,8 +590,17 @@ async def _settle_queue_after_merge(db: AsyncSession, keep_id: int, drop_id: int
     that also writes the mapping, the genres and the authors.
     """
     settled = 0
-    rows = (await db.execute(select(MwxCatalogCandidate).where(
-        MwxCatalogCandidate.state == "ambiguous"))).scalars().all()
+    query = select(MwxCatalogCandidate).where(
+        MwxCatalogCandidate.state == "ambiguous",
+        MwxCatalogCandidate.match_ids.is_not(None),
+    )
+    # PostgreSQL can identify the few affected cards with JSONB containment.
+    # Tests use SQLite, where a small in-memory scan keeps the service portable.
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        query = query.where(
+            cast(MwxCatalogCandidate.match_ids, JSONB).contains([drop_id]))
+    rows = (await db.execute(query)).scalars().all()
     for row in rows:
         ids = _candidate_match_ids(row)
         if drop_id not in ids:
