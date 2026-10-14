@@ -43,3 +43,12 @@ with `confirm=true`. Close an issue only after the fix has passed relevant
 tests and has a local commit; leave a comment containing the commit SHA and
 validation result before closing it. This local workflow does not deploy the
 fix and must not use production SSH for GitHub API access.
+
+When the user has explicitly authorized an automation to maintain parser-error
+issues, that authorization persists for its matching runs: do not stop to ask
+again before each comment or close. A parser-error repair is incomplete until
+every issue covered by the verified commit has received a concise comment with
+the commit SHA and tests and has then been closed. If commenting or closing
+fails, report that failure and leave the run incomplete instead of presenting
+the code commit as a completed issue pass. Issues intentionally left unresolved
+must remain open and receive no misleading completion comment.
