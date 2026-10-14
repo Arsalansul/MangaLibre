@@ -34,6 +34,10 @@ logger = logging.getLogger(__name__)
 
 CANDIDATE_SCAN_LIMIT = 1200
 MAX_TASTE_LABELS = 12
+NEGATIVE_SIMILARITY_THRESHOLD = 0.55
+NEGATIVE_CLUSTER_THRESHOLD = 0.8
+NEGATIVE_CLUSTER_DISMISSALS = 3
+MAX_NEGATIVE_PENALTY = 0.65
 
 
 @dataclass(frozen=True)
@@ -59,7 +63,7 @@ class PersonalRecommendationService:
     @staticmethod
     def _cache_key(user: User, language: str) -> str:
         return (
-            f"webmanga:recommendations:v1:{user.id}:"
+            f"webmanga:recommendations:v2:{user.id}:"
             f"{user.recommendation_profile_version}:{language}"
         )
 
@@ -93,7 +97,9 @@ class PersonalRecommendationService:
         except Exception as exc:
             logger.warning("Could not cache personal recommendations: %s", exc)
 
-    async def _taste(self, db: AsyncSession, user_id: int) -> tuple[dict[int, float], set[int]]:
+    async def _taste(
+        self, db: AsyncSession, user_id: int
+    ) -> tuple[dict[int, float], set[int], list[frozenset[int]]]:
         taste: dict[int, float] = defaultdict(float)
         seen: set[int] = set()
 
@@ -137,11 +143,51 @@ class PersonalRecommendationService:
             for title_id, genre_id in genre_rows:
                 taste[genre_id] += title_weights[title_id]
 
-        seen.update((await db.scalars(
+        dismissed_ids = set((await db.scalars(
             select(UserRecommendationFeedback.title_id)
             .where(UserRecommendationFeedback.user_id == user_id)
         )).all())
-        return dict(taste), seen
+        seen.update(dismissed_ids)
+        dismissed_genres: dict[int, set[int]] = defaultdict(set)
+        if dismissed_ids:
+            rows = (await db.execute(
+                select(TitleGenre.title_id, TitleGenre.genre_id)
+                .where(TitleGenre.title_id.in_(dismissed_ids))
+            )).all()
+            for title_id, genre_id in rows:
+                dismissed_genres[title_id].add(genre_id)
+        return dict(taste), seen, [
+            frozenset(dismissed_genres[title_id])
+            for title_id in dismissed_ids
+            if dismissed_genres[title_id]
+        ]
+
+    @staticmethod
+    def _negative_signal(
+        candidate_genres: set[int], dismissed_genres: list[frozenset[int]]
+    ) -> tuple[float, bool]:
+        """Return a penalty and whether a repeatedly rejected cluster is hidden."""
+        similarities = []
+        for rejected in dismissed_genres:
+            smaller_size = min(len(candidate_genres), len(rejected))
+            if not smaller_size:
+                continue
+            # Imports differ in metadata depth. A seven-label profile fully
+            # contained in a fifteen-label profile is still the same cluster.
+            similarity = len(candidate_genres & rejected) / smaller_size
+            if similarity >= NEGATIVE_SIMILARITY_THRESHOLD:
+                similarities.append(similarity)
+        if not similarities:
+            return 0.0, False
+        similarities.sort(reverse=True)
+        suppress = sum(
+            similarity >= NEGATIVE_CLUSTER_THRESHOLD for similarity in similarities
+        ) >= NEGATIVE_CLUSTER_DISMISSALS
+        penalty = min(
+            MAX_NEGATIVE_PENALTY,
+            0.04 * similarities[0] + 0.10 * sum(similarities[1:]),
+        )
+        return penalty, suppress
 
     async def ranked(
         self,
@@ -155,7 +201,7 @@ class PersonalRecommendationService:
         if cached is not None:
             return cached[:limit], True
 
-        taste, seen = await self._taste(db, user.id)
+        taste, seen, dismissed_genres = await self._taste(db, user.id)
         if not taste:
             return [], False
 
@@ -197,7 +243,16 @@ class PersonalRecommendationService:
             affinity = sum(top_taste[item] for item in matched) / total_taste
             confidence = min(title.rating_count or 0, 1000) / 1000
             quality = max(0.0, min(title.rating or 0.0, 10.0)) / 10
-            scored.append((affinity + 0.08 * confidence + 0.04 * quality, title, matched))
+            negative_penalty, suppress = self._negative_signal(
+                {genre.id for genre in title.genres}, dismissed_genres
+            )
+            if suppress:
+                continue
+            scored.append((
+                affinity + 0.08 * confidence + 0.04 * quality - negative_penalty,
+                title,
+                matched,
+            ))
 
         scored.sort(key=lambda row: (row[0], row[1].rating_count or 0, row[1].id), reverse=True)
         selected: list[Recommendation] = []
