@@ -184,9 +184,9 @@ async def _due_pairs(
 
 async def _stop_source(
     mapping_id: int, title_id: int, source_key: str, source_title_id: str,
-    exc: Exception, *, report_parser_failure: bool = True,
+    exc: Exception,
 ) -> None:
-    """Park this pair until a person clears it, reporting parser defects only."""
+    """Park this pair until a person clears it, and say so in Telegram."""
     async with background_session() as db:
         mapping = await db.get(SourceTitleMapping, mapping_id)
         if mapping is None:
@@ -194,9 +194,6 @@ async def _stop_source(
         mapping.chapter_refresh_error = str(exc)[:2000]
         mapping.chapter_refresh_failed_at = datetime.now(timezone.utc)
         await db.commit()
-    if not report_parser_failure:
-        return
-
     provider = registered_provider(source_key)
     source_name = provider.name if provider is not None else source_key
     telegram_message = build_message(
@@ -231,7 +228,6 @@ async def _refresh_one(
     the `async with` closes the session, and closing rolls back.
     """
     terminal: Exception | None = None
-    report_terminal = True
     succeeded = False
     try:
         async with background_session() as db:
@@ -242,15 +238,12 @@ async def _refresh_one(
                 )
             except ParserError as exc:
                 await db.rollback()
-                # MWX can wrap either urllib or httpx failures in ParserError.
-                # A confirmed missing page is a stale mapping, not a broken
-                # parser: park it so a reader does not keep asking for it, but
-                # do not open a parser-error issue. Other deterministic parser
-                # failures still need an operator-visible report.
-                if classify(exc) is SourceFailure.MISSING:
-                    terminal = exc
-                    report_terminal = False
-                elif not isinstance(
+                # The MWX engine wraps HTTP/network failures in ParserError.
+                # Those are transient; malformed or ambiguous source data is not.
+                # Deliberately not `classify`, which reads the wrapped status:
+                # parking here sends a person a bug report, so this path stays
+                # more cautious about our own parser than about plain HTTP.
+                if not isinstance(
                     exc.__cause__, (urllib.error.HTTPError, urllib.error.URLError)
                 ):
                     terminal = exc
@@ -267,7 +260,6 @@ async def _refresh_one(
                 # remain transient.
                 if classify(exc) in (SourceFailure.MISSING, SourceFailure.REFUSED):
                     terminal = exc
-                    report_terminal = classify(exc) is not SourceFailure.MISSING
                 logger.warning(
                     "Chapter refresh HTTP failure for title_id=%s source=%s "
                     "status=%s terminal=%s",
@@ -302,10 +294,7 @@ async def _refresh_one(
     # verdict on this source must not travel in a transaction with anything the
     # failed sync had already staged.
     if terminal is not None and _has_parser(source_key):
-        await _stop_source(
-            mapping_id, title_id, source_key, source_title_id, terminal,
-            report_parser_failure=report_terminal,
-        )
+        await _stop_source(mapping_id, title_id, source_key, source_title_id, terminal)
 
 
 async def refresh_title_sources(
