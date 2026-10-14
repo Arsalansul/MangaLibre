@@ -60,7 +60,10 @@ export default function LoginPage() {
       localStorage.setItem("refresh_token", tokens.refresh_token);
       const user = await fetchMe();
       setAuth(user, tokens);
-      router.replace(getSafeReturnPath());
+      const returnPath = getSafeReturnPath();
+      router.replace(user.recommendation_onboarding_pending
+        ? `/onboarding/recommendations?next=${encodeURIComponent(returnPath)}`
+        : returnPath);
     } catch (caught) {
       localStorage.removeItem("access_token");
       localStorage.removeItem("refresh_token");

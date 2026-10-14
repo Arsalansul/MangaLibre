@@ -222,6 +222,7 @@ async def add_favorite(title_id: int, current_user: User = Depends(get_current_u
         UserFavorite.user_id == current_user.id, UserFavorite.title_id == title_id))
     if not favorite:
         db.add(UserFavorite(user_id=current_user.id, title_id=title_id))
+        current_user.recommendation_profile_version += 1
         await db.commit()
     return {"title_id": title_id, "is_favorite": True}
 
@@ -232,6 +233,7 @@ async def remove_favorite(title_id: int, current_user: User = Depends(get_curren
         UserFavorite.user_id == current_user.id, UserFavorite.title_id == title_id))
     if favorite:
         await db.delete(favorite)
+        current_user.recommendation_profile_version += 1
         await db.commit()
 
 
@@ -285,6 +287,7 @@ async def add_to_library(
         notes=data.notes,
     )
     db.add(entry)
+    current_user.recommendation_profile_version += 1
     await db.commit()
     await db.refresh(entry)
     # Загружаем связи для response_model
@@ -330,6 +333,7 @@ async def update_library(
         entry.awareness_frontier = None
         entry.awareness_initialized = False
 
+    current_user.recommendation_profile_version += 1
     await db.commit()
     await db.refresh(entry)
     result = await db.execute(
@@ -359,6 +363,7 @@ async def remove_from_library(
         raise HTTPException(status_code=404, detail="Запись не найдена")
 
     await db.delete(entry)
+    current_user.recommendation_profile_version += 1
     await db.commit()
 
 

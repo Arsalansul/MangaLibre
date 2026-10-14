@@ -73,6 +73,7 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)):
         username=user_data.username,
         email=user_data.email,
         hashed_password=hash_password(user_data.password),
+        recommendation_onboarding_pending=True,
     )
     db.add(user)
     try:

@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { fetchLibrary, fetchReadProgress, fetchReadingHome, fetchTitleChapters, fetchTitleSources } from "@/lib/api";
+import { X } from "lucide-react";
+import { dismissPersonalRecommendation, fetchLibrary, fetchPersonalRecommendations, fetchReadProgress, fetchReadingHome, fetchTitleChapters, fetchTitleSources } from "@/lib/api";
 import { getLocalizedTitle, useTitleDisplayLanguage } from "@/lib/title-language";
 import { descriptionForDisplay } from "@/lib/title-description";
 import { maxChapterCount } from "@/lib/chapter-language";
-import type { Chapter, LibraryEntry, ReadingHomeItem, Title } from "@/types/types";
+import type { Chapter, LibraryEntry, PersonalRecommendations, ReadingHomeItem, Title } from "@/types/types";
 import styles from "./home-surface.module.css";
 import readingStyles from "./home-reading.module.css";
+import recommendationStyles from "./home-recommendations.module.css";
 import { useTranslations, useUiLocale } from "@/stores/ui-locale";
 
 type ContinueReading = { entry: LibraryEntry; chapter: Chapter | null; readCount: number; chapterCount: number };
@@ -19,6 +21,7 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
   const { t } = useTranslations();
   const [continuation, setContinuation] = useState<ContinueReading | null>(null);
   const [readingShelf, setReadingShelf] = useState<ReadingHomeItem[]>([]);
+  const [recommendations, setRecommendations] = useState<PersonalRecommendations | null>(null);
   const discoveryLead = popular.find((title) => title.cover_image) ?? newest.find((title) => title.cover_image);
   const lead = continuation?.entry.title ?? discoveryLead;
   const shelf = popular.filter((title) => title.cover_image).slice(0, 8);
@@ -107,6 +110,23 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
   useEffect(() => {
     if (!localStorage.getItem("access_token")) return;
     let cancelled = false;
+    fetchPersonalRecommendations(uiLocale, 8)
+      .then((result) => { if (!cancelled) setRecommendations(result); })
+      .catch(() => { if (!cancelled) setRecommendations(null); });
+    return () => { cancelled = true; };
+  }, [uiLocale]);
+
+  const dismissRecommendation = (titleId: number) => {
+    setRecommendations((current) => current ? {
+      ...current,
+      items: current.items.filter((item) => item.title.id !== titleId),
+    } : current);
+    void dismissPersonalRecommendation(titleId).catch(() => undefined);
+  };
+
+  useEffect(() => {
+    if (!localStorage.getItem("access_token")) return;
+    let cancelled = false;
     fetchReadingHome()
       .then((items) => { if (!cancelled) setReadingShelf(items); })
       .catch(() => { if (!cancelled) setReadingShelf([]); });
@@ -146,6 +166,16 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
       <div className={readingStyles.shelf}>{readingShelf.map((item) => <ReadingCard key={item.library_id} item={item} language={language} t={t} />)}</div>
     </section>}
 
+    {recommendations && (recommendations.items.length > 0 || recommendations.needs_more_taste) && <section className={recommendationStyles.section} aria-labelledby="recommendations-heading">
+      <div className={styles.sectionHeading}>
+        <div><h2 id="recommendations-heading">{uiLocale === "ru" ? "Рекомендации для вас" : "Recommended for you"}</h2><p className={recommendationStyles.subtitle}>{uiLocale === "ru" ? "По вашей библиотеке, оценкам и выбранным темам" : "Based on your library, ratings, and chosen themes"}</p></div>
+        <Link href="/onboarding/recommendations">{uiLocale === "ru" ? "Настроить вкус" : "Tune your taste"} <span aria-hidden="true">→</span></Link>
+      </div>
+      {recommendations.items.length > 0 ? <div className={recommendationStyles.shelf}>
+        {recommendations.items.map((item) => <RecommendationCard key={item.title.id} item={item} language={language} locale={uiLocale} onDismiss={dismissRecommendation} />)}
+      </div> : <div className={recommendationStyles.empty}><p>{uiLocale === "ru" ? "Выберите несколько жанров — и мы соберём первую личную полку." : "Choose a few genres and we’ll build your first personal shelf."}</p><Link href="/onboarding/recommendations" className={styles.primaryAction}>{uiLocale === "ru" ? "Выбрать жанры" : "Choose genres"} <span aria-hidden="true">→</span></Link></div>}
+    </section>}
+
     <section className={styles.shelfSection} aria-labelledby="popular-heading">
       <div className={styles.sectionHeading}><h2 id="popular-heading">{t("popular")}</h2><Link href="/catalog?sort=rating">{t("viewAll")} <span aria-hidden="true">→</span></Link></div>
       {shelf.length ? <div className={styles.shelf}>{shelf.map((title) => <CoverLink key={title.id} title={title} language={language} showTitle />)}</div> : <p className={styles.empty}>{t("popularPending")}</p>}
@@ -156,6 +186,18 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
       {discoveries.length ? <div className={`${styles.catalogGrid} ${readingStyles.compactShelf}`}>{discoveries.map((title) => <CoverLink key={title.id} title={title} language={language} showTitle />)}</div> : <p className={styles.empty}>{t("arrivalsPending")}</p>}
     </section>
   </main>;
+}
+
+function RecommendationCard({ item, language, locale, onDismiss }: { item: PersonalRecommendations["items"][number]; language: Parameters<typeof getLocalizedTitle>[1]; locale: "ru" | "en"; onDismiss: (titleId: number) => void }) {
+  const label = getLocalizedTitle(item.title, language);
+  const reason = item.reasons.length
+    ? (locale === "ru" ? `Потому что вам нравятся: ${item.reasons.join(" · ")}` : `Because you like: ${item.reasons.join(" · ")}`)
+    : (locale === "ru" ? "По вашему читательскому вкусу" : "Matched to your reading taste");
+  return <article className={recommendationStyles.card}>
+    <Link href={`/title/${item.title.id}`} className={recommendationStyles.cover} aria-label={`${locale === "ru" ? "Открыть" : "Open"} «${label}»`}><img src={item.title.cover_image!} alt="" loading="lazy" /></Link>
+    <button type="button" className={recommendationStyles.dismiss} onClick={() => onDismiss(item.title.id)} aria-label={locale === "ru" ? `Не рекомендовать «${label}»` : `Do not recommend “${label}”`} title={locale === "ru" ? "Не интересно" : "Not interested"}><X aria-hidden="true" /></button>
+    <div className={recommendationStyles.copy}><Link href={`/title/${item.title.id}`}>{label}</Link><p>{reason}</p></div>
+  </article>;
 }
 
 function ReadingCard({ item, language, t }: { item: ReadingHomeItem; language: Parameters<typeof getLocalizedTitle>[1]; t: (key: "chapter" | "openTitle" | "continueReading") => string }) {

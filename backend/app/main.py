@@ -21,6 +21,7 @@ from app.services.chapter_providers import chapter_provider_registry
 from app.services.catalog_cache import catalog_cache
 from app.services.image_proxy import close_image_clients
 from app.services.page_cache import page_list_cache
+from app.services.personal_recommendations import personal_recommendation_service
 from app.services.rate_limit import rate_limiter
 from app.services import canaries, external_identity, github_issues, heartbeat, telegram
 from app.services.transactional_email import close_email_sender
@@ -941,6 +942,7 @@ async def lifespan(app: FastAPI):
         await redis_lock_manager.close()
         await page_list_cache.close()
         await catalog_cache.close()
+        await personal_recommendation_service.close()
         await close_image_clients()
         await rate_limiter.close()
         await telegram.close_client()
@@ -975,6 +977,11 @@ app.add_middleware(
 
 app.include_router(catalog.router, prefix="/api/catalog", tags=["catalog"])
 app.include_router(recommendations.router, prefix="/api/catalog", tags=["recommendations"])
+app.include_router(
+    recommendations.personal_router,
+    prefix="/api/recommendations",
+    tags=["personal recommendations"],
+)
 app.include_router(search.router, prefix="/api/search", tags=["search"])
 app.include_router(users.router, prefix="/api/users", tags=["users"])
 app.include_router(profile_stats.router, prefix="/api/users", tags=["users"])

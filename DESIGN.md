@@ -124,6 +124,8 @@ Hairline borders are the primary separator. Controls maintain at least a `44px` 
 - **Site header:** Translucent near-black (`rgba(12,18,15,.97)`) with a bottom hairline; the serif wordmark carries a small rust accent.
 - **Cover shelf:** Unrounded 2:3 images, horizontally scrollable with snap behavior. Hover motion is a restrained scale from `1` to `1.035` and restores full saturation.
 - **Reading ledger:** A warm paper main field paired with a dark stacked statistic rail. Large tabular numerals and quiet labels make personal reading data the visual subject.
+- **Taste onboarding:** A warm-paper questionnaire with a narrow dark folio margin. Genre and theme choices form a ruled editorial index rather than pills or floating cards; selected rows invert to charcoal, while rust remains reserved for progression.
+- **Personal recommendation shelf:** A cover-led horizontal shelf placed after active reading and before global popularity. Every cover carries a short textual reason and a quiet, keyboard-accessible “not interested” action; no synthetic match percentage is shown.
 - **Activity heatmap:** Square cells progress from dark green-charcoal through earthy brown to rust; retain a text legend and horizontal scroll for narrow viewports.
 
 **The Hairline Structure Rule.** Prefer a one-pixel rule or a tonal plane change before adding containers, pills, or shadow.

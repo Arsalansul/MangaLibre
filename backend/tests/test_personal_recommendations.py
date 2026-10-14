@@ -1,0 +1,130 @@
+import pytest
+import pytest_asyncio
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
+
+from app.api.recommendations import update_recommendation_preferences
+from app.models.models import (
+    Base,
+    Genre,
+    Title,
+    User,
+    UserLibrary,
+    UserRecommendationFeedback,
+    UserRecommendationPreference,
+)
+from app.schemas.schemas import RecommendationPreferenceUpdate
+from app.services.personal_recommendations import personal_recommendation_service
+
+
+@pytest_asyncio.fixture
+async def database():
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as db:
+        yield db
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_onboarding_replaces_preferences_and_invalidates_profile(database):
+    user = User(
+        username="reader",
+        email="reader@example.com",
+        hashed_password="unused",
+        recommendation_onboarding_pending=True,
+    )
+    genres = [
+        Genre(name=f"Genre {index}", slug=f"genre-{index}", kind="genre")
+        for index in range(3)
+    ]
+    database.add_all([user, *genres])
+    await database.commit()
+
+    response = await update_recommendation_preferences(
+        RecommendationPreferenceUpdate(genre_ids=[genre.id for genre in genres]),
+        user,
+        database,
+    )
+
+    assert response == {
+        "genre_ids": [genre.id for genre in genres],
+        "onboarding_pending": False,
+    }
+    assert user.recommendation_profile_version == 2
+    rows = list((await database.scalars(
+        select(UserRecommendationPreference).order_by(UserRecommendationPreference.genre_id)
+    )).all())
+    assert [row.genre_id for row in rows] == [genre.id for genre in genres]
+    assert {row.weight for row in rows} == {2}
+
+
+@pytest.mark.asyncio
+async def test_personal_row_excludes_known_and_dismissed_titles(database, monkeypatch):
+    user = User(username="reader", email="reader@example.com", hashed_password="unused")
+    fantasy = Genre(name="Fantasy", name_ru="Фэнтези", name_en="Fantasy", slug="fantasy", kind="genre")
+    romance = Genre(name="Romance", name_ru="Романтика", name_en="Romance", slug="romance", kind="genre")
+    known = Title(
+        mangadex_id="known", title="Known", cover_image="/known.jpg",
+        available_chapter_languages=["ru"], rating=9, rating_count=100,
+    )
+    dismissed = Title(
+        mangadex_id="dismissed", title="Dismissed", cover_image="/dismissed.jpg",
+        available_chapter_languages=["ru"], rating=9, rating_count=100,
+    )
+    recommended = Title(
+        mangadex_id="recommended", title="Recommended", cover_image="/recommended.jpg",
+        available_chapter_languages=["ru"], rating=8, rating_count=50,
+    )
+    known.genres = [fantasy]
+    dismissed.genres = [fantasy]
+    recommended.genres = [fantasy, romance]
+    database.add_all([user, known, dismissed, recommended])
+    await database.flush()
+    database.add_all([
+        UserRecommendationPreference(user_id=user.id, genre_id=fantasy.id, weight=2),
+        UserLibrary(user_id=user.id, title_id=known.id, status="completed"),
+        UserRecommendationFeedback(user_id=user.id, title_id=dismissed.id),
+    ])
+    await database.commit()
+
+    async def no_cache(*_args):
+        return None
+
+    async def no_store(*_args):
+        return None
+
+    monkeypatch.setattr(personal_recommendation_service, "_cached", no_cache)
+    monkeypatch.setattr(personal_recommendation_service, "_store", no_store)
+    ranked, personalized = await personal_recommendation_service.ranked(
+        database, user, language="ru", limit=8
+    )
+
+    assert personalized is True
+    assert [item.title_id for item in ranked] == [recommended.id]
+    assert ranked[0].reasons[0] == "Фэнтези"
+
+
+@pytest.mark.asyncio
+async def test_personal_row_is_empty_without_any_taste(database, monkeypatch):
+    user = User(username="reader", email="reader@example.com", hashed_password="unused")
+    database.add(user)
+    await database.commit()
+
+    async def no_cache(*_args):
+        return None
+
+    monkeypatch.setattr(personal_recommendation_service, "_cached", no_cache)
+    ranked, personalized = await personal_recommendation_service.ranked(
+        database, user, language="ru", limit=8
+    )
+
+    assert ranked == []
+    assert personalized is False
