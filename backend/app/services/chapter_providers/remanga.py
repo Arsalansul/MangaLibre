@@ -138,7 +138,10 @@ class ReMangaChapterProvider:
     may_create_titles = True
     supports_title_search = True
     html_hosts = frozenset({"api.remanga.org", "remanga.org"})
-    image_hosts = HostAllowList.from_spec(["img.reimg.org"])
+    # ReManga currently serves chapter pages from both CDN generations.
+    # Keep this explicit: accepting every subdomain of reimg.org would weaken
+    # the SSRF boundary used by the image proxy.
+    image_hosts = HostAllowList.from_spec(["img.reimg.org", "img.reimg2.org"])
     cover_hosts = HostAllowList.from_spec(["api.remanga.org", "remanga.org"])
     capabilities = ProviderCapabilities(
         provides_pages=True,

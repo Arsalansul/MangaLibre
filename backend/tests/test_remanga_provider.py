@@ -104,12 +104,13 @@ async def test_chapters_choose_largest_branch_and_skip_locked_rows():
 
 
 @pytest.mark.asyncio
-async def test_pages_are_flattened_and_signed_for_mwx_proxy():
+@pytest.mark.parametrize("image_host", ["img.reimg.org", "img.reimg2.org"])
+async def test_pages_are_flattened_and_signed_for_mwx_proxy(image_host):
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/api/titles/chapters/12/"
         return response(request, {"content": {"pages": [
-            [{"link": "https://img.reimg.org/1.webp"}],
-            [{"link": "https://img.reimg.org/2.webp"}],
+            [{"link": f"https://{image_host}/1.webp"}],
+            [{"link": f"https://{image_host}/2.webp"}],
         ]}})
 
     client = httpx.AsyncClient(
