@@ -5,6 +5,7 @@ import re
 from typing import Protocol
 
 from .config import Settings
+from .github import GitHubParserIssues
 from .runner import CommandResult, RemoteCommandError
 
 
@@ -18,6 +19,64 @@ REPORTS = frozenset({
 })
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _SOURCE = re.compile(r"^[a-z0-9_-]{0,64}$")
+
+
+def _issue_number(value: int) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise ValueError("issue_number must be a positive integer")
+    return value
+
+
+def _require_github_mutation(settings: Settings, confirm: bool) -> None:
+    if not confirm:
+        raise ValueError("confirm must be true")
+    if not settings.allow_github_mutations:
+        raise PermissionError(
+            "GitHub mutations are disabled locally; set "
+            "MANGALIBRE_OPS_ALLOW_GITHUB_MUTATIONS=true"
+        )
+
+
+async def list_parser_issues(settings: Settings, *, state: str = "open",
+                             limit: int = 50) -> dict[str, object]:
+    if state not in {"open", "closed", "all"}:
+        raise ValueError("state must be open, closed or all")
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be between 1 and 100")
+    async with GitHubParserIssues(settings) as github:
+        issues = await github.list(state=state, limit=limit)
+    return {"ok": True, "operation": "github_parser_issues", "issues": issues}
+
+
+async def get_parser_issue(settings: Settings, *, issue_number: int,
+                           comments_limit: int = 100) -> dict[str, object]:
+    number = _issue_number(issue_number)
+    if not 1 <= comments_limit <= 100:
+        raise ValueError("comments_limit must be between 1 and 100")
+    async with GitHubParserIssues(settings) as github:
+        issue = await github.get(number, comments_limit=comments_limit)
+    return {"ok": True, "operation": "github_parser_issue", "issue": issue}
+
+
+async def comment_parser_issue(settings: Settings, *, issue_number: int,
+                               body: str, confirm: bool) -> dict[str, object]:
+    _require_github_mutation(settings, confirm)
+    number = _issue_number(issue_number)
+    body = body.strip()
+    if not 1 <= len(body) <= 4_000:
+        raise ValueError("comment body must contain between 1 and 4000 characters")
+    async with GitHubParserIssues(settings) as github:
+        comment = await github.comment(number, body)
+    return {"ok": True, "operation": "github_parser_issue_comment", **comment}
+
+
+async def close_parser_issue(settings: Settings, *, issue_number: int,
+                             confirm: bool) -> dict[str, object]:
+    _require_github_mutation(settings, confirm)
+    number = _issue_number(issue_number)
+    async with GitHubParserIssues(settings) as github:
+        result = await github.close(number)
+    return {"ok": True, "operation": "github_parser_issue_close", **result}
 
 
 class Runner(Protocol):

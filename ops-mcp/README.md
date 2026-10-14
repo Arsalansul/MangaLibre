@@ -29,6 +29,12 @@
   создать отдельный тайтл или пропустить.
 - `mangalibre_ambiguous_merge_link` — атомарно объединяет два предложенных
   дубля и привязывает к оставшемуся тайтлу карточки одной группы.
+- `mangalibre_parser_issues` и `mangalibre_parser_issue` — локально читают
+  GitHub issues с меткой `parser-error` и их комментарии через GitHub App.
+- `mangalibre_parser_issue_comment` — добавляет комментарий только в
+  `parser-error` issue после явного подтверждения.
+- `mangalibre_parser_issue_close` — закрывает только `parser-error` issue после
+  явного подтверждения.
 
 Произвольных SQL и shell-команд намеренно нет. Каждая запись в спорную очередь
 проверяет точные числовые ID и принадлежность одной группе, сериализуется
@@ -143,6 +149,11 @@ MANGALIBRE_OPS_HEALTH_URL = "https://mangalibre.ru/api/health"
 MANGALIBRE_OPS_REMOTE_COMMAND = "/usr/local/sbin/mangalibre-ops"
 MANGALIBRE_OPS_ALLOW_DEPLOY = "false"
 MANGALIBRE_OPS_ALLOW_AMBIGUOUS_MUTATIONS = "false"
+MANGALIBRE_GITHUB_REPOSITORY = "Arsalansul/MangaLibre"
+MANGALIBRE_GITHUB_APP_ID = "5184169"
+MANGALIBRE_GITHUB_APP_INSTALLATION_ID = "167764685"
+MANGALIBRE_GITHUB_APP_PRIVATE_KEY_FILE = "D:\\keys\\mangalibre.private-key.pem"
+MANGALIBRE_OPS_ALLOW_GITHUB_MUTATIONS = "false"
 ```
 
 Начинайте с `MANGALIBRE_OPS_ALLOW_DEPLOY=false`. После проверки read-only
@@ -154,6 +165,12 @@ MANGALIBRE_OPS_ALLOW_AMBIGUOUS_MUTATIONS = "false"
 `MANGALIBRE_OPS_ALLOW_AMBIGUOUS_MUTATIONS=true` в локальном окружении MCP,
 после чего перезапустить MCP. Каждый изменяющий инструмент дополнительно
 требует `confirm=true`; read-only просмотр и preview доступны без флагов.
+
+GitHub-инструменты работают локально и не используют SSH или production
+backend. PEM-файл должен лежать вне репозитория. GitHub App должна иметь для
+репозитория разрешение **Issues: read and write**. Для комментариев и закрытия
+установите `MANGALIBRE_OPS_ALLOW_GITHUB_MUTATIONS=true` и перезапустите Codex;
+каждый изменяющий вызов всё равно требует `confirm=true`.
 
 После регистрации через `codex mcp add` Codex сам запускает этот stdio-процесс
 в тех сессиях, где загружена конфигурация MCP, и завершает его вместе с сессией.

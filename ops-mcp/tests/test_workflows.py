@@ -106,6 +106,22 @@ def test_merge_link_requires_distinct_positive_titles():
     ]
 
 
+def test_github_mutations_require_flag_and_confirmation():
+    with pytest.raises(PermissionError):
+        asyncio.run(workflows.close_parser_issue(
+            settings(), issue_number=1, confirm=True,
+        ))
+    enabled = settings(allow_github_mutations=True)
+    with pytest.raises(ValueError):
+        asyncio.run(workflows.close_parser_issue(
+            enabled, issue_number=1, confirm=False,
+        ))
+    with pytest.raises(ValueError):
+        asyncio.run(workflows.comment_parser_issue(
+            enabled, issue_number=1, body="", confirm=True,
+        ))
+
+
 def test_deploy_requires_full_sha_confirmation_and_feature_flag():
     runner = FakeRunner()
     with pytest.raises(ValueError):

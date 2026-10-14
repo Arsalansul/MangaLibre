@@ -86,6 +86,68 @@ async def mangalibre_db_report(report: str) -> dict[str, object]:
 @mcp.tool(annotations=ToolAnnotations(
     readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True
 ))
+async def mangalibre_parser_issues(
+    state: str = "open", limit: int = 50
+) -> dict[str, object]:
+    """List GitHub issues carrying the parser-error label. Read-only."""
+    try:
+        settings = Settings.from_env()
+        return await workflows.list_parser_issues(settings, state=state, limit=limit)
+    except Exception as exc:
+        return _safe_error(exc)
+
+
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True
+))
+async def mangalibre_parser_issue(
+    issue_number: int, comments_limit: int = 100
+) -> dict[str, object]:
+    """Read one parser-error issue and its latest comments. Read-only."""
+    try:
+        settings = Settings.from_env()
+        return await workflows.get_parser_issue(
+            settings, issue_number=issue_number, comments_limit=comments_limit
+        )
+    except Exception as exc:
+        return _safe_error(exc)
+
+
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True
+))
+async def mangalibre_parser_issue_comment(
+    issue_number: int, body: str, confirm: bool = False
+) -> dict[str, object]:
+    """Comment on a parser-error issue after explicit confirmation."""
+    try:
+        settings = Settings.from_env()
+        return await workflows.comment_parser_issue(
+            settings, issue_number=issue_number, body=body, confirm=confirm
+        )
+    except Exception as exc:
+        return _safe_error(exc)
+
+
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=True
+))
+async def mangalibre_parser_issue_close(
+    issue_number: int, confirm: bool = False
+) -> dict[str, object]:
+    """Close a parser-error issue after tests and explicit confirmation."""
+    try:
+        settings = Settings.from_env()
+        return await workflows.close_parser_issue(
+            settings, issue_number=issue_number, confirm=confirm
+        )
+    except Exception as exc:
+        return _safe_error(exc)
+
+
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True
+))
 async def mangalibre_ambiguous_queue(page: int = 1, limit: int = 10,
                                      source: str = "") -> dict[str, object]:
     """List scored ambiguous groups exactly as the admin queue sees them."""

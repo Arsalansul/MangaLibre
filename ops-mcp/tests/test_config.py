@@ -10,6 +10,12 @@ def test_accepts_ssh_alias_and_https_url():
     )
     assert settings.allow_deploy is False
     assert settings.allow_ambiguous_mutations is False
+    assert settings.allow_github_mutations is False
+
+
+def test_github_configuration_requires_owner_repository():
+    with pytest.raises(ValueError):
+        Settings(ssh_host="prod", github_repository="broken")
 
 
 @pytest.mark.parametrize("host", ["user@host", "host;id", "host name", ""])

@@ -32,3 +32,14 @@ Preserve failure isolation: inability to notify GitHub must not replace or mask 
 Use `backend/tests/test_github_issues.py` for focused verification. Mock GitHub HTTP traffic in tests; never use production credentials or create real issues during an ordinary test run.
 
 External GitHub mutations require an explicit user request even when credentials are available.
+
+## Local parser-issue triage
+
+The local `mangalibre_ops` MCP owns interactive issue triage. Use
+`mangalibre_parser_issues` and `mangalibre_parser_issue` for read-only review.
+Use `mangalibre_parser_issue_comment` and `mangalibre_parser_issue_close` only
+for issues carrying `parser-error`, only after explicit authorization, and only
+with `confirm=true`. Close an issue only after the fix has passed relevant
+tests and has a local commit; leave a comment containing the commit SHA and
+validation result before closing it. This local workflow does not deploy the
+fix and must not use production SSH for GitHub API access.
