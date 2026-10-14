@@ -94,7 +94,10 @@ async def get_personal_recommendations(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    response.headers["Cache-Control"] = "private, max-age=60"
+    # Redis owns the disposable server-side cache. A browser cache cannot be
+    # invalidated by the feedback PUT (a different URL), so it must never keep
+    # a personalized shelf after the reader dismisses an item.
+    response.headers["Cache-Control"] = "private, no-store"
     ranked, personalized = await personal_recommendation_service.ranked(
         db, current_user, language=language, limit=limit
     )

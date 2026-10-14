@@ -1,10 +1,14 @@
 import pytest
 import pytest_asyncio
+from fastapi import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
-from app.api.recommendations import update_recommendation_preferences
+from app.api.recommendations import (
+    get_personal_recommendations,
+    update_recommendation_preferences,
+)
 from app.models.models import (
     Base,
     Genre,
@@ -194,3 +198,29 @@ def test_one_similar_dismissal_is_only_a_weak_signal():
 
     assert penalty == pytest.approx(0.04)
     assert suppress is False
+
+
+@pytest.mark.asyncio
+async def test_personal_shelf_is_never_cached_by_the_browser(database, monkeypatch):
+    user = User(username="reader", email="reader@example.com", hashed_password="unused")
+    response = Response()
+
+    async def empty_ranked(*_args, **_kwargs):
+        return [], True
+
+    async def empty_titles(*_args, **_kwargs):
+        return []
+
+    monkeypatch.setattr(personal_recommendation_service, "ranked", empty_ranked)
+    monkeypatch.setattr(personal_recommendation_service, "titles", empty_titles)
+
+    result = await get_personal_recommendations(
+        response=response,
+        limit=8,
+        language="ru",
+        current_user=user,
+        db=database,
+    )
+
+    assert result["items"] == []
+    assert response.headers["Cache-Control"] == "private, no-store"

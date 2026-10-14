@@ -440,7 +440,9 @@ export async function updateRecommendationPreferences(genreIds: number[]): Promi
 
 export async function fetchPersonalRecommendations(language: "ru" | "en", limit = 8): Promise<PersonalRecommendations> {
   const { data } = await api.get<PersonalRecommendations>("/api/recommendations/for-me", {
-    params: { language, limit },
+    // Bypass a max-age response cached by an older deployment. Redis still
+    // caches the ranked row server-side, so this does not repeat heavy work.
+    params: { language, limit, fresh: Date.now() },
   });
   return data;
 }
