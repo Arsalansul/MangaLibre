@@ -135,6 +135,11 @@ class TitleListResponse(BaseModel):
     applied: Optional[AppliedVocabularyFilters] = None
 
 
+class SitemapTitleResponse(BaseModel):
+    id: int
+    updated_at: Optional[datetime] = None
+
+
 class RelatedTitleItem(BaseModel):
     relation_type: str
     title: TitleResponse
@@ -272,6 +277,8 @@ class UserBase(BaseModel):
 
 class UserCreate(UserBase):
     password: str = Field(min_length=8, max_length=128)
+    terms_accepted: Literal[True]
+    privacy_accepted: Literal[True]
 
     @field_validator("password")
     @classmethod

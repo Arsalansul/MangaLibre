@@ -395,6 +395,8 @@ export async function registerUser(payload: {
   username: string;
   email: string;
   password: string;
+  terms_accepted: boolean;
+  privacy_accepted: boolean;
 }): Promise<User> {
   const { data } = await api.post<User>("/api/users/register", payload);
   return data;

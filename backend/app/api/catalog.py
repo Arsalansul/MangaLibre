@@ -13,7 +13,7 @@ from typing import Annotated, Optional, List
 
 from app.database.session import async_session, background_session, get_db
 from app.models.models import Title, Genre, TitleGenre, Author, Chapter, LogicalChapter, SourceRelease, SourceTitleMapping, Team, TitleRelation, is_local_title
-from app.schemas.schemas import ChapterSourceResponse, RelatedTitleListResponse, TitleResponse, TitleListResponse, TitleSourceResponse, TitleTeamResponse, ChapterResponse, TitleUpdate
+from app.schemas.schemas import ChapterSourceResponse, RelatedTitleListResponse, SitemapTitleResponse, TitleResponse, TitleListResponse, TitleSourceResponse, TitleTeamResponse, ChapterResponse, TitleUpdate
 from app.services.mangadex_service import mangadex_service
 from app.services.chapter_listing import (
     chapter_sort_key,
@@ -407,6 +407,29 @@ async def get_new(
     )
     titles = result.scalars().all()
     return {"total": len(titles), "items": titles}
+
+
+@router.get("/sitemap", response_model=list[SitemapTitleResponse])
+async def get_sitemap_titles(
+    offset: int = Query(0, ge=0),
+    limit: int = Query(45_000, ge=1, le=45_000),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return only stable public identifiers and trustworthy modification dates."""
+    rows = await db.execute(
+        select(Title.id, Title.updated_at)
+        .where(
+            Title.content_rating.in_(("safe", "mature")),
+            func.length(func.trim(Title.title)) > 0,
+        )
+        .order_by(Title.id.asc())
+        .offset(offset)
+        .limit(limit)
+    )
+    return [
+        SitemapTitleResponse(id=title_id, updated_at=updated_at)
+        for title_id, updated_at in rows.all()
+    ]
 
 
 @router.get("/recent-chapters")

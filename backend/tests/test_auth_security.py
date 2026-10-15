@@ -13,8 +13,19 @@ from app.core.security import (
 from app.schemas.schemas import UserCreate, UserUpdate
 
 
+def registration_data(**overrides):
+    return {
+        "username": "reader",
+        "email": "reader@example.com",
+        "password": "correct horse",
+        "terms_accepted": True,
+        "privacy_accepted": True,
+        **overrides,
+    }
+
+
 def test_user_registration_normalizes_identity() -> None:
-    data = UserCreate(username="  Reader_1  ", email="READER@Example.COM", password="correct horse")
+    data = UserCreate(**registration_data(username="  Reader_1  ", email="READER@Example.COM"))
     assert data.username == "Reader_1"
     assert data.email == "reader@example.com"
 
@@ -22,13 +33,26 @@ def test_user_registration_normalizes_identity() -> None:
 @pytest.mark.parametrize("username", ["ab", "reader name", "reader/one", "x" * 33])
 def test_user_registration_rejects_invalid_username(username: str) -> None:
     with pytest.raises(ValidationError):
-        UserCreate(username=username, email="reader@example.com", password="correct horse")
+        UserCreate(**registration_data(username=username))
 
 
 @pytest.mark.parametrize("password", ["short", " " * 8, "я" * 37, "a" * 73])
 def test_user_registration_rejects_invalid_or_oversized_password(password: str) -> None:
     with pytest.raises(ValidationError):
-        UserCreate(username="reader", email="reader@example.com", password=password)
+        UserCreate(**registration_data(password=password))
+
+
+def test_user_registration_requires_separate_document_confirmations() -> None:
+    assert UserCreate(**registration_data()).terms_accepted is True
+    with pytest.raises(ValidationError):
+        UserCreate(**registration_data(terms_accepted=False))
+    with pytest.raises(ValidationError):
+        UserCreate(**registration_data(privacy_accepted=False))
+    for missing in ("terms_accepted", "privacy_accepted"):
+        payload = registration_data()
+        payload.pop(missing)
+        with pytest.raises(ValidationError):
+            UserCreate(**payload)
 
 
 def test_bcrypt_never_silently_truncates_password() -> None:

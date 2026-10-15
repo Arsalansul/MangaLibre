@@ -21,6 +21,8 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [privacyAccepted, setPrivacyAccepted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -34,6 +36,8 @@ export default function LoginPage() {
     setError(null);
     setPassword("");
     setConfirmPassword("");
+    setTermsAccepted(false);
+    setPrivacyAccepted(false);
   };
 
   const validate = () => {
@@ -43,6 +47,8 @@ export default function LoginPage() {
     if (mode === "register" && password.length < 8) return l("Пароль должен содержать не менее 8 символов", "Password must be at least 8 characters");
     if (mode === "register" && !/^\S+@\S+\.\S+$/.test(email.trim())) return l("Введите корректный email", "Enter a valid email address");
     if (mode === "register" && password !== confirmPassword) return l("Пароли не совпадают", "Passwords do not match");
+    if (mode === "register" && !termsAccepted) return l("Примите Пользовательское соглашение", "Please accept the Terms of Service");
+    if (mode === "register" && !privacyAccepted) return l("Дайте согласие на обработку персональных данных", "Please consent to personal data processing");
     return null;
   };
 
@@ -54,7 +60,13 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const cleanUsername = username.trim();
-      if (mode === "register") await registerUser({ username: cleanUsername, email: email.trim(), password });
+      if (mode === "register") await registerUser({
+        username: cleanUsername,
+        email: email.trim(),
+        password,
+        terms_accepted: termsAccepted,
+        privacy_accepted: privacyAccepted,
+      });
       const tokens = await loginUser(cleanUsername, password);
       localStorage.setItem("access_token", tokens.access_token);
       localStorage.setItem("refresh_token", tokens.refresh_token);
@@ -102,12 +114,37 @@ export default function LoginPage() {
               </div>
             )}
             {mode === "register" && <AuthField label={l("Повторите пароль", "Confirm password")} name="confirm-password" type="password" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" minLength={8} disabled={loading} />}
+            {mode === "register" && (
+              <div className="space-y-3">
+                <ConsentCheckbox checked={termsAccepted} onChange={setTermsAccepted} disabled={loading}>
+                  {l("Я принимаю ", "I accept the ")}
+                  <Link href="/terms" target="_blank" rel="noopener noreferrer" className="text-[var(--link)] hover:underline">
+                    {l("Пользовательское соглашение", "Terms of Service")}
+                  </Link>
+                </ConsentCheckbox>
+                <ConsentCheckbox checked={privacyAccepted} onChange={setPrivacyAccepted} disabled={loading}>
+                  {l("Я даю согласие на обработку персональных данных в соответствии с ", "I consent to personal data processing in accordance with the ")}
+                  <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-[var(--link)] hover:underline">
+                    {l("Политикой конфиденциальности", "Privacy Policy")}
+                  </Link>
+                </ConsentCheckbox>
+              </div>
+            )}
             {error && <div role="alert" className="border border-red-900/70 bg-red-950/30 px-3 py-2 text-sm text-red-300">{error}</div>}
             <button type="submit" className="btn btn-primary w-full" disabled={loading} aria-busy={loading}>{loading ? l("Подождите…", "Please wait…") : mode === "login" ? l("Войти", "Sign in") : l("Создать аккаунт", "Create account")}</button>
           </form>
         </section>
       </main>
     </div>
+  );
+}
+
+function ConsentCheckbox({ checked, onChange, disabled, children }: { checked: boolean; onChange: (checked: boolean) => void; disabled: boolean; children: React.ReactNode }) {
+  return (
+    <label className="flex cursor-pointer items-start gap-3 text-sm text-muted-foreground">
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} disabled={disabled} className="mt-1 h-4 w-4 shrink-0" />
+      <span>{children}</span>
+    </label>
   );
 }
 
