@@ -261,6 +261,42 @@ async def create_tables():
                     AND other.metadata_snapshot ->> 'is_adult' = 'true'
               )
         """))
+        # Genre links are shared metadata, so they are the most reliable
+        # fallback for rows whose source snapshot predates content_rating.
+        # Erotica/smut leave the public catalogue; ecchi, generic mature and
+        # sexual-violence labels remain visible under the mature tier.
+        await conn.execute(text("""
+            UPDATE titles AS title
+            SET content_rating = 'suggestive', is_adult = true
+            WHERE title.content_rating IN ('safe', 'mature')
+              AND EXISTS (
+                  SELECT 1
+                  FROM title_genres AS link
+                  JOIN genres AS genre ON genre.id = link.genre_id
+                  WHERE link.title_id = title.id
+                    AND (
+                        lower(genre.name) IN ('эротика', 'откровенное')
+                        OR lower(COALESCE(genre.name_ru, '')) IN ('эротика', 'откровенное')
+                        OR lower(COALESCE(genre.name_en, '')) IN ('erotica', 'smut')
+                    )
+              )
+        """))
+        await conn.execute(text("""
+            UPDATE titles AS title
+            SET content_rating = 'mature', is_adult = false
+            WHERE title.content_rating = 'safe'
+              AND EXISTS (
+                  SELECT 1
+                  FROM title_genres AS link
+                  JOIN genres AS genre ON genre.id = link.genre_id
+                  WHERE link.title_id = title.id
+                    AND (
+                        lower(genre.name) IN ('для взрослых', 'этти', 'сексуальное насилие')
+                        OR lower(COALESCE(genre.name_ru, '')) IN ('для взрослых', 'этти', 'сексуальное насилие')
+                        OR lower(COALESCE(genre.name_en, '')) IN ('mature', 'ecchi', 'sexual violence')
+                    )
+              )
+        """))
         await conn.execute(text(
             "CREATE INDEX IF NOT EXISTS ix_titles_content_rating "
             "ON titles (content_rating)"

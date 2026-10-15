@@ -13,7 +13,12 @@ PUBLIC_VALUES = (SAFE, MATURE)
 _RANK = {value: rank for rank, value in enumerate(VALUES)}
 
 _EXPLICIT = {"hentai", "хентай", "pornographic", "pornography", "порнография"}
-_SUGGESTIVE = {"erotica", "эротика", "ecchi", "этти", "smut"}
+_SUGGESTIVE = {"erotica", "эротика", "smut"}
+_MATURE = {
+    "adult", "для взрослых", "mature",
+    "ecchi", "этти",
+    "sexual violence", "сексуальное насилие",
+}
 
 
 def normalize(value: object, *, fallback: str = SAFE) -> str:
@@ -31,7 +36,7 @@ def from_genres(genres: Iterable[object], *, mature: bool = False) -> str:
         return EXPLICIT
     if words & _SUGGESTIVE:
         return SUGGESTIVE
-    return MATURE if mature else SAFE
+    return MATURE if mature or words & _MATURE else SAFE
 
 
 def from_mangadex(value: object) -> str:
