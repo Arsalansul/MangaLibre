@@ -55,3 +55,4 @@ Choose checks proportional to the changed area:
 - Use `$webmanga-data-repair` for scoped SQL repairs, production-data correction plans, backfills outside startup schema evolution, or verification of a repair.
 - Use `$webmanga-product-research` when comparing manga products or external services to shape a MangaLibre feature or product decision.
 - Use `$webmanga-testing` when the primary task is verification, regression testing, browser/UI testing, smoke testing, or designing a test strategy for MangaLibre.
+- Use `$webmanga-roadmap` when reading, adding, updating, prioritizing, scheduling, or summarizing tasks in the MangaLibre Google Sheets roadmap.
