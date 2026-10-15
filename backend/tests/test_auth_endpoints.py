@@ -7,8 +7,9 @@ from sqlalchemy.pool import StaticPool
 from app.api.users import login, refresh_token
 from app.core.auth import get_current_user
 from app.core.security import create_access_token, create_refresh_token, hash_password
-from app.models.models import RefreshSession, User
+from app.models.models import ConsentChallenge, RefreshSession, User, UserDocumentAcceptance
 from app.schemas.schemas import RefreshTokenRequest
+from app.services.legal_consents import add_missing_current_acceptances
 
 
 async def _session_factory():
@@ -24,6 +25,12 @@ async def _session_factory():
         await connection.run_sync(
             lambda sync_connection: RefreshSession.__table__.create(sync_connection, checkfirst=True)
         )
+        await connection.run_sync(
+            lambda sync_connection: UserDocumentAcceptance.__table__.create(sync_connection, checkfirst=True)
+        )
+        await connection.run_sync(
+            lambda sync_connection: ConsentChallenge.__table__.create(sync_connection, checkfirst=True)
+        )
     return engine, async_sessionmaker(engine, expire_on_commit=False)
 
 
@@ -36,7 +43,10 @@ async def test_login_issues_tokens_and_refresh_is_single_use() -> None:
     engine, factory = await _session_factory()
     try:
         async with factory() as db:
-            db.add(User(username="reader", email="reader@example.com", hashed_password=hash_password("correct horse")))
+            user = User(username="reader", email="reader@example.com", hashed_password=hash_password("correct horse"))
+            db.add(user)
+            await db.flush()
+            await add_missing_current_acceptances(db, user.id)
             await db.commit()
             first = await login(_form("reader", "correct horse"), db)
             rotated = await refresh_token(RefreshTokenRequest(refresh_token=first["refresh_token"]), db)

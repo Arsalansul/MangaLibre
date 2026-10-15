@@ -369,6 +369,9 @@ async def create_tables():
         await conn.execute(text(
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ"
         ))
+        await conn.execute(text(
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0"
+        ))
         # Public reader profiles are opt-in. Each statistical section can be
         # withdrawn independently without making the identity page disappear.
         await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_is_public BOOLEAN NOT NULL DEFAULT false"))

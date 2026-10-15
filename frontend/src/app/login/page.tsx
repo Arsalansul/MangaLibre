@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Header } from "@/components/header";
-import { fetchMe, loginUser, registerUser } from "@/lib/api";
+import { completeLegalConsent, fetchMe, loginUser, registerUser } from "@/lib/api";
+import type { Token } from "@/types/types";
 import { useAuth } from "@/lib/auth";
 import { localize, useUiLocale, type UiLocale } from "@/stores/ui-locale";
 
@@ -23,6 +24,7 @@ export default function LoginPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [privacyAccepted, setPrivacyAccepted] = useState(false);
+  const [consentToken, setConsentToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -38,9 +40,15 @@ export default function LoginPage() {
     setConfirmPassword("");
     setTermsAccepted(false);
     setPrivacyAccepted(false);
+    setConsentToken(null);
   };
 
   const validate = () => {
+    if (consentToken) {
+      if (!termsAccepted) return l("Примите Пользовательское соглашение", "Please accept the Terms of Service");
+      if (!privacyAccepted) return l("Дайте согласие на обработку персональных данных", "Please consent to personal data processing");
+      return null;
+    }
     if (!username.trim()) return l("Введите имя пользователя", "Enter your username");
     if (!password) return l("Введите пароль", "Enter your password");
     if (mode === "register" && username.trim().length < 3) return l("Имя должно содержать не менее 3 символов", "Username must be at least 3 characters");
@@ -59,6 +67,11 @@ export default function LoginPage() {
     setError(null);
     setLoading(true);
     try {
+      if (consentToken) {
+        const tokens = await completeLegalConsent(consentToken);
+        await finishAuthentication(tokens);
+        return;
+      }
       const cleanUsername = username.trim();
       if (mode === "register") await registerUser({
         username: cleanUsername,
@@ -67,15 +80,15 @@ export default function LoginPage() {
         terms_accepted: termsAccepted,
         privacy_accepted: privacyAccepted,
       });
-      const tokens = await loginUser(cleanUsername, password);
-      localStorage.setItem("access_token", tokens.access_token);
-      localStorage.setItem("refresh_token", tokens.refresh_token);
-      const user = await fetchMe();
-      setAuth(user, tokens);
-      const returnPath = getSafeReturnPath();
-      router.replace(user.recommendation_onboarding_pending
-        ? `/onboarding/recommendations?next=${encodeURIComponent(returnPath)}`
-        : returnPath);
+      const result = await loginUser(cleanUsername, password);
+      if (result.status === "consent_required") {
+        setConsentToken(result.consentToken);
+        setPassword("");
+        setTermsAccepted(false);
+        setPrivacyAccepted(false);
+        return;
+      }
+      await finishAuthentication(result.tokens);
     } catch (caught) {
       localStorage.removeItem("access_token");
       localStorage.removeItem("refresh_token");
@@ -85,24 +98,43 @@ export default function LoginPage() {
     }
   };
 
+  const finishAuthentication = async (tokens: Token) => {
+      localStorage.setItem("access_token", tokens.access_token);
+      localStorage.setItem("refresh_token", tokens.refresh_token);
+      const user = await fetchMe();
+      setAuth(user, tokens);
+      const returnPath = getSafeReturnPath();
+      router.replace(user.recommendation_onboarding_pending
+        ? `/onboarding/recommendations?next=${encodeURIComponent(returnPath)}`
+        : returnPath);
+  };
+
+  const cancelConsent = () => {
+    setConsentToken(null);
+    setTermsAccepted(false);
+    setPrivacyAccepted(false);
+    setError(null);
+  };
+
   return (
     <div className="min-h-[100dvh]">
       <Header />
       <main className="mx-auto max-w-md px-4 py-12 sm:py-20">
         <section className="card p-6 sm:p-8" aria-labelledby="auth-title">
           <p className="mb-2 text-sm text-primary">{l("Личный кабинет", "Reader account")}</p>
-          <h1 id="auth-title" className="mb-2 text-3xl font-semibold">{mode === "login" ? l("С возвращением", "Welcome back") : l("Создать аккаунт", "Create an account")}</h1>
-          <p className="mb-7 text-sm text-muted-foreground">{mode === "login" ? l("Продолжайте читать с того места, где остановились.", "Continue reading where you left off.") : l("Сохраняйте тайтлы и прогресс чтения.", "Save titles and reading progress.")}</p>
+          <h1 id="auth-title" className="mb-2 text-3xl font-semibold">{consentToken ? l("Подтвердите документы", "Review and accept") : mode === "login" ? l("С возвращением", "Welcome back") : l("Создать аккаунт", "Create an account")}</h1>
+          <p className="mb-7 text-sm text-muted-foreground">{consentToken ? l("Для продолжения входа подтвердите актуальные документы.", "Accept the current documents to continue signing in.") : mode === "login" ? l("Продолжайте читать с того места, где остановились.", "Continue reading where you left off.") : l("Сохраняйте тайтлы и прогресс чтения.", "Save titles and reading progress.")}</p>
 
-          <div className="mb-6 grid grid-cols-2 border border-border p-1" role="tablist" aria-label={l("Режим авторизации", "Authentication mode")}>
+          {!consentToken && <div className="mb-6 grid grid-cols-2 border border-border p-1" role="tablist" aria-label={l("Режим авторизации", "Authentication mode")}>
             {(["login", "register"] as const).map((item) => (
               <button key={item} type="button" role="tab" aria-selected={mode === item} className={`btn text-sm ${mode === item ? "btn-primary" : ""}`} onClick={() => switchMode(item)} disabled={loading}>
                 {item === "login" ? l("Вход", "Sign in") : l("Регистрация", "Register")}
               </button>
             ))}
-          </div>
+          </div>}
 
           <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+            {!consentToken && <>
             <AuthField label={l("Имя пользователя", "Username")} name="username" value={username} onChange={setUsername} autoComplete="username" minLength={mode === "register" ? 3 : 1} disabled={loading} />
             {mode === "register" && <AuthField label="Email" name="email" type="email" value={email} onChange={setEmail} autoComplete="email" disabled={loading} />}
             <AuthField label={l("Пароль", "Password")} name="password" type="password" value={password} onChange={setPassword} autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={mode === "register" ? 8 : 1} disabled={loading} hint={mode === "register" ? l("Не менее 8 символов", "At least 8 characters") : undefined} />
@@ -114,7 +146,8 @@ export default function LoginPage() {
               </div>
             )}
             {mode === "register" && <AuthField label={l("Повторите пароль", "Confirm password")} name="confirm-password" type="password" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" minLength={8} disabled={loading} />}
-            {mode === "register" && (
+            </>}
+            {(mode === "register" || consentToken) && (
               <div className="space-y-3">
                 <ConsentCheckbox checked={termsAccepted} onChange={setTermsAccepted} disabled={loading}>
                   {l("Я принимаю ", "I accept the ")}
@@ -131,7 +164,8 @@ export default function LoginPage() {
               </div>
             )}
             {error && <div role="alert" className="border border-red-900/70 bg-red-950/30 px-3 py-2 text-sm text-red-300">{error}</div>}
-            <button type="submit" className="btn btn-primary w-full" disabled={loading} aria-busy={loading}>{loading ? l("Подождите…", "Please wait…") : mode === "login" ? l("Войти", "Sign in") : l("Создать аккаунт", "Create account")}</button>
+            <button type="submit" className="btn btn-primary w-full" disabled={loading} aria-busy={loading}>{loading ? l("Подождите…", "Please wait…") : consentToken ? l("Принять и войти", "Accept and sign in") : mode === "login" ? l("Войти", "Sign in") : l("Создать аккаунт", "Create account")}</button>
+            {consentToken && <button type="button" className="btn btn-secondary w-full" onClick={cancelConsent} disabled={loading}>{l("Отмена", "Cancel")}</button>}
           </form>
         </section>
       </main>

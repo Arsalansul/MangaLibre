@@ -1,13 +1,15 @@
 import pytest
 from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
 from app.api.users import register
 from app.database.session import get_db
 from app.main import app
-from app.models.models import User
+from app.models.models import User, UserDocumentAcceptance
+from app.services.legal_consents import CURRENT_DOCUMENT_VERSIONS
 from app.schemas.schemas import UserCreate
 
 
@@ -30,6 +32,7 @@ async def session_factory():
     )
     async with engine.begin() as connection:
         await connection.run_sync(User.__table__.create)
+        await connection.run_sync(UserDocumentAcceptance.__table__.create)
     return engine, async_sessionmaker(engine, expire_on_commit=False)
 
 
@@ -41,6 +44,10 @@ async def test_registration_with_both_confirmations_succeeds() -> None:
             user = await register(payload(), db)
             assert user.username == "reader"
             assert user.email == "reader@example.com"
+            acceptances = (await db.execute(
+                select(UserDocumentAcceptance.document_type, UserDocumentAcceptance.document_version)
+            )).all()
+            assert set(acceptances) == set(CURRENT_DOCUMENT_VERSIONS.items())
     finally:
         await engine.dispose()
 

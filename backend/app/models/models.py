@@ -364,6 +364,10 @@ class User(Base):
     profile_show_ratings = Column(Boolean, default=True, server_default=sql_text("true"), nullable=False)
     profile_show_genres = Column(Boolean, default=True, server_default=sql_text("true"), nullable=False)
     password_changed_at = Column(DateTime(timezone=True), nullable=True)
+    # Access tokens carry this generation. Its default invalidates every token
+    # created before the field existed; consent completion increments it again
+    # so a pre-consent access token can never become valid later.
+    session_version = Column(Integer, nullable=False, default=0, server_default="0")
     # Existing readers are never forced through a new registration step. New
     # accounts set this flag explicitly and clear it when they save or skip the
     # taste survey.
@@ -387,6 +391,8 @@ class User(Base):
     reviews = relationship("Review", back_populates="user", passive_deletes=True)
     review_likes = relationship("ReviewLike", back_populates="user", cascade="all, delete-orphan")
     refresh_sessions = relationship("RefreshSession", back_populates="user", cascade="all, delete-orphan")
+    document_acceptances = relationship("UserDocumentAcceptance", back_populates="user", cascade="all, delete-orphan")
+    consent_challenges = relationship("ConsentChallenge", back_populates="user", cascade="all, delete-orphan")
     password_reset_tokens = relationship("PasswordResetToken", back_populates="user", cascade="all, delete-orphan")
     external_accounts = relationship("ExternalAccount", back_populates="user", cascade="all, delete-orphan")
     external_link_attempts = relationship("ExternalLinkAttempt", back_populates="user", cascade="all, delete-orphan")
@@ -583,6 +589,45 @@ class RefreshSession(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     user = relationship("User", back_populates="refresh_sessions")
+
+
+class UserDocumentAcceptance(Base):
+    """Append-only evidence of the exact legal document version a reader accepted."""
+
+    __tablename__ = "user_document_acceptances"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "document_type", "document_version",
+            name="uq_user_document_acceptance_version",
+        ),
+        CheckConstraint(
+            "document_type IN ('terms', 'privacy')",
+            name="ck_user_document_acceptance_type",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    document_type = Column(String(16), nullable=False)
+    document_version = Column(String(32), nullable=False)
+    accepted_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    user = relationship("User", back_populates="document_acceptances")
+
+
+class ConsentChallenge(Base):
+    """Short-lived, single-use proof that credentials were checked before consent."""
+
+    __tablename__ = "consent_challenges"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash = Column(String(64), unique=True, nullable=False, index=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    used_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    user = relationship("User", back_populates="consent_challenges")
 
 
 class PasswordResetToken(Base):

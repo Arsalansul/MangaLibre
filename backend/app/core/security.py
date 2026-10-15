@@ -32,10 +32,21 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
         return False
 
 
-def create_access_token(subject: str, expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(
+    subject: str,
+    expires_delta: Optional[timedelta] = None,
+    session_version: int = 0,
+) -> str:
     issued_at = datetime.now(timezone.utc)
     expire = issued_at + (expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES))
-    to_encode = {"exp": expire, "iat": issued_at, "sub": subject, "type": "access", "jti": uuid.uuid4().hex}
+    to_encode = {
+        "exp": expire,
+        "iat": issued_at,
+        "sub": subject,
+        "type": "access",
+        "jti": uuid.uuid4().hex,
+        "session_version": session_version,
+    }
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
@@ -43,6 +54,15 @@ def create_refresh_token(subject: str, expires_delta: Optional[timedelta] = None
     expire = datetime.now(timezone.utc) + (expires_delta or timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS))
     to_encode = {"exp": expire, "sub": subject, "type": "refresh", "jti": jti or uuid.uuid4().hex}
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+
+
+def create_consent_token(subject: str, jti: str, expires_delta: Optional[timedelta] = None) -> str:
+    expire = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=15))
+    return jwt.encode(
+        {"exp": expire, "sub": subject, "type": "consent", "jti": jti},
+        settings.SECRET_KEY,
+        algorithm=settings.ALGORITHM,
+    )
 
 
 def token_identifier_hash(jti: str) -> str:

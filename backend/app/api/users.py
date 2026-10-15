@@ -15,13 +15,15 @@ from app.core.security import (
     hash_password,
     verify_password,
     create_access_token,
+    create_consent_token,
     create_refresh_token,
     token_identifier_hash,
 )
 from app.core.auth import get_current_user
 from app.core.config import get_settings
-from app.models.models import PasswordResetToken, RefreshSession, Team, TeamMember, User
+from app.models.models import ConsentChallenge, PasswordResetToken, RefreshSession, Team, TeamMember, User
 from app.schemas.schemas import (
+    ConsentCompletion,
     RefreshTokenRequest,
     PasswordResetConfirm,
     PasswordResetRequest,
@@ -30,6 +32,11 @@ from app.schemas.schemas import (
     UserCreate,
     UserResponse,
     UserUpdate,
+)
+from app.services.legal_consents import (
+    CURRENT_DOCUMENT_VERSIONS,
+    add_missing_current_acceptances,
+    has_current_document_acceptances,
 )
 from app.services.rate_limit import RateLimitUnavailable, rate_limiter
 from app.services.transactional_email import deliver_password_reset
@@ -41,18 +48,18 @@ _INVALID_RESET = "Ссылка восстановления недействит
 _RESET_ACCEPTED = "Если аккаунт с таким email существует, мы отправили ссылку для восстановления"
 
 
-def _token_pair(user_id: int) -> tuple[dict, RefreshSession]:
+def _token_pair(user: User) -> tuple[dict, RefreshSession]:
     jti = uuid.uuid4().hex
-    refresh_token = create_refresh_token(str(user_id), jti=jti)
+    refresh_token = create_refresh_token(str(user.id), jti=jti)
     payload = decode_token(refresh_token)
     assert payload is not None
     session = RefreshSession(
-        user_id=user_id,
+        user_id=user.id,
         token_hash=token_identifier_hash(jti),
         expires_at=datetime.fromtimestamp(payload["exp"], tz=timezone.utc),
     )
     return {
-        "access_token": create_access_token(str(user_id)),
+        "access_token": create_access_token(str(user.id), session_version=user.session_version),
         "refresh_token": refresh_token,
         "token_type": "bearer",
     }, session
@@ -77,6 +84,8 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)):
     )
     db.add(user)
     try:
+        await db.flush()
+        await add_missing_current_acceptances(db, user.id)
         await db.commit()
     except IntegrityError:
         await db.rollback()
@@ -98,7 +107,87 @@ async def login(
     if not user or not password_valid or not user.is_active:
         raise HTTPException(status_code=401, detail=_INVALID_LOGIN, headers={"WWW-Authenticate": "Bearer"})
 
-    tokens, session = _token_pair(user.id)
+    if not await has_current_document_acceptances(db, user.id):
+        now = datetime.now(timezone.utc)
+        await db.execute(
+            update(ConsentChallenge)
+            .where(ConsentChallenge.user_id == user.id, ConsentChallenge.used_at.is_(None))
+            .values(used_at=now)
+        )
+        jti = uuid.uuid4().hex
+        consent_token = create_consent_token(str(user.id), jti)
+        payload = decode_token(consent_token)
+        assert payload is not None
+        db.add(ConsentChallenge(
+            user_id=user.id,
+            token_hash=token_identifier_hash(jti),
+            expires_at=datetime.fromtimestamp(payload["exp"], tz=timezone.utc),
+        ))
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_428_PRECONDITION_REQUIRED,
+            detail={
+                "code": "document_acceptance_required",
+                "consent_token": consent_token,
+                "documents": CURRENT_DOCUMENT_VERSIONS,
+            },
+        )
+
+    tokens, session = _token_pair(user)
+    db.add(session)
+    await db.commit()
+    return tokens
+
+
+@router.post("/consent", response_model=Token)
+async def complete_consent(payload: ConsentCompletion, db: AsyncSession = Depends(get_db)):
+    token_payload = decode_token(payload.consent_token)
+    if (
+        token_payload is None
+        or token_payload.get("type") != "consent"
+        or not token_payload.get("jti")
+        or not token_payload.get("sub")
+    ):
+        raise HTTPException(status_code=401, detail="Подтверждение недействительно или устарело")
+
+    try:
+        user_id = int(token_payload["sub"])
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=401, detail="Подтверждение недействительно или устарело")
+
+    challenge = (await db.execute(
+        select(ConsentChallenge)
+        .where(ConsentChallenge.token_hash == token_identifier_hash(token_payload["jti"]))
+        .with_for_update()
+    )).scalar_one_or_none()
+    now = datetime.now(timezone.utc)
+    expires_at = challenge.expires_at if challenge else None
+    if expires_at is not None and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if (
+        challenge is None
+        or challenge.user_id != user_id
+        or challenge.used_at is not None
+        or expires_at is None
+        or expires_at <= now
+    ):
+        raise HTTPException(status_code=401, detail="Подтверждение недействительно или устарело")
+
+    user = (await db.execute(
+        select(User).where(User.id == user_id).with_for_update()
+    )).scalar_one_or_none()
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=401, detail="Подтверждение недействительно или устарело")
+
+    await add_missing_current_acceptances(db, user.id)
+    challenge.used_at = now
+    user.session_version += 1
+    await db.execute(
+        update(RefreshSession)
+        .where(RefreshSession.user_id == user.id, RefreshSession.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    tokens, session = _token_pair(user)
     db.add(session)
     await db.commit()
     return tokens
@@ -282,11 +371,16 @@ async def refresh_token(request: RefreshTokenRequest, db: AsyncSession = Depends
     result = await db.execute(select(User).where(User.id == parsed_user_id))
     user = result.scalar_one_or_none()
 
-    if not user or not user.is_active or session.user_id != parsed_user_id:
+    if (
+        not user
+        or not user.is_active
+        or session.user_id != parsed_user_id
+        or not await has_current_document_acceptances(db, parsed_user_id)
+    ):
         raise HTTPException(status_code=401, detail="Недействительный refresh token")
 
     session.revoked_at = datetime.now(timezone.utc)
-    tokens, new_session = _token_pair(user.id)
+    tokens, new_session = _token_pair(user)
     db.add(new_session)
     await db.commit()
     return tokens

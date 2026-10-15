@@ -621,6 +621,12 @@ class Token(BaseModel):
     token_type: str = "bearer"
 
 
+class ConsentCompletion(BaseModel):
+    consent_token: str = Field(min_length=1)
+    terms_accepted: Literal[True]
+    privacy_accepted: Literal[True]
+
+
 class RefreshTokenRequest(BaseModel):
     refresh_token: str = Field(min_length=1)
 

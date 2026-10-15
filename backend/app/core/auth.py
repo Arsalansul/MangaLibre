@@ -9,6 +9,7 @@ from sqlalchemy import select
 from app.database.session import get_db
 from app.core.security import decode_token
 from app.models.models import User
+from app.services.legal_consents import has_current_document_acceptances
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/users/login")
 # For routes open to everyone that are simply worth more when they can name who
@@ -51,7 +52,13 @@ async def get_current_user(
         raise credentials_exception
     result = await db.execute(select(User).where(User.id == parsed_user_id))
     user = result.scalar_one_or_none()
-    if user is None or not user.is_active or _issued_before_password_change(payload, user):
+    if (
+        user is None
+        or not user.is_active
+        or payload.get("session_version") != user.session_version
+        or _issued_before_password_change(payload, user)
+        or not await has_current_document_acceptances(db, user.id)
+    ):
         raise credentials_exception
 
     return user
@@ -81,7 +88,15 @@ async def get_optional_user(
 
     result = await db.execute(select(User).where(User.id == parsed_user_id))
     user = result.scalar_one_or_none()
-    return user if user is not None and user.is_active and not _issued_before_password_change(payload, user) else None
+    if (
+        user is None
+        or not user.is_active
+        or payload.get("session_version") != user.session_version
+        or _issued_before_password_change(payload, user)
+        or not await has_current_document_acceptances(db, user.id)
+    ):
+        return None
+    return user
 
 
 async def get_current_admin(user: User = Depends(get_current_user)) -> User:

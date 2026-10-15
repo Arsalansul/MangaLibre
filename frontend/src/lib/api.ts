@@ -402,12 +402,44 @@ export async function registerUser(payload: {
   return data;
 }
 
-export async function loginUser(username: string, password: string): Promise<Token> {
-  const { data } = await api.post<Token>(
-    "/api/users/login",
-    `username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}`,
-    { headers: { "Content-Type": "application/x-www-form-urlencoded" } },
-  );
+export type LoginResult =
+  | { status: "authenticated"; tokens: Token }
+  | { status: "consent_required"; consentToken: string; documents: Record<"terms" | "privacy", string> };
+
+export async function loginUser(username: string, password: string): Promise<LoginResult> {
+  try {
+    const { data } = await api.post<Token>(
+      "/api/users/login",
+      `username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}`,
+      { headers: { "Content-Type": "application/x-www-form-urlencoded" } },
+    );
+    return { status: "authenticated", tokens: data };
+  } catch (error) {
+    if (axios.isAxiosError(error) && error.response?.status === 428) {
+      const detail = error.response.data?.detail;
+      if (
+        detail?.code === "document_acceptance_required"
+        && typeof detail.consent_token === "string"
+        && typeof detail.documents?.terms === "string"
+        && typeof detail.documents?.privacy === "string"
+      ) {
+        return {
+          status: "consent_required",
+          consentToken: detail.consent_token,
+          documents: detail.documents,
+        };
+      }
+    }
+    throw error;
+  }
+}
+
+export async function completeLegalConsent(consentToken: string): Promise<Token> {
+  const { data } = await api.post<Token>("/api/users/consent", {
+    consent_token: consentToken,
+    terms_accepted: true,
+    privacy_accepted: true,
+  });
   return data;
 }
 

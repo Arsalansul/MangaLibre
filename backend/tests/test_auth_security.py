@@ -71,6 +71,7 @@ def test_access_and_refresh_tokens_have_distinct_types_and_refresh_jti() -> None
     access = decode_token(create_access_token("42", timedelta(minutes=5)))
     refresh = decode_token(create_refresh_token("42", timedelta(minutes=5)))
     assert access and access["type"] == "access" and access["jti"]
+    assert access["session_version"] == 0
     assert refresh and refresh["type"] == "refresh" and refresh["jti"]
     assert access["sub"] == refresh["sub"] == "42"
 
