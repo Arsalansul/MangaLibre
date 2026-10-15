@@ -17,7 +17,7 @@ from app.models.models import Title, SourceTitleMapping, TitleGenre
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.mwx import plain
 from app.services.genres import normalize_genre_name, resolve_genre_id
-from app.services.mwx_metadata import is_mwx_provider, metadata_snapshot
+from app.services.mwx_metadata import enforce_source_age_rating, is_mwx_provider, metadata_snapshot
 from app.services.sync_service import SyncService
 
 
@@ -62,6 +62,7 @@ async def run(args):
     if not is_mwx_provider(provider):
         raise SystemExit("Expected an enabled MWX source")
     metadata = await provider.get_metadata(args.url)
+    snapshot = metadata_snapshot(provider, metadata)
     names = metadata_names(metadata, args.alias or [])
     chapters = provider.chapters_from_metadata(metadata)
     if not names or not chapters:
@@ -86,6 +87,7 @@ async def run(args):
             if await db.scalar(select(SourceTitleMapping).where(
                 SourceTitleMapping.source_key == provider.key, SourceTitleMapping.title_id == title.id)):
                 raise SystemExit("Target title already has this source")
+            enforce_source_age_rating(title, snapshot)
         else:
             reviewed_distinct = set(getattr(args, "distinct_from_title_id", None) or [])
             if any(match["id"] not in reviewed_distinct for match in matches):
@@ -98,12 +100,8 @@ async def run(args):
                 alt_titles=names, description=plain(metadata.get("summary", "")) or None,
                 cover_image=metadata.get("cover") or None, type=args.type,
                 status={"complete": "completed", "single": "completed"}.get(metadata.get("status"), metadata.get("status") or None),
-                content_rating=(
-                    "explicit" if getattr(provider, "parser", "") == "hentai2read"
-                    else "mature" if metadata.get("is_mature", False) or getattr(provider, "spec", {}).get("adult", False)
-                    else "safe"
-                ),
-                is_adult=False,
+                content_rating=snapshot["content_rating"],
+                is_adult=snapshot["is_adult"],
                 available_chapter_languages=[provider.language],
                 chapter_counts_by_language={provider.language: len(chapters)})
             db.add(title)
@@ -123,7 +121,7 @@ async def run(args):
         db.add(SourceTitleMapping(
             title_id=title_id, source_key=provider.key,
             source_title_id=metadata["link"], confirmed=True,
-            metadata_snapshot=metadata_snapshot(provider, metadata),
+            metadata_snapshot=snapshot,
         ))
         await db.flush()
         # Use the same fresh snapshot already previewed, within this transaction.

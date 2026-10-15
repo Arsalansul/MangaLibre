@@ -309,6 +309,11 @@ class NyoraChapterProvider:
             ))
         ))
         language = self.spec.language
+        from app.services.content_rating import from_genres, most_restrictive
+        content_rating = most_restrictive(
+            "suggestive" if manga.get("is_nsfw") else "safe",
+            from_genres(genres),
+        )
         return CatalogMetadata(
             # The bridge's own identifier for the work, not the one we asked
             # with: it is what `get_chapters` takes, and a source that
@@ -323,8 +328,8 @@ class NyoraChapterProvider:
                 "description": plain(str(manga.get("description") or "")) or None,
                 "cover_image": None,
                 "status": _STATES.get(str(manga.get("state") or "").upper()),
-                "content_rating": "suggestive" if manga.get("is_nsfw") else "safe",
-                "is_adult": bool(manga.get("is_nsfw")),
+                "content_rating": content_rating,
+                "is_adult": content_rating in {"suggestive", "explicit"},
                 "genres": genres,
                 "authors": authors,
                 # Nyora identifies a work by an opaque id of its own, which is

@@ -213,8 +213,11 @@ class SyncService:
         year = attributes.get("year")
 
         # Content rating
-        from app.services.content_rating import from_mangadex
-        content_rating = from_mangadex(attributes.get("contentRating", "safe"))
+        from app.services.content_rating import from_genres, from_mangadex, most_restrictive
+        content_rating = most_restrictive(
+            from_mangadex(attributes.get("contentRating", "safe")),
+            from_genres(genre_names),
+        )
 
         # Type
         manga_type = attributes.get("originalLanguage", "")
@@ -373,6 +376,16 @@ class SyncService:
 
         if title:
             self._keep_names_the_catalogue_does_not_carry(title, extracted)
+            from app.services.content_rating import most_restrictive
+            extracted["content_rating"] = most_restrictive(
+                getattr(
+                    title,
+                    "content_rating",
+                    "suggestive" if getattr(title, "is_adult", False) else "safe",
+                ),
+                extracted["content_rating"],
+            )
+            extracted["is_adult"] = extracted["content_rating"] in {"suggestive", "explicit"}
             for key, val in extracted.items():
                 if key in {"available_chapter_languages", "chapter_count_hint"} and val is None:
                     # Some reduced MangaDex payloads omit this aggregate. Such

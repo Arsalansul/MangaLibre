@@ -83,6 +83,20 @@ def test_extract_title_treats_invalid_available_languages_as_empty():
     assert extracted["available_chapter_languages"] == []
 
 
+def test_extract_title_uses_restricted_tags_even_when_source_says_safe():
+    extracted = SyncService(AsyncMock())._extract_title({
+        "id": "manga-restricted-tag",
+        "attributes": {
+            "title": {"en": "Title"},
+            "contentRating": "safe",
+            "tags": [{"attributes": {"name": {"en": "Incest"}}}],
+        },
+    })
+
+    assert extracted["content_rating"] == "suggestive"
+    assert extracted["is_adult"] is True
+
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [("12", 12), ("12.5", 13), (7, 7), (" 3.0 ", 3), (None, None), ("1a", None), (-1, None), (True, None)],
@@ -119,6 +133,28 @@ async def test_sync_manga_replaces_languages_from_authoritative_payload():
     assert existing_title.available_chapter_languages == ["en"]
     assert existing_title.chapter_count_hint == 17
     db.flush.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_sync_manga_never_downgrades_an_existing_content_rating():
+    existing_title = SimpleNamespace(
+        id=42,
+        title="Old title",
+        localized_titles={},
+        alt_titles=[],
+        available_chapter_languages=[],
+        chapter_count_hint=None,
+        content_rating="mature",
+        is_adult=False,
+    )
+    db = _db_holding(existing_title)
+
+    await SyncService(db).sync_manga({
+        "id": "manga-42",
+        "attributes": {"title": {"en": "Updated title"}, "contentRating": "safe"},
+    })
+
+    assert existing_title.content_rating == "mature"
 
 
 @pytest.mark.asyncio
