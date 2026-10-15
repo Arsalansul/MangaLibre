@@ -151,6 +151,7 @@ async def test_the_reader_can_swap_to_the_other_team_mid_chapter(tmp_path):
 
         assert [(o.source_name, o.team_slug) for o in options] == [("Fast", "fast"), ("Slow", "slow")]
         assert {o.translation_key for o in options} == {f"local:{fast.id}", f"local:{slow.id}"}
+        assert options[0].release_id == reading.id
     finally:
         await engine.dispose()
 
@@ -175,6 +176,7 @@ async def test_a_team_missing_this_chapter_still_shows_in_the_picker(tmp_path):
             ("Slow", True),
         ]
         assert options[1].pages_count == 0
+        assert options[1].release_id is None
         assert options[1].team_slug == "slow"
     finally:
         await engine.dispose()

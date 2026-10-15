@@ -1,8 +1,42 @@
 import { fetchChapterPages, fetchChapterSources, fetchNextChapter, fetchSourceReleasePages, fetchTitle, fetchTitleChapters } from "@/lib/api";
-import type { ChapterPages } from "@/types/types";
+import type { Chapter, ChapterPages, ChapterSource } from "@/types/types";
 import { ReaderPages } from "@/components/reader-pages";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
+
+async function fetchPages(chapter: Chapter): Promise<ChapterPages> {
+  return chapter.release_id
+    ? fetchSourceReleasePages(chapter.release_id)
+    : fetchChapterPages(chapter.mangadex_id);
+}
+
+async function firstWorkingAlternative(
+  currentChapter: Chapter,
+  sources: ChapterSource[],
+): Promise<number | null> {
+  const candidates = sources
+    .filter((source) => (
+      source.language === currentChapter.language
+      && source.chapter_id !== null
+      && source.release_id !== null
+      && source.chapter_id !== currentChapter.id
+      && !source.external_url
+    ))
+    .sort((left, right) => right.pages_count - left.pages_count)
+    .slice(0, 3);
+
+  const attempts = await Promise.all(candidates.map(async (source) => {
+    try {
+      const pages = await fetchSourceReleasePages(source.release_id!);
+      return pages.pages.length > 0 ? source.chapter_id : null;
+    } catch {
+      return null;
+    }
+  }));
+
+  return attempts.find((chapterId): chapterId is number => chapterId !== null) ?? null;
+}
 
 export default async function ReadPage({ params }: { params: { titleId: string; chapterId: string } }) {
   const titleId = Number(params.titleId);
@@ -39,11 +73,14 @@ export default async function ReadPage({ params }: { params: { titleId: string; 
     pagesError = "chapterMissing";
   } else if (!currentChapter.external_url) {
     try {
-      pagesData = currentChapter.release_id
-        ? await fetchSourceReleasePages(currentChapter.release_id)
-        : await fetchChapterPages(currentChapter.mangadex_id);
+      pagesData = await fetchPages(currentChapter);
     } catch {
       pagesError = "pagesUnavailable";
+    }
+
+    if (pagesError || pagesData?.pages.length === 0) {
+      const alternative = await firstWorkingAlternative(currentChapter, chapterSources);
+      if (alternative !== null) redirect(`/read/${titleId}/${alternative}`);
     }
   }
 

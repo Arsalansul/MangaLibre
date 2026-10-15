@@ -190,6 +190,9 @@ class ChapterSourceResponse(BaseModel):
     """
 
     chapter_id: Optional[int] = None
+    # Stable stored-release identity used to verify that a fallback source can
+    # really serve pages before the reader is redirected to it.
+    release_id: Optional[int] = None
     source_key: str
     source_name: str
     language: str
