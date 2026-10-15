@@ -44,6 +44,60 @@ BACKFILL_MANGADEX_MAPPINGS = """
 """
 
 
+BACKFILL_LEGACY_CONTENT_RATINGS = """
+    UPDATE titles AS title
+    SET content_rating = 'mature', is_adult = false
+    WHERE title.content_rating = 'suggestive'
+      AND NOT EXISTS (
+          SELECT 1 FROM source_title_mappings AS explicit_source
+          WHERE explicit_source.title_id = title.id
+            AND explicit_source.source_key = 'mwx-hentai2read'
+      )
+      AND EXISTS (
+          SELECT 1 FROM source_title_mappings AS legacy
+          WHERE legacy.title_id = title.id
+            AND CAST(legacy.metadata_snapshot ->> 'is_adult' AS TEXT) IN ('true', '1')
+            AND (legacy.metadata_snapshot ->> 'content_rating') IS NULL
+      )
+      AND EXISTS (
+          SELECT 1
+          FROM title_genres AS link
+          JOIN genres AS genre ON genre.id = link.genre_id
+          WHERE link.title_id = title.id
+            AND (
+                lower(genre.name) IN ('для взрослых', 'этти', 'сексуальное насилие')
+                OR lower(COALESCE(genre.name_ru, '')) IN (
+                    'для взрослых', 'этти', 'сексуальное насилие'
+                )
+                OR lower(COALESCE(genre.name_en, '')) IN (
+                    'mature', 'ecchi', 'sexual violence'
+                )
+            )
+      )
+      AND NOT EXISTS (
+          SELECT 1
+          FROM title_genres AS link
+          JOIN genres AS genre ON genre.id = link.genre_id
+          WHERE link.title_id = title.id
+            AND (
+                lower(genre.name) IN ('эротика', 'откровенное', 'инцест', 'хентай')
+                OR lower(COALESCE(genre.name_ru, '')) IN (
+                    'эротика', 'откровенное', 'инцест', 'хентай'
+                )
+                OR lower(COALESCE(genre.name_en, '')) IN (
+                    'erotica', 'smut', 'incest', 'hentai'
+                )
+            )
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM source_title_mappings AS classified
+          WHERE classified.title_id = title.id
+            AND (classified.metadata_snapshot ->> 'content_rating')
+                IN ('suggestive', 'explicit')
+      )
+"""
+
+
 async def create_tables():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -229,38 +283,15 @@ async def create_tables():
               AND mapping.source_key = 'mwx-hentai2read'
               AND title.content_rating <> 'explicit'
         """))
-        # MangaPoisk's former boolean treated demographics and relationship
-        # genres (seinen, yuri, yaoi) as adult content. Reclassify rows where
-        # that snapshot is the only reason for the old flag, while keeping
-        # erotica/ecchi restricted and leaving any second adult source in
-        # control. This recovers titles such as Vinland Saga without exposing
-        # genuinely suggestive records during the migration.
-        await conn.execute(text("""
-            UPDATE titles AS title
-            SET content_rating = 'mature', is_adult = false
-            WHERE title.content_rating = 'suggestive'
-              AND EXISTS (
-                  SELECT 1 FROM source_title_mappings AS mapping
-                  WHERE mapping.title_id = title.id
-                    AND mapping.source_key = 'mwx-mangapoisk'
-                    AND mapping.metadata_snapshot ->> 'is_adult' = 'true'
-                    AND NOT EXISTS (
-                        SELECT 1
-                        FROM json_array_elements_text(
-                            COALESCE(mapping.metadata_snapshot -> 'genres', '[]'::json)
-                        ) AS genre(value)
-                        WHERE lower(genre.value) IN (
-                            'эротика', 'erotica', 'этти', 'ecchi', 'хентай', 'hentai'
-                        )
-                    )
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM source_title_mappings AS other
-                  WHERE other.title_id = title.id
-                    AND other.source_key <> 'mwx-mangapoisk'
-                    AND other.metadata_snapshot ->> 'is_adult' = 'true'
-              )
-        """))
+        # Old MWX snapshots collapsed every source's broad `is_mature` signal
+        # into `is_adult`. Depending on the parser that meant Mature, Gore,
+        # Seinen or simply "зрелое", so requiring every attached snapshot to
+        # say false leaves ordinary works hidden (Vinland Saga had three such
+        # false positives). Reclassify only rows carrying that recognisable
+        # legacy shape and a public mature genre. Explicit-source mappings,
+        # restrictive genres and snapshots written by the new four-level
+        # classifier remain in control.
+        await conn.execute(text(BACKFILL_LEGACY_CONTENT_RATINGS))
         # Genre links are shared metadata, so they are the most reliable
         # fallback for rows whose source snapshot predates content_rating.
         # Erotica/smut leave the public catalogue; ecchi, generic mature and
