@@ -181,7 +181,9 @@ async def list_team_titles(
             func.max(SourceRelease.id).label("latest_release_id"),
         )
         .join(SourceRelease, SourceRelease.logical_chapter_id == LogicalChapter.id)
+        .join(Title, Title.id == LogicalChapter.title_id)
         .where(SourceRelease.team_id == team.id)
+        .where(Title.content_rating.in_(("safe", "mature")))
         .group_by(LogicalChapter.title_id)
         .subquery()
     )
@@ -189,6 +191,7 @@ async def list_team_titles(
     titles = (await db.scalars(
         select(Title)
         .join(contributed, contributed.c.title_id == Title.id)
+        .where(Title.content_rating.in_(("safe", "mature")))
         .options(*TITLE_LOAD_OPTIONS)
         .order_by(contributed.c.latest_release_id.desc())
         .offset((page - 1) * per_page)
@@ -529,6 +532,7 @@ async def create_team_title(
         type=payload.type,
         status=payload.status,
         year=payload.year,
+        content_rating="suggestive" if payload.is_adult else "safe",
         is_adult=payload.is_adult,
         available_chapter_languages=[],
         chapter_counts_by_language={},

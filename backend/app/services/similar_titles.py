@@ -133,7 +133,10 @@ class SimilarTitlesService:
         source_genre_ids = [genre.id for genre in source.genres if genre.id is not None]
         query = (
             select(Title)
-            .where(Title.id != source.id, Title.is_adult == source.is_adult)
+            .where(
+                Title.id != source.id,
+                Title.content_rating.in_(("safe", "mature")),
+            )
             .options(selectinload(Title.genres), selectinload(Title.authors))
             .order_by(Title.rating.desc(), Title.id.desc())
             .limit(CANDIDATE_SCAN_LIMIT)

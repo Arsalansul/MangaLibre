@@ -58,7 +58,8 @@ async def test_search_and_metadata_use_canonical_public_url():
     assert metadata.snapshot["type"] == "manhwa"
     assert metadata.snapshot["year"] == 2024
     assert metadata.snapshot["chapter_count_hint"] == 12
-    assert metadata.snapshot["is_adult"] is True
+    assert metadata.snapshot["content_rating"] == "mature"
+    assert metadata.snapshot["is_adult"] is False
 
 
 @pytest.mark.asyncio

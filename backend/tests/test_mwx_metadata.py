@@ -68,7 +68,8 @@ def test_adult_source_marks_an_existing_title_adult():
 
     enforce_source_age_rating(existing, current)
 
-    assert existing.is_adult is True
+    assert existing.content_rating == "mature"
+    assert existing.is_adult is False
 
 def test_explicit_search_title_is_kept_as_a_localized_alias():
     title = SimpleNamespace(alt_titles=["English name"], localized_titles={"en": "English name"})

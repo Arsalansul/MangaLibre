@@ -159,7 +159,10 @@ async def get_similar_titles(
 ):
     source = await db.scalar(
         select(Title)
-        .where(Title.id == title_id)
+        .where(
+            Title.id == title_id,
+            Title.content_rating.in_(("safe", "mature")),
+        )
         .options(selectinload(Title.genres), selectinload(Title.authors))
     )
     if source is None:

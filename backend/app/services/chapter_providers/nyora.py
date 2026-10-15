@@ -323,6 +323,7 @@ class NyoraChapterProvider:
                 "description": plain(str(manga.get("description") or "")) or None,
                 "cover_image": None,
                 "status": _STATES.get(str(manga.get("state") or "").upper()),
+                "content_rating": "suggestive" if manga.get("is_nsfw") else "safe",
                 "is_adult": bool(manga.get("is_nsfw")),
                 "genres": genres,
                 "authors": authors,

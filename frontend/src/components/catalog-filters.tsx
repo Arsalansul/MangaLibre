@@ -21,7 +21,6 @@ export interface CatalogFilterValues {
   exclude_tag: string[];
   match: VocabularyMatch;
   year: string;
-  age: string;
   min_rating: string;
   min_rating_count: string;
   min_chapters: string;
@@ -39,7 +38,7 @@ const keys = ["sort", "order", "type", "status", "chapter_language", "title_lang
 const EMPTY: CatalogFilterValues = {
   sort: "rating", order: "desc", type: "", status: "", chapter_language: "",
   genre: [], tag: [], exclude_genre: [], exclude_tag: [], match: "all",
-  year: "", age: "safe", min_rating: "", min_rating_count: "", min_chapters: "",
+  year: "", min_rating: "", min_rating_count: "", min_chapters: "",
 };
 
 // `toLocaleString()` groups differently on the server than in the browser, and
@@ -60,9 +59,7 @@ function activeCount(values: CatalogFilterValues) {
       values.min_rating,
       values.sort === "rating" ? values.min_rating_count : "",
       values.min_chapters,
-    ]
-      .filter(Boolean).length +
-    (values.age === "adult" ? 1 : 0)
+    ].filter(Boolean).length
   );
 }
 
@@ -103,7 +100,6 @@ export function CatalogFilters({ values, genres, mobileOnly, desktopOnly }: Cata
         exclude_genre: draft.exclude_genre,
         exclude_tag: draft.exclude_tag,
         match: draft.match,
-        age: draft.age === "adult" ? "adult" : "safe",
         min_rating: draft.min_rating ? Number(draft.min_rating) : undefined,
         min_rating_count: draft.sort === "rating" && draft.min_rating_count ? Number(draft.min_rating_count) : undefined,
         min_chapters: draft.min_chapters ? Number(draft.min_chapters) : undefined,
@@ -122,7 +118,7 @@ export function CatalogFilters({ values, genres, mobileOnly, desktopOnly }: Cata
     const put = (key: string, value: string) => { if (value) params.set(key, value); };
     put("sort", next.sort); put("order", next.order); put("type", next.type);
     put("status", next.status); put("chapter_language", next.chapter_language);
-    put("year", next.year); put("age", next.age); put("min_rating", next.min_rating);
+    put("year", next.year); put("min_rating", next.min_rating);
     if (next.sort === "rating") put("min_rating_count", next.min_rating_count);
     put("min_chapters", next.min_chapters);
     (["genre", "tag", "exclude_genre", "exclude_tag"] as const).forEach((key) =>
@@ -186,7 +182,6 @@ export function CatalogFilters({ values, genres, mobileOnly, desktopOnly }: Cata
       <FilterGroup title={l("Тип", "Type")}><Select value={draft.type} onChange={(value) => set("type", value)}><option value="">{l("Все типы", "All types")}</option><option value="manga">Manga</option><option value="manhwa">Manhwa</option><option value="manhua">Manhua</option></Select></FilterGroup>
       <FilterGroup title={l("Статус", "Status")}><Select value={draft.status} onChange={(value) => set("status", value)}><option value="">{l("Все статусы", "All statuses")}</option><option value="ongoing">{l("Продолжается", "Ongoing")}</option><option value="completed">{l("Завершена", "Completed")}</option><option value="hiatus">{l("Пауза", "Hiatus")}</option><option value="cancelled">{l("Отменена", "Cancelled")}</option></Select></FilterGroup>
       <FilterGroup title={l("Язык глав", "Chapter language")}><Select value={draft.chapter_language} onChange={(value) => set("chapter_language", value)}><option value="">{l("Любой язык глав", "Any chapter language")}</option>{Object.entries(CHAPTER_LANGUAGE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></FilterGroup>
-      <FilterGroup title={l("Возрастной рейтинг", "Content rating")}><Select value={draft.age} onChange={(value) => set("age", value)}><option value="safe">{l("Без взрослого контента", "No adult content")}</option><option value="adult">18+</option></Select></FilterGroup>
       <FilterGroup title={l("Минимальный рейтинг", "Minimum rating")}><Select value={draft.min_rating} onChange={(value) => set("min_rating", value)}><option value="">{l("Любой", "Any")}</option>{[9,8,7,6].map((value) => <option key={value} value={value}>{l("От", "From")} {value}</option>)}</Select></FilterGroup>
       <FilterGroup title={l("Год выпуска", "Release year")}><input className={fieldClass} type="number" min="1900" max="2100" inputMode="numeric" placeholder={l("Например, 2024", "For example, 2024")} value={draft.year} onChange={(e) => set("year", e.target.value)} /></FilterGroup>
       <FilterGroup title={l("Количество глав", "Chapter count")}><Select value={draft.min_chapters} onChange={(value) => set("min_chapters", value)}><option value="">{l("Любое", "Any")}</option>{[1,10,50,100].map((value) => <option key={value} value={value}>{l("От", "From")} {value}</option>)}</Select></FilterGroup>

@@ -381,6 +381,7 @@ async def create_title_from_snapshot(db, snapshot: dict, source_key: str) -> Tit
         localized_titles=snapshot.get("localized_titles") or {language: snapshot["localized_title"]},
         alt_titles=snapshot["alt_titles"], description=snapshot["description"],
         cover_image=snapshot["cover_image"], status=snapshot["status"],
+        content_rating=snapshot.get("content_rating", "safe"),
         is_adult=snapshot["is_adult"],
         available_chapter_languages=snapshot.get("languages") or [language],
         type=snapshot.get("type"), year=snapshot.get("year"),
@@ -428,6 +429,11 @@ async def import_mwx_title(
     if existing is not None:
         title = await db.get(Title, existing.title_id)
         enforce_source_age_rating(title, {
+            "content_rating": (
+                "explicit" if getattr(provider, "parser", "") == "hentai2read"
+                else "mature" if bool(getattr(provider, "spec", {}).get("adult", False))
+                else "safe"
+            ),
             "is_adult": bool(getattr(provider, "spec", {}).get("adult", False)),
         })
         _remember_searched_title(title, searched_title, provider.language)

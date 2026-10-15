@@ -61,7 +61,8 @@ def test_the_snapshot_is_the_shape_every_other_source_produces():
     assert snapshot["chapter_count_hint"] == 364
     assert snapshot["languages"] == ["en", "ru"]
     assert snapshot["genres"] == ["Action"]
-    assert snapshot["is_adult"] is False
+    assert snapshot["content_rating"] == "suggestive"
+    assert snapshot["is_adult"] is True
 
 
 def test_the_matcher_gets_plain_names_and_the_roles_ride_alongside():

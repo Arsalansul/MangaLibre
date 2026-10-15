@@ -113,7 +113,15 @@ def _absorb_metadata(keep: Title, drop: Title) -> None:
     for field in ("description", "cover_image", "status", "type", "year", "chapter_count_hint"):
         if not getattr(keep, field) and getattr(drop, field):
             setattr(keep, field, getattr(drop, field))
-    keep.is_adult = bool(keep.is_adult or drop.is_adult)
+    from app.services.content_rating import most_restrictive
+    keep_rating = most_restrictive(
+        keep.content_rating, "suggestive" if keep.is_adult else "safe"
+    )
+    drop_rating = most_restrictive(
+        drop.content_rating, "suggestive" if drop.is_adult else "safe"
+    )
+    keep.content_rating = most_restrictive(keep_rating, drop_rating)
+    keep.is_adult = keep.content_rating in {"suggestive", "explicit"}
     # Names are the reason the two rows were ever told apart, so every one of
     # them is kept: the next source card that arrives spelling it the other way
     # must find this row rather than start a third.

@@ -98,7 +98,12 @@ async def run(args):
                 alt_titles=names, description=plain(metadata.get("summary", "")) or None,
                 cover_image=metadata.get("cover") or None, type=args.type,
                 status={"complete": "completed", "single": "completed"}.get(metadata.get("status"), metadata.get("status") or None),
-                is_adult=metadata.get("is_mature", False) or getattr(provider, "spec", {}).get("adult", False),
+                content_rating=(
+                    "explicit" if getattr(provider, "parser", "") == "hentai2read"
+                    else "mature" if metadata.get("is_mature", False) or getattr(provider, "spec", {}).get("adult", False)
+                    else "safe"
+                ),
+                is_adult=False,
                 available_chapter_languages=[provider.language],
                 chapter_counts_by_language={provider.language: len(chapters)})
             db.add(title)

@@ -51,6 +51,10 @@ class Title(Base):
     rating_seed_checked_at = Column(DateTime(timezone=True), nullable=True)
     is_favorite = Column(Boolean, default=False, server_default=sql_text("false"))
     year = Column(Integer)
+    content_rating = Column(String, nullable=False, default="safe", server_default="safe")
+    # Compatibility for old dumps and scripts. Public visibility is decided by
+    # content_rating; this boolean can be removed after every deployment has
+    # crossed the content-rating migration.
     is_adult = Column(Boolean, default=False, server_default=sql_text("false"))
     relations_refreshed_at = Column(DateTime(timezone=True), nullable=True)
 

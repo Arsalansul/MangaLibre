@@ -120,7 +120,7 @@ async def get_catalog(
         description="How several selected genres and tags combine",
     ),
     year: Optional[int] = Query(None, ge=1900, le=2100),
-    age: Optional[str] = Query(None, pattern="^(safe|adult)$"),
+    age: Optional[str] = Query(None, pattern="^(safe|adult)$", deprecated=True),
     min_rating: Optional[float] = Query(None, ge=0, le=10),
     min_rating_count: Optional[int] = Query(None, ge=0),
     min_chapters: Optional[int] = Query(None, ge=0),
@@ -139,7 +139,10 @@ async def get_catalog(
     query = select(Title)
     count_query = select(func.count(Title.id))
 
-    filters = []
+    # Public discovery is one catalogue. Restricted ratings are never made
+    # discoverable by a query-string switch; `age` remains accepted only so an
+    # old bookmark does not fail validation during the rollout.
+    filters = [Title.content_rating.in_(("safe", "mature"))]
     if type:
         filters.append(Title.type == type)
     if status:
@@ -173,10 +176,6 @@ async def get_catalog(
         filters.append(Title.id.notin_(
             select(TitleGenre.title_id).where(TitleGenre.genre_id.in_(excluded_ids))
         ))
-    if age == "safe":
-        filters.append(Title.is_adult.is_(False))
-    elif age == "adult":
-        filters.append(Title.is_adult.is_(True))
     if min_rating is not None:
         filters.append(Title.rating >= min_rating)
     if min_rating_count is not None:
@@ -317,7 +316,7 @@ async def get_catalog(
         requested_chapter_language, sorted(selected_ids), sorted(excluded_ids), match,
     ], default=str).encode()).hexdigest()[:16]
     total = await catalog_cache.get_or_compute(
-        "total:" + signature, settings.CATALOG_COUNT_CACHE_TTL, count_titles
+        "total:v2:" + signature, settings.CATALOG_COUNT_CACHE_TTL, count_titles
     )
 
     return {
@@ -347,6 +346,8 @@ async def get_genres(db: AsyncSession = Depends(get_db)):
     async def vocabulary() -> list[dict]:
         counts = (
             select(TitleGenre.genre_id.label("genre_id"), func.count().label("titles"))
+            .join(Title, Title.id == TitleGenre.title_id)
+            .where(Title.content_rating.in_(("safe", "mature")))
             .group_by(TitleGenre.genre_id)
             .subquery()
         )
@@ -382,6 +383,7 @@ async def get_popular(
 ):
     result = await db.execute(
         select(Title)
+        .where(Title.content_rating.in_(("safe", "mature")))
         .options(*TITLE_LOAD_OPTIONS)
         .order_by(Title.rating.desc())
         .limit(limit)
@@ -397,7 +399,7 @@ async def get_new(
 ):
     result = await db.execute(
         select(Title)
-        .where(Title.is_adult.is_(False))
+        .where(Title.content_rating.in_(("safe", "mature")))
         .options(*TITLE_LOAD_OPTIONS)
         .order_by(Title.created_at.desc())
         .limit(limit)
@@ -444,7 +446,7 @@ async def get_catalog_infinite(
         limit=limit,
         offset=offset,
         order=order,
-        content_rating=["safe", "suggestive"],
+        content_rating=["safe"],
     )
 
     # Извлекаем тайтлы из ответа MangaDex
@@ -481,7 +483,7 @@ async def get_catalog_infinite(
             "rating": 0.0,
             "rating_count": 0,
             "year": attributes.get("year"),
-            "is_adult": attributes.get("contentRating", "safe") in ["pornographic", "erotica"],
+            "content_rating": "safe",
             "genres": [],
             "authors": [],
         })
@@ -506,9 +508,25 @@ async def get_mangadex_chapters(manga_id: str):
     return data
 
 
+async def _legacy_chapter_is_public(chapter_mangadex_id: str) -> bool:
+    """Keep direct legacy reader URLs from bypassing title visibility."""
+    async with async_session() as db:
+        visible = await db.scalar(
+            select(Chapter.id)
+            .join(Title, Title.id == Chapter.title_id)
+            .where(
+                Chapter.mangadex_id == chapter_mangadex_id,
+                Title.content_rating.in_(("safe", "mature")),
+            )
+        )
+    return visible is not None
+
+
 @router.get("/chapter/{chapter_mangadex_id}/pages")
 async def get_chapter_pages(chapter_mangadex_id: str):
     """Получить страницы главы через активный источник."""
+    if not await _legacy_chapter_is_public(chapter_mangadex_id):
+        raise HTTPException(status_code=404, detail="Глава не найдена")
     try:
         provider = chapter_provider_registry.get(settings.CHAPTER_PROVIDER)
     except LookupError as exc:
@@ -578,9 +596,13 @@ async def get_source_release_pages(release_id: int):
     """
     async with async_session() as db:
         row = (await db.execute(
-            select(SourceRelease.source_key, SourceRelease.source_chapter_id).where(
+            select(SourceRelease.source_key, SourceRelease.source_chapter_id)
+            .join(LogicalChapter, LogicalChapter.id == SourceRelease.logical_chapter_id)
+            .join(Title, Title.id == LogicalChapter.title_id)
+            .where(
                 SourceRelease.id == release_id,
                 SourceRelease.is_available.is_(True),
+                Title.content_rating.in_(("safe", "mature")),
             )
         )).first()
     if row is None:
@@ -620,14 +642,21 @@ async def get_related_titles(
     limit: int = Query(8, ge=1, le=24),
     db: AsyncSession = Depends(get_db),
 ):
-    source = await db.scalar(select(Title).where(Title.id == title_id))
+    source = await db.scalar(select(Title).where(
+        Title.id == title_id,
+        Title.content_rating.in_(("safe", "mature")),
+    ))
     if source is None:
         raise HTTPException(status_code=404, detail="Тайтл не найден")
 
     rows = (await db.execute(
         select(TitleRelation, Title)
         .join(Title, Title.mangadex_id == TitleRelation.related_mangadex_id)
-        .where(TitleRelation.title_id == title_id, Title.id != title_id)
+        .where(
+            TitleRelation.title_id == title_id,
+            Title.id != title_id,
+            Title.content_rating.in_(("safe", "mature")),
+        )
         .options(*TITLE_LOAD_OPTIONS)
     )).all()
     missing_count = await db.scalar(
@@ -665,7 +694,10 @@ async def get_related_titles(
 @router.get("/{title_id}", response_model=TitleResponse)
 async def get_title(title_id: int, db: AsyncSession = Depends(get_db)):
     result = await db.execute(
-        select(Title).where(Title.id == title_id).options(*TITLE_LOAD_OPTIONS)
+        select(Title).where(
+            Title.id == title_id,
+            Title.content_rating.in_(("safe", "mature")),
+        ).options(*TITLE_LOAD_OPTIONS)
     )
     title = result.scalar_one_or_none()
     if not title:
@@ -704,7 +736,10 @@ async def get_title_chapters(
     is seconds. The reader gains nothing from that wait: chapters that arrive
     during it were not what they came to read.
     """
-    title_result = await db.execute(select(Title).where(Title.id == title_id))
+    title_result = await db.execute(select(Title).where(
+        Title.id == title_id,
+        Title.content_rating.in_(("safe", "mature")),
+    ))
     title = title_result.scalar_one_or_none()
     if not title:
         raise HTTPException(status_code=404, detail="Тайтл не найден")

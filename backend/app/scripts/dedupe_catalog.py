@@ -192,7 +192,9 @@ async def merge_title(db, winner: Title, loser: Title) -> None:
         if not getattr(winner, field) and getattr(loser, field):
             setattr(winner, field, getattr(loser, field))
     # A merge must never make a title less restricted than one of its halves.
-    winner.is_adult = bool(winner.is_adult or loser.is_adult)
+    from app.services.content_rating import most_restrictive
+    winner.content_rating = most_restrictive(winner.content_rating, loser.content_rating)
+    winner.is_adult = winner.content_rating in {"suggestive", "explicit"}
 
     await db.flush()
     await db.delete(loser)

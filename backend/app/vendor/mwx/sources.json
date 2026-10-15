@@ -14,7 +14,7 @@
       "img2.hentaicdn.com",
       "img3.hentaicdn.com"
     ],
-    "enabled": true,
+    "enabled": false,
     "test_url": "https://hentai2read.com/amayaka_shishou/",
     "adult": true
   },
@@ -211,6 +211,6 @@
     ],
     "enabled": true,
     "test_url": "https://yaoipoisk.net/manga/slyshno-dazhe-bez-mikrofona-abs36Ac",
-    "adult": true
+    "adult": false
   }
 ]

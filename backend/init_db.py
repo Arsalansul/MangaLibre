@@ -72,6 +72,20 @@ async def create_tables():
             "ALTER TABLE titles ADD COLUMN IF NOT EXISTS chapter_count_hint INTEGER"
         ))
         await conn.execute(text(
+            "ALTER TABLE titles ADD COLUMN IF NOT EXISTS "
+            "content_rating VARCHAR NOT NULL DEFAULT 'safe'"
+        ))
+        # Preserve the old restriction on first deploy. The metadata refresh
+        # subsequently replaces this conservative value with the richer source
+        # rating; treating an unknown old adult flag as explicit would also
+        # remove false positives such as seinen titles from the public site.
+        await conn.execute(text("""
+            UPDATE titles
+            SET content_rating = CASE WHEN is_adult THEN 'suggestive' ELSE 'safe' END
+            WHERE content_rating NOT IN ('safe', 'mature', 'suggestive', 'explicit')
+               OR (content_rating = 'safe' AND is_adult = true)
+        """))
+        await conn.execute(text(
             "ALTER TABLE titles ADD COLUMN IF NOT EXISTS relations_refreshed_at TIMESTAMPTZ"
         ))
         await conn.execute(text("ALTER TABLE titles ADD COLUMN IF NOT EXISTS rating_seed DOUBLE PRECISION"))
@@ -204,17 +218,53 @@ async def create_tables():
             UPDATE source_releases SET source_key = 'mwx-mangabuff'
             WHERE source_key = 'mangabuff'
         """))
-        # Hentai2Read is an adult-only catalogue. Older imports could attach
-        # it to an existing safe title without promoting the title's age
-        # rating, which let that work appear on the unrestricted home page.
+        # Hentai2Read is an explicit-only catalogue. It is no longer registered
+        # as a live provider, but historical mappings remain so titles can be
+        # classified before those rows are reviewed or retired.
         await conn.execute(text("""
             UPDATE titles AS title
-            SET is_adult = true
+            SET content_rating = 'explicit', is_adult = true
             FROM source_title_mappings AS mapping
             WHERE mapping.title_id = title.id
               AND mapping.source_key = 'mwx-hentai2read'
-              AND title.is_adult = false
+              AND title.content_rating <> 'explicit'
         """))
+        # MangaPoisk's former boolean treated demographics and relationship
+        # genres (seinen, yuri, yaoi) as adult content. Reclassify rows where
+        # that snapshot is the only reason for the old flag, while keeping
+        # erotica/ecchi restricted and leaving any second adult source in
+        # control. This recovers titles such as Vinland Saga without exposing
+        # genuinely suggestive records during the migration.
+        await conn.execute(text("""
+            UPDATE titles AS title
+            SET content_rating = 'mature', is_adult = false
+            WHERE title.content_rating = 'suggestive'
+              AND EXISTS (
+                  SELECT 1 FROM source_title_mappings AS mapping
+                  WHERE mapping.title_id = title.id
+                    AND mapping.source_key = 'mwx-mangapoisk'
+                    AND mapping.metadata_snapshot ->> 'is_adult' = 'true'
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM json_array_elements_text(
+                            COALESCE(mapping.metadata_snapshot -> 'genres', '[]'::json)
+                        ) AS genre(value)
+                        WHERE lower(genre.value) IN (
+                            'эротика', 'erotica', 'этти', 'ecchi', 'хентай', 'hentai'
+                        )
+                    )
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM source_title_mappings AS other
+                  WHERE other.title_id = title.id
+                    AND other.source_key <> 'mwx-mangapoisk'
+                    AND other.metadata_snapshot ->> 'is_adult' = 'true'
+              )
+        """))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_titles_content_rating "
+            "ON titles (content_rating)"
+        ))
         # An imported title's cover is served by this API, not by the source
         # that was scraped: the source refuses a request that does not come
         # from its own pages. Rows still pointing at the source get the proxy

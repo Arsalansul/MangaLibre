@@ -374,7 +374,7 @@ class MangaDexService:
         return await self.get_manga_list(
             limit=25,
             title=title,
-            content_rating=["safe", "suggestive"],
+            content_rating=["safe"],
         )
 
     async def get_top_manga(self, limit: int = 25) -> Dict[str, Any]:
@@ -382,7 +382,7 @@ class MangaDexService:
         return await self.get_manga_list(
             limit=limit,
             order={"followedCount": "desc"},
-            content_rating=["safe", "suggestive"],
+            content_rating=["safe"],
         )
 
     async def get_recent_manga(self, limit: int = 25) -> Dict[str, Any]:
@@ -390,7 +390,7 @@ class MangaDexService:
         return await self.get_manga_list(
             limit=limit,
             order={"createdAt": "desc"},
-            content_rating=["safe", "suggestive"],
+            content_rating=["safe"],
         )
 
     async def get_chapter_pages(self, chapter_id: str) -> Dict[str, Any]:

@@ -34,7 +34,7 @@ export interface Title {
   rating_seed_source?: string | null;
   rating_seed_source_url?: string | null;
   year: number | null;
-  is_adult: boolean;
+  content_rating: "safe" | "mature" | "suggestive" | "explicit";
   genres: Genre[];
   authors: Author[];
 }

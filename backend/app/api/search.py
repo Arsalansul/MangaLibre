@@ -95,7 +95,7 @@ async def _search_local(
     page: int,
     page_size: int,
 ):
-    query = select(Title)
+    query = select(Title).where(Title.content_rating.in_(("safe", "mature")))
 
     if q:
         query = query.where(and_(*(
@@ -131,7 +131,10 @@ async def _suggest_local(db: AsyncSession, q: str, limit: int):
     """
     query = (
         select(Title)
-        .where(and_(*(_name_matches(word) for word in _search_words(q))))
+        .where(
+            Title.content_rating.in_(("safe", "mature")),
+            and_(*(_name_matches(word) for word in _search_words(q))),
+        )
         .options(selectinload(Title.genres), selectinload(Title.authors))
         .order_by(*_relevance(q), Title.rating.desc(), Title.id)
         .limit(limit)
@@ -217,7 +220,11 @@ async def search_external(
             items = [
                 {"source_id": item.get("id"), "title": _mangadex_title(item), "cover_url": None}
                 for item in payload.get("data", [])
-                if item.get("id") and _mangadex_title(item)
+                if (
+                    item.get("id")
+                    and _mangadex_title(item)
+                    and (item.get("attributes") or {}).get("contentRating", "safe") == "safe"
+                )
             ]
         elif source.startswith("mwx:"):
             parser = source.partition(":")[2]
@@ -267,6 +274,8 @@ async def import_external_title(payload: ExternalImportRequest, db: AsyncSession
             # here silently puts a connection back across the fetch -- see
             # 64ef240 and services/mwx_catalog.py:import_mwx_title.
             detail = await asyncio.wait_for(mangadex_service.get_manga_detail(payload.source_id), timeout=12)
+            if (detail.get("data", {}).get("attributes") or {}).get("contentRating", "safe") != "safe":
+                raise HTTPException(404, "Тайтл недоступен")
             title = await SyncService(db).sync_manga(detail["data"])
             await db.commit()
         elif payload.source.startswith("mwx:"):

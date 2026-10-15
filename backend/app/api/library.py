@@ -107,7 +107,12 @@ async def get_reading_home(
 ):
     entries = (await db.execute(
         select(UserLibrary)
-        .where(UserLibrary.user_id == current_user.id, UserLibrary.status == "reading")
+        .join(Title, Title.id == UserLibrary.title_id)
+        .where(
+            UserLibrary.user_id == current_user.id,
+            UserLibrary.status == "reading",
+            Title.content_rating.in_(("safe", "mature")),
+        )
         .options(*_LIBRARY_LOAD_OPTIONS)
     )).scalars().all()
 
@@ -198,7 +203,10 @@ async def get_reading_home(
 async def get_favorites(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     result = await db.execute(
         select(Title).join(UserFavorite, UserFavorite.title_id == Title.id)
-        .where(UserFavorite.user_id == current_user.id)
+        .where(
+            UserFavorite.user_id == current_user.id,
+            Title.content_rating.in_(("safe", "mature")),
+        )
         .options(selectinload(Title.genres), selectinload(Title.authors))
         .order_by(UserFavorite.created_at.desc())
     )
@@ -216,7 +224,10 @@ async def get_favorite(title_id: int, current_user: User = Depends(get_current_u
 async def add_favorite(title_id: int, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     # Locking the title serializes duplicate requests for the same user/title;
     # the database unique constraint remains the final integrity boundary.
-    if not await db.scalar(select(Title.id).where(Title.id == title_id).with_for_update()):
+    if not await db.scalar(select(Title.id).where(
+        Title.id == title_id,
+        Title.content_rating.in_(("safe", "mature")),
+    ).with_for_update()):
         raise HTTPException(404, "Тайтл не найден")
     favorite = await db.scalar(select(UserFavorite).where(
         UserFavorite.user_id == current_user.id, UserFavorite.title_id == title_id))
@@ -245,7 +256,11 @@ async def get_library(
 ):
     query = (
         select(UserLibrary)
-        .where(UserLibrary.user_id == current_user.id)
+        .join(Title, Title.id == UserLibrary.title_id)
+        .where(
+            UserLibrary.user_id == current_user.id,
+            Title.content_rating.in_(("safe", "mature")),
+        )
         .options(*_LIBRARY_LOAD_OPTIONS)
     )
     if status_filter:
@@ -275,7 +290,10 @@ async def add_to_library(
         raise HTTPException(status_code=400, detail="Тайтл уже в библиотеке")
 
     # Check title exists
-    title_result = await db.execute(select(Title).where(Title.id == data.title_id))
+    title_result = await db.execute(select(Title).where(
+        Title.id == data.title_id,
+        Title.content_rating.in_(("safe", "mature")),
+    ))
     if not title_result.scalar_one_or_none():
         raise HTTPException(status_code=404, detail="Тайтл не найден")
 

@@ -213,8 +213,8 @@ class SyncService:
         year = attributes.get("year")
 
         # Content rating
-        content_rating = attributes.get("contentRating", "safe")
-        is_adult = content_rating in ["pornographic", "erotica"]
+        from app.services.content_rating import from_mangadex
+        content_rating = from_mangadex(attributes.get("contentRating", "safe"))
 
         # Type
         manga_type = attributes.get("originalLanguage", "")
@@ -246,7 +246,8 @@ class SyncService:
             "status": status_map.get(status, "ongoing"),
             "type": title_type,
             "year": year,
-            "is_adult": is_adult,
+            "content_rating": content_rating,
+            "is_adult": content_rating in {"suggestive", "explicit"},
             "available_chapter_languages": available_chapter_languages,
             "chapter_count_hint": chapter_count_hint,
             "genre_names": genre_names,
@@ -894,7 +895,7 @@ class SyncService:
                     offset=offset,
                     order={"createdAt": "asc"},
                     created_at_since=created_at_cursor,
-                    content_rating=["safe", "suggestive"],
+                    content_rating=["safe"],
                     use_cache=False,
                 )
             except (httpx.HTTPStatusError, RetryError) as exc:
@@ -1023,6 +1024,7 @@ def catalog_snapshot(manga_data: Dict[str, Any]) -> Dict[str, Any]:
         "description": extracted["description"] or None,
         "cover_image": SyncService._extract_cover_url(manga_data, relationships) or None,
         "status": extracted["status"],
+        "content_rating": extracted["content_rating"],
         "is_adult": extracted["is_adult"],
         "genres": extracted["genre_names"],
         "authors": [credit["name"] for credit in credits],

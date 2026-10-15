@@ -211,7 +211,7 @@ class PersonalRecommendationService:
             .join(TitleGenre, TitleGenre.title_id == Title.id)
             .where(
                 TitleGenre.genre_id.in_(top_taste),
-                Title.is_adult.is_(False),
+                Title.content_rating.in_(("safe", "mature")),
                 Title.cover_image.is_not(None),
             )
             .options(selectinload(Title.genres), selectinload(Title.authors))

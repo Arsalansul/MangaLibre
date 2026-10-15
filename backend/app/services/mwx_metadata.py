@@ -14,6 +14,7 @@ from app.services.chapter_providers import (
 from app.services.chapter_providers.base import CatalogMetadataProvider
 from app.services.chapter_providers.mwx import plain
 from app.services.authors import author_names, link_authors
+from app.services.content_rating import EXPLICIT, from_genres
 from app.services.genres import normalize_genre_name, resolve_genre_id
 
 
@@ -62,7 +63,12 @@ def metadata_snapshot(provider, metadata: dict) -> dict:
         if (normalized := normalize_genre_name(name))
     ))
     spec = getattr(provider, "spec", None)
-    adult = bool(spec.get("adult", False)) if isinstance(spec, dict) else False
+    source_is_adult = bool(spec.get("adult", False)) if isinstance(spec, dict) else False
+    parser = str(getattr(provider, "parser", ""))
+    content_rating = (
+        EXPLICIT if parser == "hentai2read"
+        else from_genres(safe_genres, mature=bool(metadata.get("is_mature", False) or source_is_adult))
+    )
     return {
         "title": primary,
         "language": language,
@@ -71,7 +77,8 @@ def metadata_snapshot(provider, metadata: dict) -> dict:
         "description": plain(metadata.get("summary", "")) or None,
         "cover_image": metadata.get("cover") or None,
         "status": status,
-        "is_adult": bool(metadata.get("is_mature", False) or adult),
+        "content_rating": content_rating,
+        "is_adult": content_rating in {"suggestive", "explicit"},
         "genres": safe_genres,
         "authors": author_names(metadata.get("author")),
         # --- the shared part of the schema, which MWX mostly cannot fill ---
@@ -107,9 +114,14 @@ def metadata_snapshot(provider, metadata: dict) -> dict:
 
 
 def enforce_source_age_rating(title: Title, snapshot: dict) -> None:
-    """Keep an adult source from being exposed through a safe local title."""
-    if snapshot.get("is_adult"):
-        title.is_adult = True
+    """Keep the most restrictive rating reported by any attached source."""
+    from app.services.content_rating import most_restrictive
+
+    title.content_rating = most_restrictive(
+        getattr(title, "content_rating", "suggestive" if title.is_adult else "safe"),
+        snapshot.get("content_rating"),
+    )
+    title.is_adult = title.content_rating in {"suggestive", "explicit"}
 
 
 def apply_snapshot(title: Title, previous: dict | None, current: dict) -> None:
@@ -133,11 +145,10 @@ def apply_snapshot(title: Title, previous: dict | None, current: dict) -> None:
     title.localized_titles = localized
 
     title.alt_titles = list(dict.fromkeys([*(title.alt_titles or []), *current["alt_titles"]]))
-    # Mature content must never become less restricted because of a stale edit.
-    if current["is_adult"]:
-        enforce_source_age_rating(title, current)
-    elif previous is not None and title.is_adult == previous.get("is_adult"):
-        title.is_adult = False
+    # One source refresh may raise the restriction. Lowering it needs a full
+    # reconciliation across every attached source, otherwise the last source
+    # refreshed could expose content another source classifies as explicit.
+    enforce_source_age_rating(title, current)
 
 
 async def refresh_mwx_metadata(db) -> dict:

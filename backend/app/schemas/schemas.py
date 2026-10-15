@@ -45,6 +45,7 @@ class TitleCreate(BaseModel):
     type: Optional[str] = None
     rating: Optional[float] = 0.0
     year: Optional[int] = None
+    content_rating: Literal["safe", "mature", "suggestive", "explicit"] = "safe"
     is_adult: bool = False
     genre_ids: Optional[List[int]] = []
     author_ids: Optional[List[int]] = []
@@ -80,7 +81,7 @@ class TitleResponse(BaseModel):
     rating_seed_source: Optional[str] = None
     rating_seed_source_url: Optional[str] = None
     year: Optional[int]
-    is_adult: bool
+    content_rating: Literal["safe", "mature", "suggestive", "explicit"] = "safe"
     genres: List[GenreResponse] = []
     authors: List[AuthorResponse] = []
 
@@ -88,6 +89,13 @@ class TitleResponse(BaseModel):
     @classmethod
     def normalize_missing_chapter_counts(cls, value):
         return value or {}
+
+    @field_validator("content_rating", mode="before")
+    @classmethod
+    def normalize_missing_content_rating(cls, value):
+        # ORM objects constructed in tests and rows read during a rolling
+        # deployment can predate the startup backfill.
+        return value or "safe"
 
     @field_validator("cover_image")
     @classmethod

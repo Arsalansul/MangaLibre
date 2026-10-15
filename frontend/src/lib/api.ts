@@ -198,7 +198,6 @@ export interface CatalogParams {
   chapter_language?: string;
   /** @deprecated Use chapter_language. Kept for older API consumers. */
   title_language?: string;
-  age?: "safe" | "adult";
   min_rating?: number;
   min_rating_count?: number;
   min_chapters?: number;

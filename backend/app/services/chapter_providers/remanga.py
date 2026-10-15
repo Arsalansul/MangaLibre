@@ -29,6 +29,7 @@ from app.services.mwx_transport import (
     normalize_public_url,
 )
 from app.vendor.mwx.engine import EmptyCatalogPage, ParserError
+from app.services.content_rating import MATURE, SAFE, SUGGESTIVE
 
 
 API_ORIGIN = "https://api.remanga.org"
@@ -264,6 +265,11 @@ class ReMangaChapterProvider:
             plain(row.get("name", "")) for row in data.get("genres") or []
             if isinstance(row, dict) and plain(row.get("name", ""))
         ]
+        content_rating = (
+            SUGGESTIVE if data.get("is_erotic")
+            else MATURE if int(data.get("age_limit") or 0) >= 18
+            else SAFE
+        )
         return {
             "title": names[0],
             "language": "ru",
@@ -272,7 +278,8 @@ class ReMangaChapterProvider:
             "description": plain(data.get("description") or "") or None,
             "cover_image": _best_cover(data),
             "status": _status(data),
-            "is_adult": bool(data.get("is_erotic") or int(data.get("age_limit") or 0) >= 18),
+            "content_rating": content_rating,
+            "is_adult": content_rating in {"suggestive", "explicit"},
             "genres": list(dict.fromkeys(genres)),
             "authors": list(dict.fromkeys(creators)),
             "external_title_id": None,

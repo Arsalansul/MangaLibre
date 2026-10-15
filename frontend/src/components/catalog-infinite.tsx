@@ -25,7 +25,6 @@ interface CatalogInfiniteProps {
   excludeGenre: string[];
   excludeTag: string[];
   match: VocabularyMatch;
-  age: string;
   minRating?: number;
   minRatingCount?: number;
   minChapters?: number;
@@ -65,7 +64,6 @@ export function CatalogInfinite({
   excludeGenre,
   excludeTag,
   match,
-  age,
   minRating,
   minRatingCount,
   minChapters,
@@ -78,12 +76,10 @@ export function CatalogInfinite({
   const [total, setTotal] = useState(initialTotal);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
-  // `age` arrives as "safe" by default, so it only counts as a filter when the
-  // reader has actually moved it.
   const picked = genre.length + tag.length;
   const narrowed = Boolean(
     type || status || picked || excludeGenre.length || excludeTag.length || year ||
-      chapterLanguage || minRating || minRatingCount !== undefined || minChapters || age === "adult",
+      chapterLanguage || minRating || minRatingCount !== undefined || minChapters,
   );
   // Under "any" every extra label makes the list longer, so the usual
   // advice -- clear a filter to see more -- is the opposite of true.
@@ -150,7 +146,6 @@ export function CatalogInfinite({
       exclude_genre: excludeGenre,
       exclude_tag: excludeTag,
       match,
-      age: age === "safe" || age === "adult" ? age : undefined,
       min_rating: minRating,
       min_rating_count: minRatingCount,
       min_chapters: minChapters,
@@ -206,7 +201,7 @@ export function CatalogInfinite({
         setLoading(false);
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sort, order, type, status, year, genre, tag, excludeGenre, excludeTag, match, age, minRating, minRatingCount, minChapters, chapterLanguage]);
+  }, [sort, order, type, status, year, genre, tag, excludeGenre, excludeTag, match, minRating, minRatingCount, minChapters, chapterLanguage]);
 
   useEffect(() => {
     const onScroll = () => {

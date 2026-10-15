@@ -39,6 +39,10 @@ def uncached(monkeypatch):
         return await fetch()
 
     monkeypatch.setattr(api.page_list_cache, "get_or_fetch", get_or_fetch)
+    async def visible(_chapter_id):
+        return True
+
+    monkeypatch.setattr(api, "_legacy_chapter_is_public", visible)
 
 
 @pytest.mark.asyncio
