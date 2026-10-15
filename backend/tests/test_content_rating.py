@@ -25,6 +25,6 @@ def test_non_erotic_adult_tags_use_the_public_mature_tier():
 
 def test_mangadex_vocabulary_maps_to_local_levels():
     assert from_mangadex("safe") == SAFE
-    assert from_mangadex("suggestive") == SUGGESTIVE
+    assert from_mangadex("suggestive") == MATURE
     assert from_mangadex("erotica") == SUGGESTIVE
     assert from_mangadex("pornographic") == EXPLICIT

@@ -43,7 +43,10 @@ def from_mangadex(value: object) -> str:
     return {
         "pornographic": EXPLICIT,
         "erotica": SUGGESTIVE,
-        "suggestive": SUGGESTIVE,
+        # MangaDex has a separate `erotica` tier. Its `suggestive` tier is the
+        # broad age/content warning used by ordinary works such as Vinland
+        # Saga, so it belongs with MangaLibre's public mature catalogue.
+        "suggestive": MATURE,
         "safe": SAFE,
     }.get(str(value or "safe").casefold(), SAFE)
 
