@@ -11,6 +11,7 @@ def test_demographics_are_mature_but_remain_public():
 
 def test_erotic_and_explicit_labels_are_restricted():
     assert from_genres(["Эротика"], mature=True) == SUGGESTIVE
+    assert from_genres(["Инцест"]) == SUGGESTIVE
     assert from_genres(["Хентай"]) == EXPLICIT
     assert not is_public(SUGGESTIVE)
     assert not is_public(EXPLICIT)

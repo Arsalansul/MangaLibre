@@ -13,7 +13,7 @@ PUBLIC_VALUES = (SAFE, MATURE)
 _RANK = {value: rank for rank, value in enumerate(VALUES)}
 
 _EXPLICIT = {"hentai", "хентай", "pornographic", "pornography", "порнография"}
-_SUGGESTIVE = {"erotica", "эротика", "smut"}
+_SUGGESTIVE = {"erotica", "эротика", "smut", "incest", "инцест"}
 _MATURE = {
     "adult", "для взрослых", "mature",
     "ecchi", "этти",

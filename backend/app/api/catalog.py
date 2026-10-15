@@ -369,10 +369,11 @@ async def get_genres(db: AsyncSession = Depends(get_db)):
                 "count": count,
             }
             for item, count in rows
+            if count > 0
         ]
 
     return await catalog_cache.get_or_compute(
-        "vocabulary:v1", settings.CATALOG_VOCABULARY_CACHE_TTL, vocabulary
+        "vocabulary:v2", settings.CATALOG_VOCABULARY_CACHE_TTL, vocabulary
     )
 
 

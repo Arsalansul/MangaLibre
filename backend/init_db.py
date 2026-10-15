@@ -275,9 +275,9 @@ async def create_tables():
                   JOIN genres AS genre ON genre.id = link.genre_id
                   WHERE link.title_id = title.id
                     AND (
-                        lower(genre.name) IN ('эротика', 'откровенное')
-                        OR lower(COALESCE(genre.name_ru, '')) IN ('эротика', 'откровенное')
-                        OR lower(COALESCE(genre.name_en, '')) IN ('erotica', 'smut')
+                        lower(genre.name) IN ('эротика', 'откровенное', 'инцест')
+                        OR lower(COALESCE(genre.name_ru, '')) IN ('эротика', 'откровенное', 'инцест')
+                        OR lower(COALESCE(genre.name_en, '')) IN ('erotica', 'smut', 'incest')
                     )
               )
         """))
