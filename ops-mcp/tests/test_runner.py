@@ -22,7 +22,7 @@ def test_runner_uses_argument_list_and_truncates(monkeypatch):
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
     settings = Settings(
         ssh_host="prod",
-        health_url="https://mangalibre.ru/api/health",
+        health_url="https://mangalibre.com/api/health",
         max_output_chars=1000,
     )
     result = asyncio.run(SshRunner(settings).run("logs", "backend", "100"))

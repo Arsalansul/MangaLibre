@@ -145,7 +145,7 @@ args = ["-m", "mangalibre_ops_mcp.server"]
 
 [mcp_servers.mangalibre_ops.env]
 MANGALIBRE_OPS_SSH_HOST = "mangalibre-prod"
-MANGALIBRE_OPS_HEALTH_URL = "https://mangalibre.ru/api/health"
+MANGALIBRE_OPS_HEALTH_URL = "https://mangalibre.com/api/health"
 MANGALIBRE_OPS_REMOTE_COMMAND = "/usr/local/sbin/mangalibre-ops"
 MANGALIBRE_OPS_ALLOW_DEPLOY = "false"
 MANGALIBRE_OPS_ALLOW_AMBIGUOUS_MUTATIONS = "false"

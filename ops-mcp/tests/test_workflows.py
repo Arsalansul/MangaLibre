@@ -21,7 +21,7 @@ class FakeRunner:
 
 
 def settings(**kwargs):
-    values = {"ssh_host": "prod", "health_url": "https://mangalibre.ru/api/health"}
+    values = {"ssh_host": "prod", "health_url": "https://mangalibre.com/api/health"}
     values.update(kwargs)
     return Settings(**values)
 

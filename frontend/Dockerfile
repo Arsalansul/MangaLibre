@@ -17,9 +17,12 @@ COPY . .
 ARG NEXT_PUBLIC_API_URL=
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 
-# Legal contact details are also referenced by client-visible components and
-# therefore need to be available while Next.js builds the application.
-ARG NEXT_PUBLIC_LEGAL_EMAIL=legal@mangalibre.ru
+# Public site and legal contact details are referenced by client-visible
+# components and therefore need to be available while Next.js builds the app.
+ARG NEXT_PUBLIC_SITE_URL=https://mangalibre.com
+ENV NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL
+
+ARG NEXT_PUBLIC_LEGAL_EMAIL=legal@mangalibre.com
 ENV NEXT_PUBLIC_LEGAL_EMAIL=$NEXT_PUBLIC_LEGAL_EMAIL
 
 # Public community link displayed in the footer. An empty value hides it.

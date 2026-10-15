@@ -6,7 +6,7 @@ from mangalibre_ops_mcp.config import Settings
 def test_accepts_ssh_alias_and_https_url():
     settings = Settings(
         ssh_host="mangalibre-prod",
-        health_url="https://mangalibre.ru/api/health",
+        health_url="https://mangalibre.com/api/health",
     )
     assert settings.allow_deploy is False
     assert settings.allow_ambiguous_mutations is False
@@ -32,4 +32,4 @@ def test_rejects_unsafe_remote_paths(path):
 
 def test_rejects_non_https_health_url():
     with pytest.raises(ValueError):
-        Settings(ssh_host="prod", health_url="http://mangalibre.ru/api/health")
+        Settings(ssh_host="prod", health_url="http://mangalibre.com/api/health")
