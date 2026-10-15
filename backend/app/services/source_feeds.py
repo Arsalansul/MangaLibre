@@ -19,7 +19,8 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app.core.config import get_settings
-from app.models.models import MwxCatalogCandidate, SourceRelease, SourceTitleMapping
+from app.models.models import MwxCatalogCandidate, SourceRelease, SourceTitleMapping, Title
+from app.services.content_rating import PUBLIC_VALUES
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.chapter_providers.base import ReleaseFeedProvider
 from app.services.chapter_providers.mwx import plain
@@ -144,8 +145,9 @@ async def classify_page(
             SourceTitleMapping.id,
             SourceTitleMapping.title_id,
             SourceTitleMapping.chapter_refresh_error,
+            Title.content_rating,
             cooled(now, retry_after).label("off_cooldown"),
-        ).where(
+        ).join(Title, Title.id == SourceTitleMapping.title_id).where(
             SourceTitleMapping.source_key == source_key,
             SourceTitleMapping.source_title_id.in_(source_ids),
         )
@@ -170,7 +172,9 @@ async def classify_page(
         if not source_id:
             continue
         if source_id in mapped:
-            mapping_id, title_id, refresh_error, off_cooldown = mapped[source_id]
+            mapping_id, title_id, refresh_error, content_rating, off_cooldown = mapped[source_id]
+            if content_rating not in PUBLIC_VALUES:
+                continue
             # A structural parser failure is terminal for this exact pair and
             # is only ever cleared by hand. Retrying it every time the source
             # publishes is the hammering the stored error exists to prevent.

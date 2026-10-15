@@ -12,6 +12,7 @@ from app.models.models import SourceTitleMapping, Title
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.mangadex_service import mangadex_service
 from app.services.rating_aggregate import rebuild_title_rating
+from app.services.content_rating import PUBLIC_VALUES
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,10 @@ class RatingSeedImporter:
     async def process_next(self, db: AsyncSession) -> dict | None:
         title = await db.scalar(
             select(Title)
-            .where(Title.rating_seed_checked_at.is_(None))
+            .where(
+                Title.rating_seed_checked_at.is_(None),
+                Title.content_rating.in_(PUBLIC_VALUES),
+            )
             .order_by(Title.id)
             .limit(1)
             .with_for_update(skip_locked=True)

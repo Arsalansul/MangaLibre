@@ -158,6 +158,14 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200,
         .distinct()
         .order_by(MwxCatalogCandidate.source_key)
     )).scalars().all()
+    enabled_source_keys = []
+    for key in pending_source_keys:
+        try:
+            chapter_provider_registry.get(key)
+        except LookupError:
+            continue
+        enabled_source_keys.append(key)
+    pending_source_keys = enabled_source_keys
     if source_keys is not None:
         pending_source_keys = [key for key in pending_source_keys if key in source_keys]
     # Keep a separate bounded queue per source. The waves below draw one item

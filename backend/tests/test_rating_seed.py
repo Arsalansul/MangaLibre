@@ -92,14 +92,15 @@ async def _factory():
     return engine, async_sessionmaker(engine, expire_on_commit=False)
 
 
-async def _title(db, source_key=RATED, name="Work"):
+async def _title(db, source_key=RATED, name="Work", *, content_rating="safe"):
     """A title with one mapping, written the way every import path writes it.
 
     Flush rather than commit between the two, because that is the property the
     whole schedule rests on: a title and its first mapping arrive together, so
     this queue never holds one whose sources have not landed yet.
     """
-    title = Title(mangadex_id=f"local:{name}", title=name)
+    title = Title(mangadex_id=f"local:{name}", title=name,
+                  content_rating=content_rating)
     db.add(title)
     await db.flush()
     db.add(SourceTitleMapping(
@@ -175,6 +176,28 @@ async def test_the_tick_stops_at_its_budget_rather_than_at_the_end_of_the_queue(
         assert report == {"checked": 2, "seeded": 2}
         async with sessions() as db:
             assert len(await _pending(db)) == 3
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_restricted_titles_do_not_consume_rating_requests_or_budget():
+    engine, sessions = await _factory()
+    asked = []
+    try:
+        async with sessions() as db:
+            restricted = await _title(
+                db, name="Restricted", content_rating="suggestive"
+            )
+            public = await _title(db, name="Public", content_rating="mature")
+            with _answers((8.0, 50), asked):
+                report = await seed_ratings(db, budget=1, interval=0)
+
+        assert report == {"checked": 1, "seeded": 1}
+        assert asked == [RATED]
+        async with sessions() as db:
+            assert (await db.get(Title, restricted.id)).rating_seed_checked_at is None
+            assert (await db.get(Title, public.id)).rating_seed_checked_at is not None
     finally:
         await engine.dispose()
 

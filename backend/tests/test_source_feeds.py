@@ -127,8 +127,9 @@ def install(monkeypatch, *providers):
     )
 
 
-async def a_title(db, name, mangadex_id):
-    title = Title(mangadex_id=mangadex_id, title=name)
+async def a_title(db, name, mangadex_id, *, content_rating="safe"):
+    title = Title(mangadex_id=mangadex_id, title=name,
+                  content_rating=content_rating)
     db.add(title)
     await db.flush()
     return title
@@ -222,6 +223,28 @@ async def test_a_mapping_a_human_has_not_cleared_is_not_refreshed(monkeypatch):
     assert report["refreshed"] == 0
     # And it is not filed as a new candidate either: the work is mapped, the
     # mapping is just broken, and a second row for it would be a duplicate.
+    assert filed is None
+
+
+@pytest.mark.asyncio
+async def test_a_restricted_mapped_title_is_not_refreshed_or_filed_again(monkeypatch):
+    provider = FeedProvider("nyora-test", [[("work-1", "Restricted work")]])
+    install(monkeypatch, provider)
+    _, sessions = await factory()
+    async with sessions() as db:
+        title = await a_title(
+            db, "Restricted work", "local:restricted", content_rating="explicit"
+        )
+        db.add(SourceTitleMapping(
+            title_id=title.id, source_key="nyora-test", source_title_id="work-1",
+        ))
+        await db.commit()
+
+        report = await source_feeds.walk_source_feeds(db, retry_after=A_WEEK)
+        filed = await db.scalar(select(MwxCatalogCandidate))
+
+    assert FakeSync.refreshed == []
+    assert report["refreshed"] == 0
     assert filed is None
 
 

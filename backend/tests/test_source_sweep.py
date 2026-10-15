@@ -62,8 +62,9 @@ async def _factory():
 
 async def _map(db, source_key, **columns):
     """One mapping on a title of its own, in the order they are added."""
+    content_rating = columns.pop("content_rating", "safe")
     title = Title(mangadex_id=f"local:{source_key}:{columns.get('tag', id(columns))}",
-                  title="Work")
+                  title="Work", content_rating=content_rating)
     db.add(title)
     await db.flush()
     columns.pop("tag", None)
@@ -506,6 +507,23 @@ async def test_one_bad_row_does_not_cost_a_large_source_its_tick(monkeypatch):
             assert report == {"refreshed": 5, "failed": 1, "sources_dropped": []}
             assert len(fake.asked) == 6
             assert await _stamped(db, "mwx-busy") == []
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_restricted_titles_do_not_consume_the_sweep_budget():
+    engine, factory = await _factory()
+    try:
+        async with factory() as db:
+            await _map(db, "mwx-a", tag=1, content_rating="explicit")
+            await _map(db, "mwx-a", tag=2, content_rating="suggestive")
+            public = await _map(db, "mwx-a", tag=3, content_rating="mature")
+            await db.commit()
+
+            drawn = await _due(db, "mwx-a", limit=1)
+
+        assert drawn == [(public.id, public.title_id)]
     finally:
         await engine.dispose()
 

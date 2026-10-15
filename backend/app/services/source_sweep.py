@@ -25,7 +25,8 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select, update
 
 from app.core.config import get_settings
-from app.models.models import SourceTitleMapping
+from app.models.models import SourceTitleMapping, Title
+from app.services.content_rating import PUBLIC_VALUES
 from app.services.source_failures import (
     SourceFailure, blames_the_source, classify,
 )
@@ -112,10 +113,12 @@ async def due_mappings(db, source_key: str, *, limit: int, min_age: timedelta,
     common = (
         SourceTitleMapping.source_key == source_key,
         SourceTitleMapping.chapter_refresh_error.is_(None),
+        Title.content_rating.in_(PUBLIC_VALUES),
         cooled(now, retry_after),
     )
     unasked = (await db.execute(
         select(SourceTitleMapping.id, SourceTitleMapping.title_id)
+        .join(Title, Title.id == SourceTitleMapping.title_id)
         .where(*common, SourceTitleMapping.chapters_refreshed_at.is_(None))
         .order_by(SourceTitleMapping.id)
         .limit(limit)
@@ -124,6 +127,7 @@ async def due_mappings(db, source_key: str, *, limit: int, min_age: timedelta,
         return [tuple(row) for row in unasked]
     stale = (await db.execute(
         select(SourceTitleMapping.id, SourceTitleMapping.title_id)
+        .join(Title, Title.id == SourceTitleMapping.title_id)
         .where(*common, SourceTitleMapping.chapters_refreshed_at < now - min_age)
         .order_by(SourceTitleMapping.chapters_refreshed_at)
         .limit(limit - len(unasked))
