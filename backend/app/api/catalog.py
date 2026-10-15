@@ -793,7 +793,6 @@ async def get_chapter_sources(
             continue
         source = ChapterSourceResponse(
             chapter_id=release.legacy_chapter_id or -release.id,
-            release_id=release.id,
             source_key=release.source_key,
             # A team's own upload is named after the team, not after the shelf it
             # sits on: "MangaLibre" is true of every one of them and so tells a
