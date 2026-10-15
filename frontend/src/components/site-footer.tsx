@@ -4,20 +4,21 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Send } from "lucide-react";
 import { LEGAL_EMAIL, SITE_NAME } from "@/lib/legal";
-import { useTranslations } from "@/stores/ui-locale";
+import { localize, useTranslations } from "@/stores/ui-locale";
 
 const telegramUrl = process.env.NEXT_PUBLIC_TELEGRAM_URL?.trim();
 
 const legalLinks = [
-  { href: "/copyright", label: "Правообладателям" },
-  { href: "/dmca", label: "DMCA" },
-  { href: "/terms", label: "Пользовательское соглашение" },
-  { href: "/privacy", label: "Политика конфиденциальности" },
+  { href: "/copyright", ru: "Правообладателям", en: "Copyright Owners" },
+  { href: "/dmca", ru: "DMCA", en: "DMCA" },
+  { href: "/terms", ru: "Пользовательское соглашение", en: "Terms of Service" },
+  { href: "/privacy", ru: "Политика конфиденциальности", en: "Privacy Policy" },
 ];
 
 export function SiteFooter() {
   const pathname = usePathname();
-  const { t } = useTranslations();
+  const { locale, t } = useTranslations();
+  const l = (ru: string, en: string) => localize(locale, ru, en);
 
   // The reader owns the full viewport and has its own fixed navigation bar.
   if (pathname.startsWith("/read/")) return null;
@@ -26,10 +27,10 @@ export function SiteFooter() {
     <footer className="site-footer">
       <div className="site-footer__inner">
         <div>
-          <Link href="/" className="brand-mark" aria-label={`${SITE_NAME} — главная`}>
+          <Link href="/" className="brand-mark" aria-label={l(`${SITE_NAME} — главная`, `${SITE_NAME} — home`)}>
             Manga<span>Libre</span>
           </Link>
-          <p>Манга, манхва и маньхуа в удобном онлайн-ридере.</p>
+          <p>{l("Манга, манхва и маньхуа в удобном онлайн-ридере.", "Manga, manhwa, and manhua in a convenient online reader.")}</p>
           {telegramUrl && (
             <a
               href={telegramUrl}
@@ -43,14 +44,14 @@ export function SiteFooter() {
           )}
         </div>
 
-        <nav aria-label="Правовая информация">
+        <nav aria-label={l("Правовая информация", "Legal information")}>
           {legalLinks.map((link) => (
-            <Link key={link.href} href={link.href}>{link.label}</Link>
+            <Link key={link.href} href={link.href}>{l(link.ru, link.en)}</Link>
           ))}
         </nav>
 
         <div className="site-footer__contact">
-          <span>Вопросы и обращения</span>
+          <span>{l("Вопросы и обращения", "Questions and inquiries")}</span>
           <a href={`mailto:${LEGAL_EMAIL}`}>{LEGAL_EMAIL}</a>
           <small>© {new Date().getFullYear()} {SITE_NAME}</small>
         </div>
