@@ -64,6 +64,32 @@ class CatalogCache:
             logger.warning("Could not cache %s: %s", full_key, exc)
         return value
 
+    async def get(self, key: str) -> tuple[bool, Any | None]:
+        """Read a derived catalogue value without making a request compute it."""
+        full_key = f"webmanga:catalog:{key}"
+        try:
+            cached = await (await self._get_redis()).get(full_key)
+            return True, None if cached is None else json.loads(cached)
+        except json.JSONDecodeError:
+            logger.warning("Ignoring invalid JSON under %s", full_key)
+        except Exception as exc:
+            logger.warning("Catalogue cache unavailable for %s: %s", full_key, exc)
+        return False, None
+
+    async def set(self, key: str, value: Any, *, ttl: int | None = None) -> bool:
+        """Atomically replace a derived value, keeping the old one on failure."""
+        full_key = f"webmanga:catalog:{key}"
+        try:
+            await (await self._get_redis()).set(
+                full_key,
+                json.dumps(value),
+                ex=ttl,
+            )
+            return True
+        except Exception as exc:
+            logger.warning("Could not cache %s: %s", full_key, exc)
+            return False
+
     async def close(self) -> None:
         if self._redis is not None:
             await self._redis.aclose()

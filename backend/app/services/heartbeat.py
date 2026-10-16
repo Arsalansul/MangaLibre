@@ -76,6 +76,7 @@ WATCHED_PASSES = (
     "source_chapter_sweep_mangadex",
     "orphaned_release_check",
     "rating_seed_import",
+    "home_shelf_refresh",
 )
 
 # How long one pass may say nothing before the ping is withheld.

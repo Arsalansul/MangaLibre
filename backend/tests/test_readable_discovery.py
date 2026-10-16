@@ -36,20 +36,52 @@ def _compiled(statement):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("endpoint", [get_popular, get_new])
-async def test_home_shelves_filter_readable_titles_with_covers_before_limit(endpoint):
+async def test_home_shelf_cache_miss_uses_old_bounded_query(endpoint, monkeypatch):
     db = MagicMock()
     db.execute = AsyncMock(return_value=_Rows())
+    background_tasks = MagicMock()
+    monkeypatch.setattr(catalog, "cached_shelf_ids", AsyncMock(return_value=(True, None)))
 
-    result = await endpoint(limit=8, db=db)
+    result = await endpoint(background_tasks=background_tasks, limit=8, db=db)
 
     assert result == {"total": 0, "items": []}
     compiled = _compiled(db.execute.await_args.args[0])
     query = str(compiled)
-    assert "CAST(titles.chapter_counts_by_language AS VARCHAR)" in query
+    assert "CAST(titles.chapter_counts_by_language" not in query
     assert "source_releases" not in query
     assert "logical_chapters" not in query
     assert "titles.cover_image IS NOT NULL" in query
     assert "LIMIT" in query
+    background_tasks.add_task.assert_called_once_with(catalog.warm_home_shelves)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", [get_popular, get_new])
+async def test_home_shelf_cache_hit_loads_only_cached_ids(endpoint, monkeypatch):
+    db = MagicMock()
+    db.execute = AsyncMock(return_value=_Rows())
+    background_tasks = MagicMock()
+    monkeypatch.setattr(catalog, "cached_shelf_ids", AsyncMock(return_value=(True, [7, 3])))
+
+    await endpoint(background_tasks=background_tasks, limit=2, db=db)
+
+    query = str(_compiled(db.execute.await_args.args[0]))
+    assert "titles.id IN" in query
+    assert "ORDER BY" not in query
+    assert "CAST(titles.chapter_counts_by_language" not in query
+    background_tasks.add_task.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_redis_outage_does_not_schedule_repeated_warmups(monkeypatch):
+    db = MagicMock()
+    db.execute = AsyncMock(return_value=_Rows())
+    background_tasks = MagicMock()
+    monkeypatch.setattr(catalog, "cached_shelf_ids", AsyncMock(return_value=(False, None)))
+
+    await get_popular(background_tasks=background_tasks, limit=10, db=db)
+
+    background_tasks.add_task.assert_not_called()
 
 
 @pytest.mark.asyncio

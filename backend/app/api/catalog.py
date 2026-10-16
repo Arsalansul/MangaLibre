@@ -33,6 +33,7 @@ from app.services.chapter_refresh import (
 from app.services.catalog_cache import catalog_cache
 from app.services.cover_urls import public_cover_url, upstream_cover_url
 from app.services.genres import resolve_filter_slugs
+from app.services.home_shelves import NEW, POPULAR, ShelfSpec, cached_shelf_ids, warm_home_shelves
 from app.services.storage import StorageBackend, absolute_media_url, get_storage
 from app.core.config import get_settings
 from app.services.page_cache import page_list_cache
@@ -384,44 +385,63 @@ async def get_genres(db: AsyncSession = Depends(get_db)):
 
 @router.get("/popular", response_model=TitleListResponse)
 async def get_popular(
-    limit: int = Query(20, ge=1, le=100),
+    background_tasks: BackgroundTasks,
+    limit: int = Query(10, ge=1, le=10),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(
-        select(Title)
-        .where(
-            public_title_clause(),
-            readable_title_clause(Title.chapter_counts_by_language),
-            Title.cover_image.isnot(None),
-            func.length(func.trim(Title.cover_image)) > 0,
-        )
-        .options(*TITLE_LOAD_OPTIONS)
-        .order_by(Title.rating.desc())
-        .limit(limit)
-    )
-    titles = result.scalars().all()
+    titles = await _home_shelf(db, POPULAR, limit, background_tasks)
     return {"total": len(titles), "items": titles}
 
 
 @router.get("/new", response_model=TitleListResponse)
 async def get_new(
-    limit: int = Query(20, ge=1, le=100),
+    background_tasks: BackgroundTasks,
+    limit: int = Query(12, ge=1, le=12),
     db: AsyncSession = Depends(get_db),
 ):
+    titles = await _home_shelf(db, NEW, limit, background_tasks)
+    return {"total": len(titles), "items": titles}
+
+
+async def _home_shelf(
+    db: AsyncSession,
+    spec: ShelfSpec,
+    limit: int,
+    background_tasks: BackgroundTasks,
+) -> list[Title]:
+    cache_available, cached_ids = await cached_shelf_ids(spec, limit)
+    if cached_ids is not None:
+        result = await db.execute(
+            select(Title)
+            .where(
+                Title.id.in_(cached_ids),
+                public_title_clause(),
+                Title.cover_image.isnot(None),
+                func.length(func.trim(Title.cover_image)) > 0,
+            )
+            .options(*TITLE_LOAD_OPTIONS)
+        )
+        by_id = {title.id: title for title in result.scalars().all()}
+        return [by_id[title_id] for title_id in cached_ids if title_id in by_id]
+
+    if cache_available:
+        background_tasks.add_task(warm_home_shelves)
+
+    # Redis loss is not a reason to make a reader rebuild discovery. This is
+    # the pre-filter shelf query: it may briefly include an empty title, which
+    # is preferable to putting chapter-table work back on the request path.
     result = await db.execute(
         select(Title)
         .where(
             public_title_clause(),
-            readable_title_clause(Title.chapter_counts_by_language),
             Title.cover_image.isnot(None),
             func.length(func.trim(Title.cover_image)) > 0,
         )
         .options(*TITLE_LOAD_OPTIONS)
-        .order_by(Title.created_at.desc())
+        .order_by(spec.order_column.desc(), Title.id.desc())
         .limit(limit)
     )
-    titles = result.scalars().all()
-    return {"total": len(titles), "items": titles}
+    return list(result.scalars().all())
 
 
 @router.get("/sitemap", response_model=list[SitemapTitleResponse])

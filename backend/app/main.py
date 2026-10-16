@@ -30,6 +30,7 @@ from app.services.mwx_catalog import discover_mwx_catalog, enrich_mwx_metadata
 from app.services.source_feeds import walk_source_feeds
 from app.services.source_sweep import sweep_sources, sweepable_source_keys
 from app.services.rating_seed import seed_ratings
+from app.services.home_shelves import refresh_home_shelves
 from app.services.title_index import reconcile_name_keys
 
 settings = get_settings()
@@ -194,6 +195,14 @@ RATING_SEED_JOB_TIMEOUT_SECONDS = 5 * 60
 # one to land on -- it takes no lock and opens no session, which
 # `test_the_memory_check_takes_no_lock_and_opens_no_session` holds it to.
 RATING_SEED_FIRST_RUN_MINUTES = 9
+
+# The public home shelves are shared derived data. Readers use the old bounded
+# query after Redis loss; this pass replaces it with a chapter-clean list away
+# from request latency. It touches no provider and may safely be a few minutes
+# stale.
+HOME_SHELF_INTERVAL_MINUTES = 10
+HOME_SHELF_FIRST_RUN_MINUTES = 8
+HOME_SHELF_JOB_TIMEOUT_SECONDS = 2 * 60
 
 # Watching for chapters that retired and were not replaced.
 #
@@ -523,6 +532,30 @@ async def seed_title_ratings_job() -> None:
             )
 
 
+async def refresh_home_shelves_job() -> None:
+    async with redis_lock_manager.lock("home-shelf-refresh", ttl=180) as acquired:
+        if not acquired:
+            return
+        try:
+            async with asyncio.timeout(HOME_SHELF_JOB_TIMEOUT_SECONDS):
+                async with background_session() as db:
+                    report = await refresh_home_shelves(db)
+                    logger.info("Home shelf refresh finished: %s", report)
+                    await canaries.record_pass(db, "home_shelf_refresh", report)
+        except TimeoutError:
+            await background_engine.dispose()
+            logger.warning(
+                "Home shelf refresh reached its %s-second deadline; cached shelves remain unchanged",
+                HOME_SHELF_JOB_TIMEOUT_SECONDS,
+            )
+        except SQLAlchemyError:
+            await background_engine.dispose()
+            logger.exception(
+                "Home shelf refresh database connection failed; "
+                "the background pool was reset for the next run"
+            )
+
+
 async def check_process_memory_job() -> None:
     """Ask how much memory this process is holding, and whether that is news.
 
@@ -839,6 +872,13 @@ def register_background_jobs(scheduler, *, now=None) -> None:
         minutes=RATING_SEED_INTERVAL_MINUTES,
         id="rating_seed_import",
         next_run_time=now + timedelta(minutes=RATING_SEED_FIRST_RUN_MINUTES),
+    )
+    scheduler.add_job(
+        refresh_home_shelves_job,
+        "interval",
+        minutes=HOME_SHELF_INTERVAL_MINUTES,
+        id="home_shelf_refresh",
+        next_run_time=now + timedelta(minutes=HOME_SHELF_FIRST_RUN_MINUTES),
     )
     scheduler.add_job(
         check_process_memory_job,

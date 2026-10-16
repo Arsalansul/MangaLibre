@@ -87,6 +87,7 @@ def test_every_recurring_pass_is_registered():
         "source_chapter_sweep_mangadex",
         "orphaned_release_check",
         "rating_seed_import",
+        "home_shelf_refresh",
         "process_memory_check",
         "heartbeat",
         "daily_digest",
@@ -111,6 +112,7 @@ def test_each_pass_repeats_at_its_own_interval():
     assert (jobs["orphaned_release_check"]["minutes"]
             == main.ORPHAN_CHECK_INTERVAL_MINUTES)
     assert jobs["rating_seed_import"]["minutes"] == main.RATING_SEED_INTERVAL_MINUTES
+    assert jobs["home_shelf_refresh"]["minutes"] == main.HOME_SHELF_INTERVAL_MINUTES
     assert (jobs["process_memory_check"]["minutes"]
             == main.MEMORY_CHECK_INTERVAL_MINUTES)
     assert jobs["heartbeat"]["minutes"] == main.HEARTBEAT_INTERVAL_MINUTES
@@ -130,6 +132,7 @@ def test_each_pass_calls_the_job_it_is_named_after():
     assert (jobs["orphaned_release_check"]["func"]
             is main.check_orphaned_releases_job)
     assert jobs["rating_seed_import"]["func"] is main.seed_title_ratings_job
+    assert jobs["home_shelf_refresh"]["func"] is main.refresh_home_shelves_job
     assert jobs["process_memory_check"]["func"] is main.check_process_memory_job
     assert jobs["heartbeat"]["func"] is main.heartbeat_job
     assert jobs["daily_digest"]["func"] is main.send_daily_digest_job
@@ -178,6 +181,9 @@ def test_the_first_runs_are_measured_from_one_instant():
     )
     assert jobs["name_key_drain"]["next_run_time"] == now + timedelta(
         minutes=main.NAME_KEY_DRAIN_FIRST_RUN_MINUTES
+    )
+    assert jobs["home_shelf_refresh"]["next_run_time"] == now + timedelta(
+        minutes=main.HOME_SHELF_FIRST_RUN_MINUTES
     )
     for job_id, first_run in (
         ("source_chapter_sweep_mangabuff", main.SWEEP_MANGABUFF_FIRST_RUN_MINUTES),
