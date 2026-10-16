@@ -149,6 +149,12 @@ def apply_snapshot(title: Title, previous: dict | None, current: dict) -> None:
     # reconciliation across every attached source, otherwise the last source
     # refreshed could expose content another source classifies as explicit.
     enforce_source_age_rating(title, current)
+    from app.services.content_moderation import apply_automatic_moderation
+    apply_automatic_moderation(
+        title,
+        genre_names=[*(genre.name for genre in getattr(title, "genres", [])), *current.get("genres", [])],
+        source_snapshots=[current],
+    )
 
 
 async def refresh_mwx_metadata(db) -> dict:

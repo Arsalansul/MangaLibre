@@ -14,6 +14,7 @@ from app.services.collection_service import (
     MAX_COLLECTIONS_PER_USER, MAX_ITEMS_PER_COLLECTION, can_view, collection_by_slug,
     collection_load, make_slug, serialize_collection, user_collection_count,
 )
+from app.services.content_moderation import public_title_clause
 
 router = APIRouter()
 
@@ -172,7 +173,9 @@ async def add_collection_item(slug: str, payload: CollectionItemCreate, db: Asyn
     collection = await owned_collection(db, slug, user)
     if len(collection.items) >= MAX_ITEMS_PER_COLLECTION:
         raise HTTPException(status_code=409, detail="Достигнут лимит: 100 тайтлов")
-    if not await db.get(Title, payload.title_id):
+    if not await db.scalar(select(Title.id).where(
+        Title.id == payload.title_id, public_title_clause(),
+    )):
         raise HTTPException(status_code=404, detail="Тайтл не найден")
     if any(item.title_id == payload.title_id for item in collection.items):
         raise HTTPException(status_code=409, detail="Тайтл уже находится в коллекции")

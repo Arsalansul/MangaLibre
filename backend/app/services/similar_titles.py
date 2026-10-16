@@ -1,3 +1,4 @@
+from app.services.content_moderation import public_title_clause
 import json
 import logging
 from dataclasses import dataclass
@@ -135,7 +136,7 @@ class SimilarTitlesService:
             select(Title)
             .where(
                 Title.id != source.id,
-                Title.content_rating.in_(("safe", "mature")),
+                public_title_clause(),
             )
             .options(selectinload(Title.genres), selectinload(Title.authors))
             .order_by(Title.rating.desc(), Title.id.desc())
@@ -177,7 +178,7 @@ class SimilarTitlesService:
             return []
         result = await db.execute(
             select(Title)
-            .where(Title.id.in_(selected_ids))
+            .where(Title.id.in_(selected_ids), public_title_clause())
             .options(selectinload(Title.genres), selectinload(Title.authors))
         )
         by_id = {title.id: title for title in result.scalars().unique()}

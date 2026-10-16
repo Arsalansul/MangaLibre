@@ -12,6 +12,7 @@ from app.database.session import get_db
 from app.models.models import Chapter, Comment, CommentReaction, LogicalChapter, SourceRelease, Title, User, UserReadProgress
 from app.schemas.schemas import CommentCreate, CommentReactionUpdate, CommentResponse, CommentUpdate
 from app.services.cover_urls import public_cover_url
+from app.services.content_moderation import public_title_clause
 from app.services.storage import absolute_media_url
 
 router = APIRouter()
@@ -67,6 +68,8 @@ async def _list_comments(db: AsyncSession, target_filter, sort: str, user_id: Op
 @router.get("/titles/{title_id}/comments", response_model=list[CommentResponse])
 async def get_title_comments(title_id: int, sort: Literal["newest", "popular"] = "newest",
                              user_id: Optional[int] = Depends(optional_user_id), db: AsyncSession = Depends(get_db)):
+    if not await db.scalar(select(Title.id).where(Title.id == title_id, public_title_clause())):
+        raise HTTPException(404, "Тайтл не найден")
     return await _list_comments(db, Comment.title_id == title_id, sort, user_id)
 
 
@@ -78,8 +81,17 @@ async def get_title_comments(title_id: int, sort: Literal["newest", "popular"] =
 # whose translation of it they happen to be reading.
 async def _logical_chapter_id(db: AsyncSession, chapter_id: int) -> Optional[int]:
     if chapter_id > 0:
-        return await db.scalar(select(Chapter.logical_chapter_id).where(Chapter.id == chapter_id))
-    return await db.scalar(select(SourceRelease.logical_chapter_id).where(SourceRelease.id == -chapter_id))
+        return await db.scalar(
+            select(Chapter.logical_chapter_id).join(Title).where(
+                Chapter.id == chapter_id, public_title_clause(),
+            )
+        )
+    return await db.scalar(
+        select(SourceRelease.logical_chapter_id)
+        .join(LogicalChapter, LogicalChapter.id == SourceRelease.logical_chapter_id)
+        .join(Title, Title.id == LogicalChapter.title_id)
+        .where(SourceRelease.id == -chapter_id, public_title_clause())
+    )
 
 
 @router.get("/chapters/{chapter_id}/comments", response_model=list[CommentResponse])
@@ -131,6 +143,8 @@ async def _create_comment(db, user, data, title_id=None, logical_chapter_id=None
 
 @router.post("/titles/{title_id}/comments", response_model=CommentResponse, status_code=201)
 async def add_title_comment(title_id: int, data: CommentCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    if not await db.scalar(select(Title.id).where(Title.id == title_id, public_title_clause())):
+        raise HTTPException(404, "Тайтл не найден")
     return await _create_comment(db, user, data, title_id=title_id)
 
 
@@ -216,7 +230,13 @@ async def remove_reaction(comment_id: int, user: User = Depends(get_current_user
 
 @router.get("/feed")
 async def get_feed(limit: int = 50, db: AsyncSession = Depends(get_db)):
-    rows = (await db.execute(select(Chapter, Title.title, Title.cover_image).join(Title).order_by(Chapter.created_at.desc()).limit(limit))).all()
+    rows = (await db.execute(
+        select(Chapter, Title.title, Title.cover_image)
+        .join(Title)
+        .where(public_title_clause())
+        .order_by(Chapter.created_at.desc())
+        .limit(limit)
+    )).all()
     return [{"chapter_id": c.id, "chapter_number": c.chapter_number, "title_id": c.title_id, "title_name": name,
              "cover_image": public_cover_url(cover), "translator": c.translator, "created_at": c.created_at.isoformat() if c.created_at else None}
             for c, name, cover in rows]

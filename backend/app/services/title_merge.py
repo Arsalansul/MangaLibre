@@ -122,6 +122,17 @@ def _absorb_metadata(keep: Title, drop: Title) -> None:
     )
     keep.content_rating = most_restrictive(keep_rating, drop_rating)
     keep.is_adult = keep.content_rating in {"suggestive", "explicit"}
+    from app.services.content_moderation import BLOCKED, QUARANTINED
+    if BLOCKED in {keep.moderation_status, drop.moderation_status}:
+        keep.moderation_status = BLOCKED
+        keep.moderation_reason = keep.moderation_reason or drop.moderation_reason
+        keep.moderation_override = keep.moderation_override or drop.moderation_override
+    elif QUARANTINED in {keep.moderation_status, drop.moderation_status}:
+        keep.moderation_status = QUARANTINED
+        keep.moderation_reason = keep.moderation_reason or drop.moderation_reason
+        keep.moderation_evidence = [
+            *(keep.moderation_evidence or []), *(drop.moderation_evidence or []),
+        ][:20]
     # Names are the reason the two rows were ever told apart, so every one of
     # them is kept: the next source card that arrives spelling it the other way
     # must find this row rather than start a third.

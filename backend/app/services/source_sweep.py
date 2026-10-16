@@ -26,7 +26,7 @@ from sqlalchemy import select, update
 
 from app.core.config import get_settings
 from app.models.models import SourceTitleMapping, Title
-from app.services.content_rating import PUBLIC_VALUES
+from app.services.content_moderation import public_title_clause
 from app.services.source_failures import (
     SourceFailure, blames_the_source, classify,
 )
@@ -113,7 +113,7 @@ async def due_mappings(db, source_key: str, *, limit: int, min_age: timedelta,
     common = (
         SourceTitleMapping.source_key == source_key,
         SourceTitleMapping.chapter_refresh_error.is_(None),
-        Title.content_rating.in_(PUBLIC_VALUES),
+        public_title_clause(),
         cooled(now, retry_after),
     )
     unasked = (await db.execute(

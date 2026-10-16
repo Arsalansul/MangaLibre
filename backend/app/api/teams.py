@@ -10,6 +10,8 @@ ours -- the `local` provider does all of that, and this module only feeds it.
 """
 from __future__ import annotations
 
+from app.services.content_moderation import apply_automatic_moderation, public_title_clause
+
 import hashlib
 import io
 import re
@@ -183,7 +185,7 @@ async def list_team_titles(
         .join(SourceRelease, SourceRelease.logical_chapter_id == LogicalChapter.id)
         .join(Title, Title.id == LogicalChapter.title_id)
         .where(SourceRelease.team_id == team.id)
-        .where(Title.content_rating.in_(("safe", "mature")))
+        .where(public_title_clause())
         .group_by(LogicalChapter.title_id)
         .subquery()
     )
@@ -191,7 +193,7 @@ async def list_team_titles(
     titles = (await db.scalars(
         select(Title)
         .join(contributed, contributed.c.title_id == Title.id)
-        .where(Title.content_rating.in_(("safe", "mature")))
+        .where(public_title_clause())
         .options(*TITLE_LOAD_OPTIONS)
         .order_by(contributed.c.latest_release_id.desc())
         .offset((page - 1) * per_page)
@@ -538,6 +540,7 @@ async def create_team_title(
         chapter_counts_by_language={},
         genres=genres,
     )
+    apply_automatic_moderation(title, genre_names=[genre.name for genre in genres])
     db.add(title)
     await db.flush()
 
@@ -673,6 +676,7 @@ async def add_title_names(
 
     title.localized_titles = localized
     title.alt_titles = [*(title.alt_titles or []), *added]
+    apply_automatic_moderation(title, genre_names=[genre.name for genre in title.genres])
     await db.commit()
     return await _title_response(db, title.id)
 

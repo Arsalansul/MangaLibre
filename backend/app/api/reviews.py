@@ -1,30 +1,40 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.social import optional_user_id
 from app.core.auth import get_current_user
 from app.database.session import get_db
-from app.models.models import User
+from app.models.models import Title, User
 from app.schemas.schemas import ReviewCreate, ReviewResponse, ReviewUpdate
 from app.services.review_service import create_review, get_user_review, list_reviews, soft_delete_review, toggle_review_like, update_review
+from app.services.content_moderation import public_title_clause
 
 router = APIRouter()
 
 
+async def _require_public_title(db: AsyncSession, title_id: int) -> None:
+    if not await db.scalar(select(Title.id).where(Title.id == title_id, public_title_clause())):
+        raise HTTPException(404, "Тайтл не найден")
+
+
 @router.get("/titles/{title_id}/reviews", response_model=list[ReviewResponse])
 async def get_reviews(title_id: int, user_id: Optional[int] = Depends(optional_user_id), db: AsyncSession = Depends(get_db)):
+    await _require_public_title(db, title_id)
     return await list_reviews(db, title_id, user_id)
 
 
 @router.get("/titles/{title_id}/reviews/me", response_model=ReviewResponse)
 async def get_my_review(title_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    await _require_public_title(db, title_id)
     return await get_user_review(db, title_id, user)
 
 
 @router.post("/titles/{title_id}/reviews", response_model=ReviewResponse, status_code=status.HTTP_201_CREATED)
 async def add_review(title_id: int, data: ReviewCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    await _require_public_title(db, title_id)
     return await create_review(db, user, title_id, data)
 
 

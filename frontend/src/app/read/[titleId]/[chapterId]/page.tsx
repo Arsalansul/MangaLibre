@@ -1,6 +1,7 @@
 import { fetchChapterPages, fetchChapterSources, fetchNextChapter, fetchSourceReleasePages, fetchTitle, fetchTitleChapters } from "@/lib/api";
 import type { ChapterPages } from "@/types/types";
 import { ReaderPages } from "@/components/reader-pages";
+import { notFound } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +16,7 @@ export default async function ReadPage({ params }: { params: { titleId: string; 
     fetchTitleChapters(titleId, { forChapter: chapterId }).catch(() => []),
     fetchChapterSources(titleId, chapterId).catch(() => []),
   ]);
+  if (!title) notFound();
   const chapterIndex = chapters.findIndex((chapter) => chapter.id === chapterId);
   const currentChapter = chapterIndex >= 0 ? chapters[chapterIndex] : null;
   const chaptersInLanguage = currentChapter

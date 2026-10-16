@@ -2,6 +2,36 @@ export type CollectionVisibility = "public" | "unlisted" | "private";
 
 export interface CollectionOwner { username: string; avatar?: string | null }
 export interface CollectionPreviewTitle { id: number; title: string; cover_image?: string | null }
+
+export interface ModerationEvidence {
+  field: string;
+  term: string;
+  excerpt: string;
+}
+
+export interface ModerationTitle {
+  id: number;
+  title: string;
+  localized_titles: Record<string, string>;
+  alt_titles: string[];
+  description: string;
+  cover_image: string | null;
+  content_rating: "safe" | "mature" | "suggestive" | "explicit";
+  moderation_status: "public" | "quarantined" | "blocked";
+  moderation_reason: string | null;
+  moderation_evidence: ModerationEvidence[];
+  moderation_checked_at: string | null;
+  moderation_override: boolean;
+  genres: string[];
+  sources: string[];
+}
+
+export interface ModerationPage {
+  total: number;
+  page: number;
+  page_size: number;
+  items: ModerationTitle[];
+}
 export interface CollectionSummary {
   id: number; slug: string; name: string; description: string; visibility: CollectionVisibility;
   item_count: number; save_count: number; is_saved: boolean; can_edit: boolean;

@@ -1,3 +1,4 @@
+from app.services.content_moderation import public_title_clause
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
@@ -118,7 +119,7 @@ async def dismiss_personal_recommendation(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    if not await db.scalar(select(Title.id).where(Title.id == title_id)):
+    if not await db.scalar(select(Title.id).where(Title.id == title_id, public_title_clause())):
         raise HTTPException(status_code=404, detail="Тайтл не найден")
     existing = await db.scalar(select(UserRecommendationFeedback).where(
         UserRecommendationFeedback.user_id == current_user.id,
@@ -161,7 +162,7 @@ async def get_similar_titles(
         select(Title)
         .where(
             Title.id == title_id,
-            Title.content_rating.in_(("safe", "mature")),
+            public_title_clause(),
         )
         .options(selectinload(Title.genres), selectinload(Title.authors))
     )

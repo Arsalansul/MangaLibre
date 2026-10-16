@@ -1,3 +1,4 @@
+from app.services.content_moderation import public_title_clause
 import logging
 from decimal import Decimal, InvalidOperation
 
@@ -111,7 +112,7 @@ async def get_reading_home(
         .where(
             UserLibrary.user_id == current_user.id,
             UserLibrary.status == "reading",
-            Title.content_rating.in_(("safe", "mature")),
+            public_title_clause(),
         )
         .options(*_LIBRARY_LOAD_OPTIONS)
     )).scalars().all()
@@ -205,7 +206,7 @@ async def get_favorites(current_user: User = Depends(get_current_user), db: Asyn
         select(Title).join(UserFavorite, UserFavorite.title_id == Title.id)
         .where(
             UserFavorite.user_id == current_user.id,
-            Title.content_rating.in_(("safe", "mature")),
+            public_title_clause(),
         )
         .options(selectinload(Title.genres), selectinload(Title.authors))
         .order_by(UserFavorite.created_at.desc())
@@ -226,7 +227,7 @@ async def add_favorite(title_id: int, current_user: User = Depends(get_current_u
     # the database unique constraint remains the final integrity boundary.
     if not await db.scalar(select(Title.id).where(
         Title.id == title_id,
-        Title.content_rating.in_(("safe", "mature")),
+        public_title_clause(),
     ).with_for_update()):
         raise HTTPException(404, "Тайтл не найден")
     favorite = await db.scalar(select(UserFavorite).where(
@@ -259,7 +260,7 @@ async def get_library(
         .join(Title, Title.id == UserLibrary.title_id)
         .where(
             UserLibrary.user_id == current_user.id,
-            Title.content_rating.in_(("safe", "mature")),
+            public_title_clause(),
         )
         .options(*_LIBRARY_LOAD_OPTIONS)
     )
@@ -292,7 +293,7 @@ async def add_to_library(
     # Check title exists
     title_result = await db.execute(select(Title).where(
         Title.id == data.title_id,
-        Title.content_rating.in_(("safe", "mature")),
+        public_title_clause(),
     ))
     if not title_result.scalar_one_or_none():
         raise HTTPException(status_code=404, detail="Тайтл не найден")

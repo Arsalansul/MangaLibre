@@ -6,6 +6,7 @@ from app.database.session import get_db
 from app.core.auth import get_current_user
 from app.models.models import Review, User, UserRating, Title
 from app.services.rating_aggregate import rebuild_title_rating
+from app.services.content_moderation import public_title_clause
 
 router = APIRouter()
 
@@ -23,7 +24,9 @@ async def rate_title(
     # Check title exists
     # Serialize rating upserts and aggregate recalculation per title. Without
     # this lock concurrent commits can publish stale average/count values.
-    title_result = await db.execute(select(Title).where(Title.id == title_id).with_for_update())
+    title_result = await db.execute(select(Title).where(
+        Title.id == title_id, public_title_clause(),
+    ).with_for_update())
     title = title_result.scalar_one_or_none()
     if not title:
         raise HTTPException(status_code=404, detail="Тайтл не найден")
@@ -74,7 +77,7 @@ async def rate_title(
 
 @router.get("/{title_id}")
 async def get_ratings(title_id: int, db: AsyncSession = Depends(get_db)):
-    title = await db.get(Title, title_id)
+    title = await db.scalar(select(Title).where(Title.id == title_id, public_title_clause()))
     if title is None:
         raise HTTPException(status_code=404, detail="Тайтл не найден")
     return {
@@ -90,6 +93,8 @@ async def get_user_rating(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    if not await db.scalar(select(Title.id).where(Title.id == title_id, public_title_clause())):
+        raise HTTPException(status_code=404, detail="Тайтл не найден")
     result = await db.execute(
         select(UserRating).where(
             and_(

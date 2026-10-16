@@ -1,3 +1,4 @@
+from app.services.content_moderation import public_title_clause
 import asyncio
 import hashlib
 import json
@@ -142,7 +143,7 @@ async def get_catalog(
     # Public discovery is one catalogue. Restricted ratings are never made
     # discoverable by a query-string switch; `age` remains accepted only so an
     # old bookmark does not fail validation during the rollout.
-    filters = [Title.content_rating.in_(("safe", "mature"))]
+    filters = [public_title_clause()]
     if type:
         filters.append(Title.type == type)
     if status:
@@ -347,7 +348,7 @@ async def get_genres(db: AsyncSession = Depends(get_db)):
         counts = (
             select(TitleGenre.genre_id.label("genre_id"), func.count().label("titles"))
             .join(Title, Title.id == TitleGenre.title_id)
-            .where(Title.content_rating.in_(("safe", "mature")))
+            .where(public_title_clause())
             .group_by(TitleGenre.genre_id)
             .subquery()
         )
@@ -384,7 +385,7 @@ async def get_popular(
 ):
     result = await db.execute(
         select(Title)
-        .where(Title.content_rating.in_(("safe", "mature")))
+        .where(public_title_clause())
         .options(*TITLE_LOAD_OPTIONS)
         .order_by(Title.rating.desc())
         .limit(limit)
@@ -400,7 +401,7 @@ async def get_new(
 ):
     result = await db.execute(
         select(Title)
-        .where(Title.content_rating.in_(("safe", "mature")))
+        .where(public_title_clause())
         .options(*TITLE_LOAD_OPTIONS)
         .order_by(Title.created_at.desc())
         .limit(limit)
@@ -419,7 +420,7 @@ async def get_sitemap_titles(
     rows = await db.execute(
         select(Title.id, Title.updated_at)
         .where(
-            Title.content_rating.in_(("safe", "mature")),
+            public_title_clause(),
             func.length(func.trim(Title.title)) > 0,
         )
         .order_by(Title.id.asc())
@@ -540,7 +541,7 @@ async def _legacy_chapter_is_public(chapter_mangadex_id: str) -> bool:
             .join(Title, Title.id == Chapter.title_id)
             .where(
                 Chapter.mangadex_id == chapter_mangadex_id,
-                Title.content_rating.in_(("safe", "mature")),
+                public_title_clause(),
             )
         )
     return visible is not None
@@ -626,7 +627,7 @@ async def get_source_release_pages(release_id: int):
             .where(
                 SourceRelease.id == release_id,
                 SourceRelease.is_available.is_(True),
-                Title.content_rating.in_(("safe", "mature")),
+                public_title_clause(),
             )
         )).first()
     if row is None:
@@ -668,7 +669,7 @@ async def get_related_titles(
 ):
     source = await db.scalar(select(Title).where(
         Title.id == title_id,
-        Title.content_rating.in_(("safe", "mature")),
+        public_title_clause(),
     ))
     if source is None:
         raise HTTPException(status_code=404, detail="Тайтл не найден")
@@ -679,7 +680,7 @@ async def get_related_titles(
         .where(
             TitleRelation.title_id == title_id,
             Title.id != title_id,
-            Title.content_rating.in_(("safe", "mature")),
+            public_title_clause(),
         )
         .options(*TITLE_LOAD_OPTIONS)
     )).all()
@@ -720,7 +721,7 @@ async def get_title(title_id: int, db: AsyncSession = Depends(get_db)):
     result = await db.execute(
         select(Title).where(
             Title.id == title_id,
-            Title.content_rating.in_(("safe", "mature")),
+            public_title_clause(),
         ).options(*TITLE_LOAD_OPTIONS)
     )
     title = result.scalar_one_or_none()
@@ -762,7 +763,7 @@ async def get_title_chapters(
     """
     title_result = await db.execute(select(Title).where(
         Title.id == title_id,
-        Title.content_rating.in_(("safe", "mature")),
+        public_title_clause(),
     ))
     title = title_result.scalar_one_or_none()
     if not title:

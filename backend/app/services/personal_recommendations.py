@@ -7,6 +7,8 @@ Python ranker loads rich title objects.
 """
 from __future__ import annotations
 
+from app.services.content_moderation import public_title_clause
+
 import json
 import logging
 from collections import defaultdict
@@ -211,7 +213,7 @@ class PersonalRecommendationService:
             .join(TitleGenre, TitleGenre.title_id == Title.id)
             .where(
                 TitleGenre.genre_id.in_(top_taste),
-                Title.content_rating.in_(("safe", "mature")),
+                public_title_clause(),
                 Title.cover_image.is_not(None),
             )
             .options(selectinload(Title.genres), selectinload(Title.authors))
@@ -275,7 +277,10 @@ class PersonalRecommendationService:
             return []
         result = await db.execute(
             select(Title)
-            .where(Title.id.in_([item.title_id for item in ranked]))
+            .where(
+                Title.id.in_([item.title_id for item in ranked]),
+                public_title_clause(),
+            )
             .options(selectinload(Title.genres), selectinload(Title.authors))
         )
         by_id = {title.id: title for title in result.scalars().unique()}

@@ -23,8 +23,12 @@ import re
 import uuid
 
 from fastapi import APIRouter, HTTPException
+from sqlalchemy import select
 
 from app.core.config import get_settings
+from app.database.session import async_session
+from app.models.models import Title
+from app.services.content_moderation import public_title_clause
 from app.services.image_proxy import (
     ImagePolicy,
     UpstreamImageError,
@@ -68,6 +72,13 @@ async def mangadex_cover(manga_id: str, file_name: str):
     except ValueError:
         raise HTTPException(404, "Cover is unavailable")
     if not _COVER_FILE.match(file_name):
+        raise HTTPException(404, "Cover is unavailable")
+    async with async_session() as db:
+        visible = await db.scalar(select(Title.id).where(
+            Title.mangadex_id == manga_id,
+            public_title_clause(),
+        ))
+    if not visible:
         raise HTTPException(404, "Cover is unavailable")
 
     settings = get_settings()

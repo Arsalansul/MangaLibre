@@ -457,6 +457,13 @@ class SyncService:
             if not existing.scalar_one_or_none():
                 self.db.add(TitleAuthor(title_id=title.id, author_id=author.id))
 
+        from app.services.content_moderation import apply_automatic_moderation
+        apply_automatic_moderation(
+            title,
+            genre_names=genre_names,
+            source_snapshots=[manga_data],
+        )
+
         logger.info(f"Synced title: {title.title} (id={title.id})")
         return title
 

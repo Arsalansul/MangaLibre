@@ -1,3 +1,4 @@
+from app.services.content_moderation import has_forbidden_name, public_title_clause
 import asyncio
 import logging
 import re
@@ -95,7 +96,7 @@ async def _search_local(
     page: int,
     page_size: int,
 ):
-    query = select(Title).where(Title.content_rating.in_(("safe", "mature")))
+    query = select(Title).where(public_title_clause())
 
     if q:
         query = query.where(and_(*(
@@ -132,7 +133,7 @@ async def _suggest_local(db: AsyncSession, q: str, limit: int):
     query = (
         select(Title)
         .where(
-            Title.content_rating.in_(("safe", "mature")),
+            public_title_clause(),
             and_(*(_name_matches(word) for word in _search_words(q))),
         )
         .options(selectinload(Title.genres), selectinload(Title.authors))
@@ -224,6 +225,10 @@ async def search_external(
                     item.get("id")
                     and _mangadex_title(item)
                     and (item.get("attributes") or {}).get("contentRating", "safe") == "safe"
+                    and not has_forbidden_name(
+                        (item.get("attributes") or {}).get("title"),
+                        (item.get("attributes") or {}).get("altTitles"),
+                    )
                 )
             ]
         elif source.startswith("mwx:"):
@@ -233,7 +238,7 @@ async def search_external(
             )
             items = [
                 {"source_id": item.source_id, "title": item.title, "cover_url": item.cover_url}
-                for item in candidates
+                for item in candidates if not has_forbidden_name(item.title)
             ]
         else:
             provider = chapter_provider_registry.get(source)
@@ -242,7 +247,7 @@ async def search_external(
             candidates = await asyncio.wait_for(provider.search_titles(query, page=page), timeout=12)
             items = [
                 {"source_id": item.source_id, "title": item.title, "cover_url": item.cover_url}
-                for item in candidates
+                for item in candidates if not has_forbidden_name(item.title)
             ]
     except asyncio.TimeoutError as exc:
         raise HTTPException(504, "Источник не ответил вовремя") from exc
@@ -345,6 +350,13 @@ async def search_mangadex(
     """Поиск в MangaDex (внешний источник)"""
     try:
         data = await mangadex_service.search_manga(q)
+        data["data"] = [item for item in data.get("data", []) if (
+            (item.get("attributes") or {}).get("contentRating", "safe") == "safe"
+            and not has_forbidden_name(
+                (item.get("attributes") or {}).get("title"),
+                (item.get("attributes") or {}).get("altTitles"),
+            )
+        )]
         return data
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Ошибка MangaDex: {str(e)}")

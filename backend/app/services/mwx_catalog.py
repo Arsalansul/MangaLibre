@@ -399,6 +399,10 @@ async def create_title_from_snapshot(db, snapshot: dict, source_key: str) -> Tit
     await db.flush()
     if snapshot["cover_image"] and source_key.startswith("mwx-"):
         title.cover_image = cover_proxy_url(title.id)
+    from app.services.content_moderation import apply_automatic_moderation
+    apply_automatic_moderation(
+        title, genre_names=snapshot.get("genres", []), source_snapshots=[snapshot],
+    )
     return title
 
 
@@ -445,6 +449,8 @@ async def import_mwx_title(
             "is_adult": bool(getattr(provider, "spec", {}).get("adult", False)),
         })
         _remember_searched_title(title, searched_title, provider.language)
+        from app.services.content_moderation import apply_automatic_moderation
+        apply_automatic_moderation(title)
         await remember_names(db, title)
         await db.commit()
         return title
@@ -495,6 +501,10 @@ async def import_mwx_title(
     mapping.source_title_id = metadata["link"]
     mapping.confirmed = True
     mapping.metadata_snapshot = snapshot
+    from app.services.content_moderation import apply_automatic_moderation
+    apply_automatic_moderation(
+        title, genre_names=snapshot.get("genres", []), source_snapshots=[snapshot],
+    )
     await link_authors(db, title.id, snapshot["authors"], snapshot.get("credits"))
     for name in snapshot["genres"]:
         genre_id = await resolve_genre_id(db, name)

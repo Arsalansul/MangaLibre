@@ -56,6 +56,11 @@ class Title(Base):
     # content_rating; this boolean can be removed after every deployment has
     # crossed the content-rating migration.
     is_adult = Column(Boolean, default=False, server_default=sql_text("false"))
+    moderation_status = Column(String, nullable=False, default="public", server_default="public", index=True)
+    moderation_reason = Column(String, nullable=True)
+    moderation_evidence = Column(JSON, default=list, nullable=False, server_default="[]")
+    moderation_checked_at = Column(DateTime(timezone=True), nullable=True)
+    moderation_override = Column(Boolean, default=False, nullable=False, server_default=sql_text("false"))
     relations_refreshed_at = Column(DateTime(timezone=True), nullable=True)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())

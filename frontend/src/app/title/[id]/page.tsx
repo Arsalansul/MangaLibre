@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { Header } from "@/components/header";
 import { LocalizedTitle } from "@/components/localized-title";
 import { fetchTitle, fetchTitleChapters, fetchTitleSources, fetchTitleTeams, fetchComments, fetchReviews } from "@/lib/api";
@@ -33,15 +34,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
   ]);
 
   if (!title) {
-    return (
-      <div className="min-h-screen">
-        <Header />
-        <main className="max-w-5xl mx-auto px-4 py-16 text-center text-muted-foreground">
-          <h1 className="text-xl font-bold mb-2"><UiText ru="Тайтл не найден" en="Title not found" /></h1>
-          <Link href="/catalog" className="text-primary text-sm">← <UiText ru="В каталог" en="Back to catalog" /></Link>
-        </main>
-      </div>
-    );
+    notFound();
   }
 
   const typeLabel = title.type ? TYPE_LABELS[title.type] ?? title.type : "Манга";

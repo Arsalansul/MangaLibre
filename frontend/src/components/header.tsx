@@ -17,6 +17,7 @@ const ADMIN_LINKS = [
   { href: "/admin/collections", label: "Импорт коллекций" },
   { href: "/admin/sources", label: "Источники глав" },
   { href: "/admin/ambiguous", label: "Спорные тайтлы MWX" },
+  { href: "/admin/moderation", label: "Карантин контента" },
   { href: "/admin/teams", label: "Команды переводчиков" },
 ];
 

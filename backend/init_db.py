@@ -129,6 +129,28 @@ async def create_tables():
             "ALTER TABLE titles ADD COLUMN IF NOT EXISTS "
             "content_rating VARCHAR NOT NULL DEFAULT 'safe'"
         ))
+        await conn.execute(text(
+            "ALTER TABLE titles ADD COLUMN IF NOT EXISTS "
+            "moderation_status VARCHAR NOT NULL DEFAULT 'public'"
+        ))
+        await conn.execute(text(
+            "ALTER TABLE titles ADD COLUMN IF NOT EXISTS moderation_reason VARCHAR"
+        ))
+        await conn.execute(text(
+            "ALTER TABLE titles ADD COLUMN IF NOT EXISTS "
+            "moderation_evidence JSON NOT NULL DEFAULT '[]'::json"
+        ))
+        await conn.execute(text(
+            "ALTER TABLE titles ADD COLUMN IF NOT EXISTS moderation_checked_at TIMESTAMPTZ"
+        ))
+        await conn.execute(text(
+            "ALTER TABLE titles ADD COLUMN IF NOT EXISTS "
+            "moderation_override BOOLEAN NOT NULL DEFAULT false"
+        ))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_titles_moderation_status "
+            "ON titles (moderation_status)"
+        ))
         # Preserve the old restriction on first deploy. The metadata refresh
         # subsequently replaces this conservative value with the richer source
         # rating; treating an unknown old adult flag as explicit would also
@@ -172,6 +194,82 @@ async def create_tables():
         await conn.execute(text(
             "ALTER TABLE source_title_mappings ADD COLUMN IF NOT EXISTS chapters_refreshed_at TIMESTAMPTZ"
         ))
+        # Existing source ratings cannot be trusted on their own: several
+        # explicit works arrived as `safe`.  Quarantine them before uvicorn can
+        # serve a single request.  The Python classifier applies the same
+        # vocabulary to every later metadata refresh; this is the one-time
+        # populated-database bridge.
+        await conn.execute(text(r"""
+            WITH pending AS MATERIALIZED (
+                SELECT id, title, localized_titles, alt_titles, description
+                FROM titles
+                WHERE moderation_checked_at IS NULL
+                  AND moderation_override = false
+                  AND content_rating IN ('safe', 'mature')
+            ), genre_hit AS (
+                SELECT DISTINCT ON (link.title_id) link.title_id,
+                    concat_ws(' ', genre.name, genre.name_ru, genre.name_en) AS evidence
+                FROM title_genres AS link
+                JOIN pending ON pending.id = link.title_id
+                JOIN genres AS genre ON genre.id = link.genre_id
+                WHERE concat_ws(' ', genre.name, genre.name_ru, genre.name_en)
+                    ~* '(^|[^[:alnum:]_])(hentai|хентай|ヘンタイ|porn|porno|pornographic|pornography|порно|порнография|порнографический|порнографическая|erotica|erotic|эротика|эротический|эротическая|smut|incest|инцест)'
+            ), source_hit AS (
+                SELECT DISTINCT ON (mapping.title_id) mapping.title_id,
+                    substring(concat_ws(' ',
+                        mapping.metadata_snapshot->>'title',
+                        mapping.metadata_snapshot->>'localized_title',
+                        mapping.metadata_snapshot->'localized_titles',
+                        mapping.metadata_snapshot->'alt_titles',
+                        mapping.metadata_snapshot->>'description',
+                        mapping.metadata_snapshot->'genres',
+                        mapping.metadata_snapshot->'tags'
+                    ) from '(hentai|хентай|ヘンタイ|pornographic|pornography|porno|porn|порнографический|порнографическая|порнография|порно|erotica|erotic|эротический|эротическая|эротика|smut|incest|инцест)') AS evidence
+                FROM source_title_mappings AS mapping
+                JOIN pending ON pending.id = mapping.title_id
+                WHERE concat_ws(' ',
+                        mapping.metadata_snapshot->>'title',
+                        mapping.metadata_snapshot->>'localized_title',
+                        mapping.metadata_snapshot->'localized_titles',
+                        mapping.metadata_snapshot->'alt_titles',
+                        mapping.metadata_snapshot->>'description',
+                        mapping.metadata_snapshot->'genres',
+                        mapping.metadata_snapshot->'tags'
+                    )
+                    ~* '(^|[^[:alnum:]_])(hentai|хентай|ヘンタイ|porn|porno|pornographic|pornography|порно|порнография|порнографический|порнографическая|erotica|erotic|эротика|эротический|эротическая|smut|incest|инцест)'
+            ), matches AS (
+                SELECT pending.id,
+                    COALESCE(
+                        CASE WHEN lower(concat_ws(' ', pending.title, pending.localized_titles::text, pending.alt_titles::text))
+                            ~* '(^|[^[:alnum:]_])(sex|секс)([^[:alnum:]_]|$)'
+                            THEN substring(lower(concat_ws(' ', pending.title, pending.localized_titles::text, pending.alt_titles::text)) from '(sex|секс)')
+                        END,
+                        CASE WHEN lower(concat_ws(' ', pending.title, pending.localized_titles::text, pending.alt_titles::text, pending.description))
+                            ~* '(^|[^[:alnum:]_])(hentai|хентай|ヘンタイ|porn|porno|pornographic|pornography|порно|порнография|порнографический|порнографическая|erotica|erotic|эротика|эротический|эротическая|smut|incest|инцест)'
+                            THEN substring(lower(concat_ws(' ', pending.title, pending.localized_titles::text, pending.alt_titles::text, pending.description)) from '(hentai|хентай|ヘンタイ|pornographic|pornography|porno|porn|порнографический|порнографическая|порнография|порно|erotica|erotic|эротический|эротическая|эротика|smut|incest|инцест)')
+                        END,
+                        genre_hit.evidence,
+                        source_hit.evidence
+                    ) AS evidence
+                FROM pending
+                LEFT JOIN genre_hit ON genre_hit.title_id = pending.id
+                LEFT JOIN source_hit ON source_hit.title_id = pending.id
+            )
+            UPDATE titles AS title
+            SET moderation_status = CASE WHEN matches.evidence IS NULL THEN 'public' ELSE 'quarantined' END,
+                moderation_reason = CASE WHEN matches.evidence IS NULL THEN NULL ELSE 'forbidden_metadata' END,
+                moderation_evidence = CASE
+                    WHEN matches.evidence IS NULL THEN '[]'::json
+                    ELSE json_build_array(json_build_object(
+                        'field', 'startup_backfill',
+                        'term', trim(matches.evidence),
+                        'excerpt', trim(matches.evidence)
+                    ))
+                END,
+                moderation_checked_at = CURRENT_TIMESTAMP
+            FROM matches
+            WHERE matches.id = title.id
+        """))
         # The order the sweep draws in, declared alongside the column it reads.
         # Both are also on the model, which is the definition the test database
         # gets -- `create_all` never runs against this one. The partial index

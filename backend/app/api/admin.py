@@ -23,6 +23,7 @@ from app.services.chapter_providers import TitleSearchProvider, chapter_provider
 from app.services.chapter_providers.base import may_create_titles
 from app.core.config import get_settings
 from app.services.cover_urls import public_cover_url
+from app.services.content_rating import PUBLIC_VALUES
 from app.services.mwx_catalog import import_mwx_title
 from app.services.mwx_metadata import enforce_source_age_rating
 from app.services.title_match import edition_marks, same_work, score_match
@@ -75,6 +76,103 @@ class MangaDexCollectionImportRequest(BaseModel):
 
 class MangaBuffCollectionImportRequest(BaseModel):
     url: str = Field(min_length=1, max_length=300)
+
+
+class ModerationDecisionRequest(BaseModel):
+    action: str = Field(pattern="^(approve|block|recheck)$")
+
+
+@router.get("/moderation/titles")
+async def moderation_titles(
+    page: int = Query(1, ge=1),
+    status: str = Query("quarantined", pattern="^(quarantined|blocked|public)$"),
+    q: str = Query("", max_length=120),
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    del current_user
+    filters = [
+        Title.moderation_status == status,
+        Title.content_rating.in_(PUBLIC_VALUES),
+    ]
+    if status == "public":
+        filters.append(Title.moderation_override.is_(True))
+    if q.strip():
+        filters.append(Title.search_text.ilike(f"%{q.strip().casefold()}%"))
+    page_size = 30
+    total = int(await db.scalar(select(func.count(Title.id)).where(*filters)) or 0)
+    titles = (await db.scalars(
+        select(Title)
+        .where(*filters)
+        .options(selectinload(Title.genres), selectinload(Title.source_mappings))
+        .order_by(Title.moderation_checked_at.desc().nullslast(), Title.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )).all()
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "items": [{
+            "id": title.id,
+            "title": title.title,
+            "localized_titles": title.localized_titles or {},
+            "alt_titles": title.alt_titles or [],
+            "description": title.description or "",
+            "cover_image": public_cover_url(title.cover_image),
+            "content_rating": title.content_rating,
+            "moderation_status": title.moderation_status,
+            "moderation_reason": title.moderation_reason,
+            "moderation_evidence": title.moderation_evidence or [],
+            "moderation_checked_at": title.moderation_checked_at,
+            "moderation_override": title.moderation_override,
+            "genres": [genre.name for genre in title.genres],
+            "sources": sorted(mapping.source_key for mapping in title.source_mappings),
+        } for title in titles],
+    }
+
+
+@router.post("/moderation/titles/{title_id}")
+async def moderate_title(
+    title_id: int,
+    payload: ModerationDecisionRequest,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    title = await db.scalar(
+        select(Title)
+        .where(Title.id == title_id)
+        .options(selectinload(Title.genres), selectinload(Title.source_mappings))
+        .with_for_update()
+    )
+    if title is None:
+        raise HTTPException(404, "Тайтл не найден")
+    from app.services.content_moderation import (
+        BLOCKED, PUBLIC, apply_automatic_moderation,
+    )
+    if payload.action == "approve":
+        title.moderation_status = PUBLIC
+        title.moderation_reason = f"approved_by_admin:{current_user.id}"
+        title.moderation_override = True
+    elif payload.action == "block":
+        title.moderation_status = BLOCKED
+        title.moderation_reason = f"blocked_by_admin:{current_user.id}"
+        title.moderation_override = True
+    else:
+        title.moderation_override = False
+        apply_automatic_moderation(
+            title,
+            genre_names=[genre.name for genre in title.genres],
+            source_snapshots=[mapping.metadata_snapshot for mapping in title.source_mappings],
+        )
+    await db.commit()
+    return {
+        "id": title.id,
+        "moderation_status": title.moderation_status,
+        "moderation_reason": title.moderation_reason,
+        "moderation_evidence": title.moderation_evidence or [],
+        "moderation_override": title.moderation_override,
+    }
 
 
 def _collection_import_summary(results) -> dict:

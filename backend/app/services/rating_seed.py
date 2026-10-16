@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.services.content_moderation import public_title_clause
+
 import asyncio
 import logging
 from dataclasses import dataclass
@@ -12,7 +14,6 @@ from app.models.models import SourceTitleMapping, Title
 from app.services.chapter_providers import chapter_provider_registry
 from app.services.mangadex_service import mangadex_service
 from app.services.rating_aggregate import rebuild_title_rating
-from app.services.content_rating import PUBLIC_VALUES
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +62,7 @@ class RatingSeedImporter:
             select(Title)
             .where(
                 Title.rating_seed_checked_at.is_(None),
-                Title.content_rating.in_(PUBLIC_VALUES),
+                public_title_clause(),
             )
             .order_by(Title.id)
             .limit(1)

@@ -7,7 +7,7 @@ from sqlalchemy.orm import selectinload
 
 from app.models.models import Collection, CollectionItem, CollectionSave, User
 from app.services.cover_urls import public_cover_url
-from app.services.content_rating import is_public
+from app.services.content_moderation import is_title_public
 
 MAX_COLLECTIONS_PER_USER = 50
 MAX_ITEMS_PER_COLLECTION = 100
@@ -48,7 +48,7 @@ def serialize_collection(
 ) -> dict:
     items = [
         item for item in sorted(collection.items, key=lambda item: item.position)
-        if is_public(item.title.content_rating)
+        if is_title_public(item.title)
     ]
     return {
         "id": collection.id,

@@ -9,7 +9,8 @@ from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.database.session import async_session
-from app.models.models import SourceTitleMapping
+from app.models.models import SourceTitleMapping, Title
+from app.services.content_moderation import public_title_clause
 from app.services.chapter_providers import chapter_provider_registry, is_mwx_provider
 from app.services.image_proxy import ImagePolicy, image_budget, image_response
 from app.services.mwx_transport import MAX_IMAGE_BYTES, normalize_public_url
@@ -119,9 +120,10 @@ async def mwx_cover(title_id: int):
             SourceTitleMapping.source_key,
             SourceTitleMapping.metadata_snapshot,
             SourceTitleMapping.source_title_id,
-        ).where(
+        ).join(Title, Title.id == SourceTitleMapping.title_id).where(
             SourceTitleMapping.title_id == title_id,
             SourceTitleMapping.source_key.like("mwx-%"),
+            public_title_clause(),
         # Which sibling wins the pick below is a visible decision, so it is
         # made by an ordering rather than by whatever order the database
         # happened to return rows in.
