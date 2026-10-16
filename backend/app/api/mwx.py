@@ -108,6 +108,10 @@ def _registered_mwx(source_key: str):
 
 @router.get("/covers/{title_id}")
 async def mwx_cover(title_id: int):
+    return await mwx_cover_response(title_id, require_public=True)
+
+
+async def mwx_cover_response(title_id: int, *, require_public: bool):
     """Proxy one title's cover from whichever mwx source still has it.
 
     No `Depends(get_db)`: that session would be held across `fetch_cover`
@@ -116,14 +120,18 @@ async def mwx_cover(title_id: int):
     pool while every one of those connections sat idle waiting on a CDN.
     """
     async with async_session() as db:
+        filters = [
+            SourceTitleMapping.title_id == title_id,
+            SourceTitleMapping.source_key.like("mwx-%"),
+        ]
+        if require_public:
+            filters.append(public_title_clause())
         mappings = (await db.execute(select(
             SourceTitleMapping.source_key,
             SourceTitleMapping.metadata_snapshot,
             SourceTitleMapping.source_title_id,
         ).join(Title, Title.id == SourceTitleMapping.title_id).where(
-            SourceTitleMapping.title_id == title_id,
-            SourceTitleMapping.source_key.like("mwx-%"),
-            public_title_clause(),
+            *filters,
         # Which sibling wins the pick below is a visible decision, so it is
         # made by an ordering rather than by whatever order the database
         # happened to return rows in.

@@ -3,6 +3,7 @@ import logging
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import String, cast, func, literal, select
 from sqlalchemy.dialects.postgresql import JSONB
@@ -173,6 +174,49 @@ async def moderate_title(
         "moderation_evidence": title.moderation_evidence or [],
         "moderation_override": title.moderation_override,
     }
+
+
+@router.get("/moderation/titles/{title_id}/cover")
+async def moderation_title_cover(
+    title_id: int,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Serve a quarantined cover to an administrator without publishing it."""
+    del current_user
+    title = await db.scalar(select(Title).where(Title.id == title_id))
+    if title is None or not title.cover_image:
+        raise HTTPException(404, "Обложка не найдена")
+
+    cover_url = public_cover_url(title.cover_image)
+    if not cover_url:
+        raise HTTPException(404, "Обложка не найдена")
+
+    mangadex_marker = "/api/covers/mangadex/"
+    if mangadex_marker in cover_url:
+        path = cover_url.split(mangadex_marker, 1)[1]
+        manga_id, separator, file_name = path.partition("/")
+        if not separator:
+            raise HTTPException(404, "Обложка не найдена")
+        from app.api.covers import mangadex_cover_response
+        response = await mangadex_cover_response(
+            manga_id, file_name, require_public=False,
+        )
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    mwx_marker = "/api/mwx/covers/"
+    if mwx_marker in cover_url:
+        from app.api.mwx import mwx_cover_response
+        response = await mwx_cover_response(title_id, require_public=False)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    return RedirectResponse(
+        cover_url,
+        status_code=307,
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 def _collection_import_summary(results) -> dict:

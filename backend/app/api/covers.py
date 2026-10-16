@@ -67,19 +67,29 @@ _client = image_client("mangadex-covers", connections=20, keepalive=16, timeout=
 
 @router.get("/mangadex/{manga_id}/{file_name}")
 async def mangadex_cover(manga_id: str, file_name: str):
+    return await mangadex_cover_response(manga_id, file_name, require_public=True)
+
+
+async def mangadex_cover_response(
+    manga_id: str,
+    file_name: str,
+    *,
+    require_public: bool,
+):
     try:
         uuid.UUID(manga_id)
     except ValueError:
         raise HTTPException(404, "Cover is unavailable")
     if not _COVER_FILE.match(file_name):
         raise HTTPException(404, "Cover is unavailable")
-    async with async_session() as db:
-        visible = await db.scalar(select(Title.id).where(
-            Title.mangadex_id == manga_id,
-            public_title_clause(),
-        ))
-    if not visible:
-        raise HTTPException(404, "Cover is unavailable")
+    if require_public:
+        async with async_session() as db:
+            visible = await db.scalar(select(Title.id).where(
+                Title.mangadex_id == manga_id,
+                public_title_clause(),
+            ))
+        if not visible:
+            raise HTTPException(404, "Cover is unavailable")
 
     settings = get_settings()
     url = f"{settings.MANGADEX_UPLOADS_URL.rstrip('/')}/covers/{manga_id}/{file_name}"

@@ -164,6 +164,13 @@ export async function moderateTitle(titleId: number, action: "approve" | "block"
   return data;
 }
 
+export async function fetchModerationCover(titleId: number): Promise<Blob> {
+  const { data } = await api.get(`/api/admin/moderation/titles/${titleId}/cover`, {
+    responseType: "blob",
+  });
+  return data;
+}
+
 export async function fetchChapterProviders(): Promise<{ active: string; providers: ChapterProviderInfo[] }> {
   const { data } = await api.get("/api/admin/chapter-providers");
   return data;

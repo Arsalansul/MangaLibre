@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Ban, Check, ChevronLeft, ChevronRight, RefreshCw, Search } from "lucide-react";
-import { fetchMe, fetchModerationTitles, moderateTitle } from "@/lib/api";
+import { fetchMe, fetchModerationCover, fetchModerationTitles, moderateTitle } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { ModerationPage, ModerationTitle } from "@/types/types";
 import styles from "./moderation.module.css";
@@ -15,6 +15,34 @@ const LABELS: Record<QueueStatus, string> = {
   blocked: "Заблокированные",
   public: "Допущенные вручную",
 };
+
+function ModerationCover({ title }: { title: ModerationTitle }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const needsAdminProxy = Boolean(
+    title.cover_image?.includes("/api/covers/mangadex/")
+    || title.cover_image?.includes("/api/mwx/covers/"),
+  );
+
+  useEffect(() => {
+    if (!title.cover_image || !needsAdminProxy) return;
+    let active = true;
+    let objectUrl: string | null = null;
+    void fetchModerationCover(title.id).then(blob => {
+      if (!active) return;
+      objectUrl = URL.createObjectURL(blob);
+      setUrl(objectUrl);
+    }).catch(() => setUrl(null));
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [needsAdminProxy, title.cover_image, title.id]);
+
+  const source = needsAdminProxy ? url : title.cover_image;
+  return source
+    ? <img className={styles.cover} src={source} alt=""/>
+    : <span className={styles.cover} aria-hidden="true"/>;
+}
 
 export default function ModerationPageView() {
   const router = useRouter();
@@ -90,7 +118,7 @@ export default function ModerationPageView() {
 
     <section className={styles.list}>
       {data?.items.map(title => <article className={styles.row} key={title.id}>
-        {title.cover_image ? <img className={styles.cover} src={title.cover_image} alt=""/> : <span className={styles.cover}/>}
+        <ModerationCover title={title}/>
         <div className={styles.body}>
           <div className={styles.titleLine}><h2>{title.title}</h2><span>#{title.id}</span></div>
           <div className={styles.meta}><span>{title.content_rating}</span>{title.genres.map(genre => <span key={genre}>{genre}</span>)}</div>
