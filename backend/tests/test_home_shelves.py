@@ -87,6 +87,20 @@ def test_rotation_is_stable_and_keeps_ranked_leaders():
     assert set(first) <= set(pool)
 
 
+def test_popular_rotation_changes_the_hero_and_keeps_leaders_on_the_shelf():
+    spec = home_shelves.ShelfSpec(
+        "test", 6, 14, 2, home_shelves.Title.rating, rotating_lead=True
+    )
+    pool = list(range(14))
+
+    first = home_shelves.rotated_shelf_ids(spec, pool, bucket=0)
+    following = home_shelves.rotated_shelf_ids(spec, pool, bucket=1)
+
+    assert first[0] != following[0]
+    assert first[1:3] == following[1:3] == [0, 1]
+    assert len(first) == len(set(first)) == spec.display_size
+
+
 @pytest.mark.asyncio
 async def test_cached_shelf_rotates_full_pool_then_applies_requested_limit(monkeypatch):
     spec = home_shelves.ShelfSpec("test", 6, 14, 2, home_shelves.Title.rating)

@@ -31,11 +31,12 @@ class ShelfSpec:
     pool_size: int
     pinned_size: int
     order_column: object
+    rotating_lead: bool = False
 
 
-ROTATION_SECONDS = 6 * 60 * 60
+ROTATION_SECONDS = 2 * 60 * 60
 WARM_TIMEOUT_SECONDS = 2 * 60
-POPULAR = ShelfSpec("home-shelf:popular:v2", 10, 30, 2, Title.rating)
+POPULAR = ShelfSpec("home-shelf:popular:v2", 10, 30, 2, Title.rating, True)
 NEW = ShelfSpec("home-shelf:new:v2", 12, 36, 4, Title.created_at)
 SHELVES = (POPULAR, NEW)
 
@@ -57,7 +58,7 @@ def rotated_shelf_ids(
     *,
     bucket: int | None = None,
 ) -> list[int]:
-    """Return one stable global view of a ranked pool for a six-hour window."""
+    """Return one stable global view of a ranked pool for a two-hour window."""
     pinned = pool[:spec.pinned_size]
     tail = pool[spec.pinned_size:]
     rotating_size = spec.display_size - len(pinned)
@@ -67,7 +68,12 @@ def rotated_shelf_ids(
         bucket = int(time.time() // ROTATION_SECONDS)
     start = (bucket * rotating_size) % len(tail)
     rotated = tail[start:] + tail[:start]
-    return pinned + rotated[:rotating_size]
+    selected = rotated[:rotating_size]
+    if spec.rotating_lead and selected:
+        # The anonymous home hero uses the first popular title. Keep the true
+        # rating leaders on the shelf, but let its visual lead rotate too.
+        return selected[:1] + pinned + selected[1:]
+    return pinned + selected
 
 
 async def cached_shelf_ids(spec: ShelfSpec, limit: int) -> tuple[bool, list[int] | None]:
