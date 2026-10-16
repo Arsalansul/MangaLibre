@@ -7,8 +7,10 @@ locally readable titles, and publishes a complete list with one Redis SET.
 """
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 import logging
+import time
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,32 +27,65 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class ShelfSpec:
     key: str
-    size: int
+    display_size: int
+    pool_size: int
+    pinned_size: int
     order_column: object
 
 
-POPULAR = ShelfSpec("home-shelf:popular:v1", 10, Title.rating)
-NEW = ShelfSpec("home-shelf:new:v1", 12, Title.created_at)
+ROTATION_SECONDS = 6 * 60 * 60
+WARM_TIMEOUT_SECONDS = 2 * 60
+POPULAR = ShelfSpec("home-shelf:popular:v2", 10, 30, 2, Title.rating)
+NEW = ShelfSpec("home-shelf:new:v2", 12, 36, 4, Title.created_at)
 SHELVES = (POPULAR, NEW)
 
 
-def _valid_ids(value: object, limit: int) -> list[int] | None:
-    if not isinstance(value, list) or len(value) < limit:
+def _valid_pool(value: object, spec: ShelfSpec) -> list[int] | None:
+    if not isinstance(value, list) or len(value) < spec.pool_size:
         return None
     if any(not isinstance(item, int) or isinstance(item, bool) for item in value):
         return None
-    return value[:limit]
+    pool = value[:spec.pool_size]
+    if len(set(pool)) != len(pool):
+        return None
+    return pool
+
+
+def rotated_shelf_ids(
+    spec: ShelfSpec,
+    pool: list[int],
+    *,
+    bucket: int | None = None,
+) -> list[int]:
+    """Return one stable global view of a ranked pool for a six-hour window."""
+    pinned = pool[:spec.pinned_size]
+    tail = pool[spec.pinned_size:]
+    rotating_size = spec.display_size - len(pinned)
+    if rotating_size <= 0 or not tail:
+        return pinned[:spec.display_size]
+    if bucket is None:
+        bucket = int(time.time() // ROTATION_SECONDS)
+    start = (bucket * rotating_size) % len(tail)
+    rotated = tail[start:] + tail[:start]
+    return pinned + rotated[:rotating_size]
 
 
 async def cached_shelf_ids(spec: ShelfSpec, limit: int) -> tuple[bool, list[int] | None]:
     available, value = await catalog_cache.get(spec.key)
-    return available, _valid_ids(value, limit)
+    pool = _valid_pool(value, spec)
+    if pool is None:
+        return available, None
+    return available, rotated_shelf_ids(spec, pool)[:limit]
 
 
 async def build_shelf(db: AsyncSession, spec: ShelfSpec) -> list[int]:
     selected: list[int] = []
     batch = 0
-    while len(selected) < spec.size:
+    # A ranked page is cheap to transfer but expensive to sort repeatedly.
+    # Read a bounded window large enough for sparse readable titles, then move
+    # to the next window only when necessary. This stays background-only.
+    batch_size = max(spec.display_size, spec.pool_size * 6)
+    while len(selected) < spec.pool_size:
         rows = await db.execute(
             select(Title.id, Title.chapter_counts_by_language)
             .where(
@@ -59,8 +94,8 @@ async def build_shelf(db: AsyncSession, spec: ShelfSpec) -> list[int]:
                 func.length(func.trim(Title.cover_image)) > 0,
             )
             .order_by(spec.order_column.desc(), Title.id.desc())
-            .offset(batch * spec.size)
-            .limit(spec.size)
+            .offset(batch * batch_size)
+            .limit(batch_size)
         )
         candidates = rows.all()
         if not candidates:
@@ -73,8 +108,8 @@ async def build_shelf(db: AsyncSession, spec: ShelfSpec) -> list[int]:
             )
         )
         batch += 1
-        if len(selected) >= spec.size:
-            return selected[:spec.size]
+        if len(selected) >= spec.pool_size:
+            return selected[:spec.pool_size]
     return selected
 
 
@@ -84,7 +119,7 @@ async def refresh_home_shelves(db: AsyncSession) -> dict[str, int]:
         title_ids = await build_shelf(db, spec)
         # Never replace a known-good full shelf with a partial result. The cold
         # route remains available when no successful value has existed yet.
-        if len(title_ids) == spec.size:
+        if len(title_ids) == spec.pool_size:
             await catalog_cache.set(spec.key, title_ids)
         report[spec.key] = len(title_ids)
     return report
@@ -100,12 +135,19 @@ async def warm_home_shelves() -> None:
             if any(not available for available, _ in reads):
                 return
             if all(
-                _valid_ids(value, spec.size) is not None
+                _valid_pool(value, spec) is not None
                 for spec, (_, value) in zip(SHELVES, reads)
             ):
                 return
-            async with background_session() as db:
-                await refresh_home_shelves(db)
+            async with asyncio.timeout(WARM_TIMEOUT_SECONDS):
+                async with background_session() as db:
+                    await refresh_home_shelves(db)
+        except TimeoutError:
+            logger.warning(
+                "On-demand home shelf warmup reached its %s-second deadline; "
+                "cached shelves remain unchanged",
+                WARM_TIMEOUT_SECONDS,
+            )
         except Exception:
             # A response has already been sent. The scheduler will retry and
             # the old cache, if any, is intentionally left untouched.
