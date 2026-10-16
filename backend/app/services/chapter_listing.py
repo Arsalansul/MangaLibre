@@ -9,7 +9,7 @@ had already moved on to stored releases.
 import re
 from typing import List, Optional, Union
 
-from sqlalchemy import select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import Chapter, LogicalChapter, SourceRelease
@@ -64,6 +64,33 @@ def registered_capabilities(source_key: str) -> Optional[ProviderCapabilities]:
     """
     provider = registered_provider(source_key)
     return provider.capabilities if provider is not None else None
+
+
+def readable_title_clause(title_id):
+    """SQL policy for titles that have at least one chapter we can serve.
+
+    Keep discovery on the same side of the provider boundary as
+    ``stored_title_chapters``: imported chapter-count hints describe an
+    upstream catalogue, while these two local stores describe chapters the
+    current build can actually offer.  ``EXISTS`` deliberately answers only
+    whether a title is readable, so shelves do not count every chapter before
+    applying their limit.
+    """
+    registered_sources = tuple(chapter_provider_registry.keys())
+    release_exists = exists(
+        select(1)
+        .select_from(SourceRelease)
+        .join(LogicalChapter, SourceRelease.logical_chapter_id == LogicalChapter.id)
+        .where(
+            LogicalChapter.title_id == title_id,
+            SourceRelease.is_available.is_(True),
+            SourceRelease.source_key.in_(registered_sources),
+        )
+    )
+    legacy_chapter_exists = exists(
+        select(1).select_from(Chapter).where(Chapter.title_id == title_id)
+    )
+    return or_(release_exists, legacy_chapter_exists)
 
 
 def redirect_url(release: SourceRelease, capabilities: ProviderCapabilities) -> Optional[str]:

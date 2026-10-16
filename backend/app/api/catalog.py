@@ -18,6 +18,7 @@ from app.schemas.schemas import ChapterSourceResponse, RelatedTitleListResponse,
 from app.services.mangadex_service import mangadex_service
 from app.services.chapter_listing import (
     chapter_sort_key,
+    readable_title_clause,
     redirect_url,
     registered_capabilities,
     registered_provider,
@@ -143,7 +144,7 @@ async def get_catalog(
     # Public discovery is one catalogue. Restricted ratings are never made
     # discoverable by a query-string switch; `age` remains accepted only so an
     # old bookmark does not fail validation during the rollout.
-    filters = [public_title_clause()]
+    filters = [public_title_clause(), readable_title_clause(Title.id)]
     if type:
         filters.append(Title.type == type)
     if status:
@@ -385,7 +386,12 @@ async def get_popular(
 ):
     result = await db.execute(
         select(Title)
-        .where(public_title_clause())
+        .where(
+            public_title_clause(),
+            readable_title_clause(Title.id),
+            Title.cover_image.isnot(None),
+            func.length(func.trim(Title.cover_image)) > 0,
+        )
         .options(*TITLE_LOAD_OPTIONS)
         .order_by(Title.rating.desc())
         .limit(limit)
@@ -401,7 +407,12 @@ async def get_new(
 ):
     result = await db.execute(
         select(Title)
-        .where(public_title_clause())
+        .where(
+            public_title_clause(),
+            readable_title_clause(Title.id),
+            Title.cover_image.isnot(None),
+            func.length(func.trim(Title.cover_image)) > 0,
+        )
         .options(*TITLE_LOAD_OPTIONS)
         .order_by(Title.created_at.desc())
         .limit(limit)
@@ -421,6 +432,7 @@ async def get_sitemap_titles(
         select(Title.id, Title.updated_at)
         .where(
             public_title_clause(),
+            readable_title_clause(Title.id),
             func.length(func.trim(Title.title)) > 0,
         )
         .order_by(Title.id.asc())
@@ -431,6 +443,26 @@ async def get_sitemap_titles(
         SitemapTitleResponse(id=title_id, updated_at=updated_at)
         for title_id, updated_at in rows.all()
     ]
+
+
+@router.get("/sitemap-count")
+async def get_sitemap_title_count(db: AsyncSession = Depends(get_db)):
+    """Count exactly the title rows emitted by the paginated sitemap API."""
+    async def count_titles() -> int:
+        return (await db.execute(
+            select(func.count(Title.id)).where(
+                public_title_clause(),
+                readable_title_clause(Title.id),
+                func.length(func.trim(Title.title)) > 0,
+            )
+        )).scalar() or 0
+
+    total = await catalog_cache.get_or_compute(
+        "sitemap:readable-count:v1",
+        settings.CATALOG_COUNT_CACHE_TTL,
+        count_titles,
+    )
+    return {"total": total}
 
 
 @router.get("/recent-chapters")
