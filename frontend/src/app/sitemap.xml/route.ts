@@ -10,7 +10,7 @@ const apiBaseUrl =
 export async function GET() {
   let sitemapCount = 1;
   try {
-    const response = await fetch(`${apiBaseUrl}/api/catalog/?page=1&limit=1`, {
+    const response = await fetch(`${apiBaseUrl}/api/catalog/sitemap-count`, {
       cache: "no-store",
     });
     if (response.ok) {
