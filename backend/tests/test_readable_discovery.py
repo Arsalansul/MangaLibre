@@ -45,11 +45,9 @@ async def test_home_shelves_filter_readable_titles_with_covers_before_limit(endp
     assert result == {"total": 0, "items": []}
     compiled = _compiled(db.execute.await_args.args[0])
     query = str(compiled)
-    assert "EXISTS" in query
-    assert "logical_chapters.title_id = titles.id" in query
-    assert "source_releases.is_available IS true" in query
-    assert "source_releases.source_key IN" in query
-    assert "chapters.title_id = titles.id" in query
+    assert "CAST(titles.chapter_counts_by_language AS VARCHAR)" in query
+    assert "source_releases" not in query
+    assert "logical_chapters" not in query
     assert "titles.cover_image IS NOT NULL" in query
     assert "LIMIT" in query
 
@@ -64,10 +62,9 @@ async def test_sitemap_emits_only_readable_titles_without_requiring_a_cover():
     assert result == []
     compiled = _compiled(db.execute.await_args.args[0])
     query = str(compiled)
-    assert "EXISTS" in query
-    assert "logical_chapters.title_id = titles.id" in query
-    assert "source_releases.is_available IS true" in query
-    assert "chapters.title_id = titles.id" in query
+    assert "CAST(titles.chapter_counts_by_language AS VARCHAR)" in query
+    assert "source_releases" not in query
+    assert "logical_chapters" not in query
     assert "cover_image" not in query
     assert "LIMIT" in query
 
@@ -86,8 +83,7 @@ async def test_sitemap_count_uses_the_same_readability_policy(monkeypatch):
 
     assert result == {"total": 7}
     query = str(_compiled(db.execute.await_args.args[0]))
-    assert "EXISTS" in query
-    assert "logical_chapters.title_id = titles.id" in query
-    assert "source_releases.is_available IS true" in query
-    assert "chapters.title_id = titles.id" in query
+    assert "CAST(titles.chapter_counts_by_language AS VARCHAR)" in query
+    assert "source_releases" not in query
+    assert "logical_chapters" not in query
     assert "cover_image" not in query

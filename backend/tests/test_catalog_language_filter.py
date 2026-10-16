@@ -96,12 +96,9 @@ async def test_catalog_language_filter_matches_releases_and_confirmed_provider_m
 async def test_catalog_hides_titles_without_locally_readable_chapters_by_default():
     for compiled in await _catalog_query():
         query = str(compiled)
-        assert "EXISTS" in query
-        assert "logical_chapters.title_id = titles.id" in query
-        assert "source_releases.is_available IS true" in query
-        assert "source_releases.source_key IN" in query
-        # Compatibility with databases that have not backfilled releases yet.
-        assert "chapters.title_id = titles.id" in query
+        assert "CAST(titles.chapter_counts_by_language AS VARCHAR)" in query
+        assert "source_releases" not in query
+        assert "logical_chapters" not in query
 
 
 @pytest.mark.asyncio

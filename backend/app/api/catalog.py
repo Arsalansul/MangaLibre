@@ -144,7 +144,10 @@ async def get_catalog(
     # Public discovery is one catalogue. Restricted ratings are never made
     # discoverable by a query-string switch; `age` remains accepted only so an
     # old bookmark does not fail validation during the rollout.
-    filters = [public_title_clause(), readable_title_clause(Title.id)]
+    filters = [
+        public_title_clause(),
+        readable_title_clause(Title.chapter_counts_by_language),
+    ]
     if type:
         filters.append(Title.type == type)
     if status:
@@ -388,7 +391,7 @@ async def get_popular(
         select(Title)
         .where(
             public_title_clause(),
-            readable_title_clause(Title.id),
+            readable_title_clause(Title.chapter_counts_by_language),
             Title.cover_image.isnot(None),
             func.length(func.trim(Title.cover_image)) > 0,
         )
@@ -409,7 +412,7 @@ async def get_new(
         select(Title)
         .where(
             public_title_clause(),
-            readable_title_clause(Title.id),
+            readable_title_clause(Title.chapter_counts_by_language),
             Title.cover_image.isnot(None),
             func.length(func.trim(Title.cover_image)) > 0,
         )
@@ -432,7 +435,7 @@ async def get_sitemap_titles(
         select(Title.id, Title.updated_at)
         .where(
             public_title_clause(),
-            readable_title_clause(Title.id),
+            readable_title_clause(Title.chapter_counts_by_language),
             func.length(func.trim(Title.title)) > 0,
         )
         .order_by(Title.id.asc())
@@ -452,7 +455,7 @@ async def get_sitemap_title_count(db: AsyncSession = Depends(get_db)):
         return (await db.execute(
             select(func.count(Title.id)).where(
                 public_title_clause(),
-                readable_title_clause(Title.id),
+                readable_title_clause(Title.chapter_counts_by_language),
                 func.length(func.trim(Title.title)) > 0,
             )
         )).scalar() or 0
