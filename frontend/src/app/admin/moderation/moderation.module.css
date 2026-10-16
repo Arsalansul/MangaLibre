@@ -31,7 +31,10 @@
 .evidence span { color: var(--muted-foreground); font-size: .7rem; text-transform: uppercase; }
 .evidence p { grid-column: 1 / -1; margin: 2px 0 0; color: var(--muted-foreground); font-size: .8rem; line-height: 1.45; overflow-wrap: anywhere; }
 .description { display: -webkit-box; margin: 12px 0; color: var(--muted-foreground); font-size: .84rem; line-height: 1.5; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.hiddenReason { margin: 10px 0 0; color: #e0a03c; font-size: .78rem; }
 .actions { display: grid; align-content: start; gap: 8px; }
+.ratingControl { display: grid; gap: 5px; color: var(--muted-foreground); font-size: .72rem; }
+.ratingControl select { min-height: 42px; padding: 0 9px; border: 1px solid var(--border); border-radius: 2px; background: #111613; color: var(--foreground); }
 .actions button, .actions a { display: inline-flex; align-items: center; justify-content: center; gap: 7px; text-decoration: none; }
 .actions svg { width: 15px; }
 .actions .approve { border-color: #65b785; color: #65b785; }

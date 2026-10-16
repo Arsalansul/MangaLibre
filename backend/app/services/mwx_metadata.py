@@ -117,7 +117,8 @@ def enforce_source_age_rating(title: Title, snapshot: dict) -> None:
     """Keep the most restrictive rating reported by any attached source."""
     from app.services.content_rating import most_restrictive
 
-    title.content_rating = most_restrictive(
+    override = getattr(title, "content_rating_override", None)
+    title.content_rating = override or most_restrictive(
         getattr(title, "content_rating", "suggestive" if title.is_adult else "safe"),
         snapshot.get("content_rating"),
     )

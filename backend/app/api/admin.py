@@ -5,7 +5,7 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import String, cast, func, literal, select
+from sqlalchemy import String, cast, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -24,7 +24,7 @@ from app.services.chapter_providers import TitleSearchProvider, chapter_provider
 from app.services.chapter_providers.base import may_create_titles
 from app.core.config import get_settings
 from app.services.cover_urls import public_cover_url
-from app.services.content_rating import PUBLIC_VALUES
+from app.services.content_rating import PUBLIC_VALUES, VALUES
 from app.services.mwx_catalog import import_mwx_title
 from app.services.mwx_metadata import enforce_source_age_rating
 from app.services.title_match import edition_marks, same_work, score_match
@@ -80,26 +80,36 @@ class MangaBuffCollectionImportRequest(BaseModel):
 
 
 class ModerationDecisionRequest(BaseModel):
-    action: str = Field(pattern="^(approve|block|recheck)$")
+    action: str = Field(pattern="^(approve|block|recheck|set_rating)$")
+    content_rating: str | None = Field(
+        default=None,
+        pattern="^(safe|mature|suggestive|explicit)$",
+    )
 
 
 @router.get("/moderation/titles")
 async def moderation_titles(
     page: int = Query(1, ge=1),
-    status: str = Query("quarantined", pattern="^(quarantined|blocked|public)$"),
+    status: str = Query("quarantined", pattern="^(all|quarantined|blocked|public)$"),
     q: str = Query("", max_length=120),
     current_user: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ):
     del current_user
-    filters = [
-        Title.moderation_status == status,
-        Title.content_rating.in_(PUBLIC_VALUES),
-    ]
+    filters = []
+    if status != "all":
+        filters.extend((
+            Title.moderation_status == status,
+            Title.content_rating.in_(PUBLIC_VALUES),
+        ))
     if status == "public":
         filters.append(Title.moderation_override.is_(True))
     if q.strip():
-        filters.append(Title.search_text.ilike(f"%{q.strip().casefold()}%"))
+        query = q.strip().casefold()
+        search_filters = [Title.search_text.ilike(f"%{query}%")]
+        if query.isdigit():
+            search_filters.append(Title.id == int(query))
+        filters.append(or_(*search_filters))
     page_size = 30
     total = int(await db.scalar(select(func.count(Title.id)).where(*filters)) or 0)
     titles = (await db.scalars(
@@ -122,6 +132,7 @@ async def moderation_titles(
             "description": title.description or "",
             "cover_image": public_cover_url(title.cover_image),
             "content_rating": title.content_rating,
+            "content_rating_override": title.content_rating_override,
             "moderation_status": title.moderation_status,
             "moderation_reason": title.moderation_reason,
             "moderation_evidence": title.moderation_evidence or [],
@@ -159,13 +170,19 @@ async def moderate_title(
         title.moderation_status = BLOCKED
         title.moderation_reason = f"blocked_by_admin:{current_user.id}"
         title.moderation_override = True
-    else:
+    elif payload.action == "recheck":
         title.moderation_override = False
         apply_automatic_moderation(
             title,
             genre_names=[genre.name for genre in title.genres],
             source_snapshots=[mapping.metadata_snapshot for mapping in title.source_mappings],
         )
+    else:
+        if payload.content_rating not in VALUES:
+            raise HTTPException(422, "Укажите возрастную категорию")
+        title.content_rating = payload.content_rating
+        title.content_rating_override = payload.content_rating
+        title.is_adult = payload.content_rating in {"suggestive", "explicit"}
     await db.commit()
     return {
         "id": title.id,
@@ -173,6 +190,8 @@ async def moderate_title(
         "moderation_reason": title.moderation_reason,
         "moderation_evidence": title.moderation_evidence or [],
         "moderation_override": title.moderation_override,
+        "content_rating": title.content_rating,
+        "content_rating_override": title.content_rating_override,
     }
 
 

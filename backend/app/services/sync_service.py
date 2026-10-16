@@ -377,13 +377,16 @@ class SyncService:
         if title:
             self._keep_names_the_catalogue_does_not_carry(title, extracted)
             from app.services.content_rating import most_restrictive
-            extracted["content_rating"] = most_restrictive(
-                getattr(
-                    title,
-                    "content_rating",
-                    "suggestive" if getattr(title, "is_adult", False) else "safe",
-                ),
-                extracted["content_rating"],
+            extracted["content_rating"] = (
+                getattr(title, "content_rating_override", None)
+                or most_restrictive(
+                    getattr(
+                        title,
+                        "content_rating",
+                        "suggestive" if getattr(title, "is_adult", False) else "safe",
+                    ),
+                    extracted["content_rating"],
+                )
             )
             extracted["is_adult"] = extracted["content_rating"] in {"suggestive", "explicit"}
             for key, val in extracted.items():

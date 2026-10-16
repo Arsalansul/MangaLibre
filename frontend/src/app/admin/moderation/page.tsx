@@ -8,12 +8,19 @@ import { useAuth } from "@/lib/auth";
 import type { ModerationPage, ModerationTitle } from "@/types/types";
 import styles from "./moderation.module.css";
 
-type QueueStatus = "quarantined" | "blocked" | "public";
+type QueueStatus = "quarantined" | "blocked" | "public" | "all";
 
 const LABELS: Record<QueueStatus, string> = {
   quarantined: "На проверке",
   blocked: "Заблокированные",
   public: "Допущенные вручную",
+  all: "Вся база",
+};
+
+const STATUS_LABELS: Record<ModerationTitle["moderation_status"], string> = {
+  public: "Опубликован",
+  quarantined: "На проверке",
+  blocked: "Заблокирован",
 };
 
 function ModerationCover({ title }: { title: ModerationTitle }) {
@@ -42,6 +49,31 @@ function ModerationCover({ title }: { title: ModerationTitle }) {
   return source
     ? <img className={styles.cover} src={source} alt=""/>
     : <span className={styles.cover} aria-hidden="true"/>;
+}
+
+function RatingControl({
+  title,
+  busy,
+  onSave,
+}: {
+  title: ModerationTitle;
+  busy: boolean;
+  onSave: (rating: ModerationTitle["content_rating"]) => void;
+}) {
+  const [rating, setRating] = useState(title.content_rating);
+
+  useEffect(() => setRating(title.content_rating), [title.content_rating]);
+
+  return <div className={styles.ratingControl}>
+    <label htmlFor={`rating-${title.id}`}>Возрастная категория</label>
+    <select id={`rating-${title.id}`} value={rating} disabled={busy} onChange={event => setRating(event.target.value as ModerationTitle["content_rating"])}>
+      <option value="safe">Без ограничений</option>
+      <option value="mature">Для взрослых</option>
+      <option value="suggestive">Эротика</option>
+      <option value="explicit">Порнографический</option>
+    </select>
+    <button disabled={busy || rating === title.content_rating} onClick={() => onSave(rating)}>Сохранить категорию</button>
+  </div>;
 }
 
 export default function ModerationPageView() {
@@ -95,19 +127,32 @@ export default function ModerationPageView() {
     }
   };
 
+  const setRating = async (title: ModerationTitle, rating: ModerationTitle["content_rating"]) => {
+    setBusy(title.id);
+    try {
+      await moderateTitle(title.id, "set_rating", rating);
+      setMessage("Возрастная категория сохранена.");
+      await load();
+    } catch {
+      setMessage("Возрастная категория не сохранилась. Повторите попытку.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   if (!authReady || !user) return <main className={styles.page}><p className={styles.state}>Проверяем доступ…</p></main>;
   if (!user.is_admin) return null;
   const pages = Math.max(1, Math.ceil((data?.total ?? 0) / (data?.page_size ?? 30)));
 
   return <main className={styles.page}>
     <header className={styles.heading}>
-      <div><span className={styles.eyebrow}>Контроль публикации</span><h1>Карантин контента</h1><p>Автоматическая проверка останавливает тайтлы с запрещёнными словами до публикации. Решение администратора сохраняется отдельно от метаданных источника.</p></div>
+      <div><span className={styles.eyebrow}>Контроль публикации</span><h1>Карантин контента</h1><p>Здесь можно проверить автоматические блокировки и найти любой тайтл в базе. Ручные решения сохраняются отдельно от метаданных источника.</p></div>
       <div className={styles.counter}><AlertTriangle aria-hidden="true"/><strong>{data?.total ?? 0}</strong><span>{LABELS[status].toLowerCase()}</span></div>
     </header>
 
     <section className={styles.controls} aria-label="Фильтры очереди">
       <div className={styles.tabs}>{(Object.keys(LABELS) as QueueStatus[]).map(value => <button key={value} className={status === value ? styles.active : ""} onClick={() => { setStatus(value); setPage(1); }}>{LABELS[value]}</button>)}</div>
-      <form onSubmit={event => { event.preventDefault(); setPage(1); setAppliedQuery(query.trim()); }}>
+      <form onSubmit={event => { event.preventDefault(); setPage(1); setStatus("all"); setAppliedQuery(query.trim()); }}>
         <Search aria-hidden="true"/><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Название или альтернативное название" aria-label="Поиск по карантину"/><button>Найти</button>
       </form>
     </section>
@@ -121,12 +166,14 @@ export default function ModerationPageView() {
         <ModerationCover title={title}/>
         <div className={styles.body}>
           <div className={styles.titleLine}><h2>{title.title}</h2><span>#{title.id}</span></div>
-          <div className={styles.meta}><span>{title.content_rating}</span>{title.genres.map(genre => <span key={genre}>{genre}</span>)}</div>
+          <div className={styles.meta}><span>{STATUS_LABELS[title.moderation_status]}</span><span>{title.content_rating}</span>{title.content_rating_override && <span>исправлено вручную</span>}{title.genres.map(genre => <span key={genre}>{genre}</span>)}</div>
+          {(title.content_rating === "suggestive" || title.content_rating === "explicit") && <p className={styles.hiddenReason}>Скрыт из публичного каталога по возрастной категории.</p>}
           {title.moderation_evidence.length > 0 && <ul className={styles.evidence}>{title.moderation_evidence.map((hit, index) => <li key={`${hit.field}-${hit.term}-${index}`}><strong>{hit.term}</strong><span>{hit.field}</span><p>{hit.excerpt}</p></li>)}</ul>}
           {title.description && <p className={styles.description}>{title.description}</p>}
           <p className={styles.sources}>{title.sources.join(" · ") || "без привязанного источника"}</p>
         </div>
         <div className={styles.actions}>
+          <RatingControl title={title} busy={busy === title.id} onSave={rating => void setRating(title, rating)}/>
           <button className={styles.approve} disabled={busy === title.id} onClick={() => void decide(title, "approve")}><Check/>Допустить</button>
           <button className={styles.block} disabled={busy === title.id} onClick={() => void decide(title, "block")}><Ban/>Заблокировать</button>
           <button disabled={busy === title.id} onClick={() => void decide(title, "recheck")}><RefreshCw/>Проверить снова</button>

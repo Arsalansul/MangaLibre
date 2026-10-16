@@ -17,6 +17,7 @@ export interface ModerationTitle {
   description: string;
   cover_image: string | null;
   content_rating: "safe" | "mature" | "suggestive" | "explicit";
+  content_rating_override: "safe" | "mature" | "suggestive" | "explicit" | null;
   moderation_status: "public" | "quarantined" | "blocked";
   moderation_reason: string | null;
   moderation_evidence: ModerationEvidence[];

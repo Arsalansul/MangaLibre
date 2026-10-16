@@ -130,6 +130,9 @@ async def create_tables():
             "content_rating VARCHAR NOT NULL DEFAULT 'safe'"
         ))
         await conn.execute(text(
+            "ALTER TABLE titles ADD COLUMN IF NOT EXISTS content_rating_override VARCHAR"
+        ))
+        await conn.execute(text(
             "ALTER TABLE titles ADD COLUMN IF NOT EXISTS "
             "moderation_status VARCHAR NOT NULL DEFAULT 'public'"
         ))

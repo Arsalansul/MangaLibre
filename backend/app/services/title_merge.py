@@ -120,7 +120,18 @@ def _absorb_metadata(keep: Title, drop: Title) -> None:
     drop_rating = most_restrictive(
         drop.content_rating, "suggestive" if drop.is_adult else "safe"
     )
-    keep.content_rating = most_restrictive(keep_rating, drop_rating)
+    overrides = [
+        value for value in (
+            getattr(keep, "content_rating_override", None),
+            getattr(drop, "content_rating_override", None),
+        ) if value
+    ]
+    keep.content_rating_override = (
+        most_restrictive(*overrides) if overrides else None
+    )
+    keep.content_rating = (
+        keep.content_rating_override or most_restrictive(keep_rating, drop_rating)
+    )
     keep.is_adult = keep.content_rating in {"suggestive", "explicit"}
     from app.services.content_moderation import BLOCKED, QUARANTINED
     if BLOCKED in {keep.moderation_status, drop.moderation_status}:

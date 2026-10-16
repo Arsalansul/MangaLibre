@@ -52,6 +52,10 @@ class Title(Base):
     is_favorite = Column(Boolean, default=False, server_default=sql_text("false"))
     year = Column(Integer)
     content_rating = Column(String, nullable=False, default="safe", server_default="safe")
+    # An administrator may correct a bad upstream classification. Source
+    # refreshes keep writing their snapshots, but this explicit catalogue
+    # decision remains authoritative until an administrator changes it.
+    content_rating_override = Column(String, nullable=True)
     # Compatibility for old dumps and scripts. Public visibility is decided by
     # content_rating; this boolean can be removed after every deployment has
     # crossed the content-rating migration.

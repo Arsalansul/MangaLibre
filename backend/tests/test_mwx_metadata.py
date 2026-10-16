@@ -10,6 +10,9 @@ def title(**overrides):
         "cover_image": "old.jpg", "status": "ongoing",
         "localized_titles": {"ru": "Old source title"},
         "alt_titles": ["Existing alias"], "is_adult": False,
+        "content_rating": "safe", "content_rating_override": None,
+        "moderation_status": "public", "moderation_reason": None,
+        "moderation_evidence": [], "moderation_override": False,
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -67,6 +70,19 @@ def test_adult_source_marks_an_existing_title_adult():
     existing = title(is_adult=False)
 
     enforce_source_age_rating(existing, current)
+
+    assert existing.content_rating == "mature"
+    assert existing.is_adult is False
+
+
+def test_admin_rating_override_survives_source_refresh():
+    existing = title(
+        content_rating="mature",
+        content_rating_override="mature",
+        is_adult=False,
+    )
+
+    enforce_source_age_rating(existing, {"content_rating": "explicit"})
 
     assert existing.content_rating == "mature"
     assert existing.is_adult is False

@@ -54,7 +54,7 @@ import type {
   PublicLibraryPage,
   CollectionPage, CollectionSummary, CollectionDetail, CollectionVisibility, CollectionItem, ExternalCollectionImportSummary, MangaBuffBulkImportStatus,
   RecommendationPreferences, PersonalRecommendations,
-  ModerationPage,
+  ModerationPage, ModerationTitle,
 } from "@/types/types";
 
 // The browser asks the origin it already has open, which is the only answer
@@ -154,13 +154,20 @@ export async function importMangaBuffCollection(url: string): Promise<ExternalCo
 export async function importAllMangaBuffCollections(): Promise<MangaBuffBulkImportStatus> { const { data } = await api.post("/api/admin/collections/import/mangabuff/all"); return data; }
 export async function fetchMangaBuffImportStatus(): Promise<MangaBuffBulkImportStatus> { const { data } = await api.get("/api/admin/collections/import/mangabuff/status"); return data; }
 
-export async function fetchModerationTitles(params: { page?: number; status?: "quarantined" | "blocked" | "public"; q?: string } = {}): Promise<ModerationPage> {
+export async function fetchModerationTitles(params: { page?: number; status?: "all" | "quarantined" | "blocked" | "public"; q?: string } = {}): Promise<ModerationPage> {
   const { data } = await api.get("/api/admin/moderation/titles", { params });
   return data;
 }
 
-export async function moderateTitle(titleId: number, action: "approve" | "block" | "recheck") {
-  const { data } = await api.post(`/api/admin/moderation/titles/${titleId}`, { action });
+export async function moderateTitle(
+  titleId: number,
+  action: "approve" | "block" | "recheck" | "set_rating",
+  contentRating?: ModerationTitle["content_rating"],
+) {
+  const { data } = await api.post(`/api/admin/moderation/titles/${titleId}`, {
+    action,
+    content_rating: contentRating,
+  });
   return data;
 }
 
