@@ -29,6 +29,15 @@ ENV NEXT_PUBLIC_LEGAL_EMAIL=$NEXT_PUBLIC_LEGAL_EMAIL
 ARG NEXT_PUBLIC_TELEGRAM_URL=
 ENV NEXT_PUBLIC_TELEGRAM_URL=$NEXT_PUBLIC_TELEGRAM_URL
 
+# Optional public support links. The provider selects which preconfigured URL
+# is exposed; leaving it empty keeps the information page but disables payment.
+ARG NEXT_PUBLIC_SUPPORT_PROVIDER=
+ENV NEXT_PUBLIC_SUPPORT_PROVIDER=$NEXT_PUBLIC_SUPPORT_PROVIDER
+ARG NEXT_PUBLIC_YOOMONEY_URL=
+ENV NEXT_PUBLIC_YOOMONEY_URL=$NEXT_PUBLIC_YOOMONEY_URL
+ARG NEXT_PUBLIC_BOOSTY_URL=
+ENV NEXT_PUBLIC_BOOSTY_URL=$NEXT_PUBLIC_BOOSTY_URL
+
 # The /api rewrite in next.config.js is resolved into the route manifest by
 # `next build`, so this one is a build argument too even though the value is
 # only ever used at run time. Set for the container it runs in as well, which

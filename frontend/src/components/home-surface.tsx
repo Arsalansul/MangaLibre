@@ -11,6 +11,7 @@ import type { Chapter, LibraryEntry, PersonalRecommendations, ReadingHomeItem, T
 import styles from "./home-surface.module.css";
 import readingStyles from "./home-reading.module.css";
 import recommendationStyles from "./home-recommendations.module.css";
+import { SupportCallout } from "@/components/support-callout";
 import { useTranslations, useUiLocale } from "@/stores/ui-locale";
 
 type ContinueReading = { entry: LibraryEntry; chapter: Chapter | null; readCount: number; chapterCount: number };
@@ -185,6 +186,7 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
       <div className={styles.catalogTop}><h2 id="new-heading">{t("newArrivals")}</h2><Link href="/catalog?sort=created_at">{t("entireCatalog")} <span aria-hidden="true">→</span></Link></div>
       {discoveries.length ? <div className={`${styles.catalogGrid} ${readingStyles.compactShelf}`}>{discoveries.map((title) => <CoverLink key={title.id} title={title} language={language} showTitle />)}</div> : <p className={styles.empty}>{t("arrivalsPending")}</p>}
     </section>
+    <SupportCallout />
   </main>;
 }
 

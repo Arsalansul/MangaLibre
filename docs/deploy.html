@@ -97,6 +97,11 @@ TELEGRAM_BUG_CHAT_ID=-1001234567890
 TELEGRAM_ALERT_CHAT_ID=-1009876543210
 HEARTBEAT_PING_URL=</pre>
     <p>Последние четыре строки включают оповещения — что они означают и как их читать, описано в §09. Без <code>TELEGRAM_ALERT_CHAT_ID</code> сервер собран, запущен и нем: он будет замечать поломки фоновых проходов и не сможет о них сказать. <code>HEARTBEAT_PING_URL</code> оставить пустым — это рабочее состояние, внешний выключатель подключается отдельным решением.</p>
+    <p>Добровольная поддержка читателей необязательна. Чтобы включить её через ЮMoney или Boosty, добавьте обе ссылки и выберите активный сервис:</p>
+    <pre>NEXT_PUBLIC_SUPPORT_PROVIDER=yoomoney  <span class="c"># yoomoney или boosty</span>
+NEXT_PUBLIC_YOOMONEY_URL=https://yoomoney.ru/to/&lt;кошелёк-или-сбор&gt;
+NEXT_PUBLIC_BOOSTY_URL=https://boosty.to/&lt;страница&gt;</pre>
+    <p>Пустой или неизвестный <code>NEXT_PUBLIC_SUPPORT_PROVIDER</code>, неверная ссылка или неофициальный домен оставляют информационную страницу доступной, но отключают переход к оплате. Значения встраиваются при сборке frontend: после переключения сервиса выполните production-команду с <code>--build</code>.</p>
     <div class="note"><div class="label">Важно</div><p><code>.env</code> не коммитить и не отправлять в чат. Токен бота — пароль: всякий, кто его держит, пишет от имени бота. Он живёт только в <code>.env</code> — никогда значением в <code>docker-compose.yml</code> и никогда под именем с префиксом <code>NEXT_PUBLIC_</code>, которое отправило бы его в каждый браузер. То же относится к <code>HEARTBEAT_PING_URL</code>: кто его знает, тот может подавить ваш вызов. <code>NEXT_PUBLIC_API_URL</code> встраивается при сборке frontend: после смены домена нужна пересборка.</p></div>
   </section>
 

@@ -56,6 +56,16 @@ export function SiteFooter() {
           <small>© {new Date().getFullYear()} {SITE_NAME}</small>
         </div>
       </div>
+      <div className="site-footer__support-row">
+        <div className="site-footer__support-copy">
+          <span>{l("Читательская поддержка", "Reader support")}</span>
+          <p>{l("MangaLibre развивается благодаря поддержке читателей.", "MangaLibre grows with the support of its readers.")}</p>
+        </div>
+        <Link href="/support">
+          <span>{l("Поддержать проект", "Support the project")}</span>
+          <span aria-hidden="true">→</span>
+        </Link>
+      </div>
     </footer>
   );
 }
