@@ -47,6 +47,28 @@ async def get_balance(db: AsyncSession, user_id: int) -> WalletBalance | None:
     return await db.get(WalletBalance, user_id)
 
 
+async def list_operations(
+    db: AsyncSession, user_id: int, *, offset: int, limit: int
+) -> tuple[int, list[WalletOperation]]:
+    """Return one page of user-visible operations, never individual entries."""
+    total = await db.scalar(
+        select(func.count(WalletOperation.id)).where(
+            WalletOperation.user_id == user_id
+        )
+    )
+    operations = (
+        await db.scalars(
+            select(WalletOperation)
+            .options(selectinload(WalletOperation.entries))
+            .where(WalletOperation.user_id == user_id)
+            .order_by(WalletOperation.created_at.desc(), WalletOperation.id.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+    ).all()
+    return int(total or 0), list(operations)
+
+
 async def daily_earned(
     db: AsyncSession, user_id: int, reward_date
 ) -> int:

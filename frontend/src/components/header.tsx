@@ -19,6 +19,7 @@ const ADMIN_LINKS = [
   { href: "/admin/ambiguous", label: "Спорные тайтлы MWX" },
   { href: "/admin/moderation", label: "Карантин контента" },
   { href: "/admin/teams", label: "Команды переводчиков" },
+  { href: "/admin/wallet", label: "Операции Либр" },
 ];
 
 function libraAmount(value: number, locale: UiLocale) {

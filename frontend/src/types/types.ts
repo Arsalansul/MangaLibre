@@ -219,6 +219,16 @@ export interface WalletHistory {
   limit: number;
 }
 
+export interface AdminWallet {
+  user_id: number;
+  username: string;
+  balance: number;
+  earned: number;
+  purchased: number;
+  bonus: number;
+  history: WalletHistory;
+}
+
 export interface ReadingRewardResult {
   awarded: boolean;
   amount: number;

@@ -289,6 +289,11 @@ content-based версия: collaborative filtering и внешние реком
 | GET | `/api/wallet` | Баланс, категории и дневной предел |
 | GET | `/api/wallet/transactions` | История операций пользователя |
 | POST | `/api/wallet/reading-rewards/{logical_chapter_id}` | Идемпотентно зафиксировать завершение главы |
+| GET | `/api/admin/wallet/users/{user_id}` | Админский просмотр баланса и страницы операций |
+
+Администратор открывает `/admin/wallet`, находит пользователя по имени и
+просматривает журнал страницами по 20 операций. Экран и endpoint работают
+только на чтение и не позволяют менять баланс.
 
 ```bash
 docker compose exec redis redis-cli ping

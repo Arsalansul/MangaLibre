@@ -1,11 +1,13 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
 from app.api.wallet import wallet_summary, wallet_transactions
+from app.api.admin import inspect_user_wallet
 from app.core.config import get_settings
 from app.models.models import (
     Base,
@@ -218,6 +220,28 @@ async def test_history_paginates_operations_not_individual_entries(monkeypatch):
         assert history.items[0].bucket == "mixed"
         assert history.items[0].amount == -3
         assert len(history.items[0].entries) == 2
+
+        admin_view = await inspect_user_wallet(user.id, 0, 20, user, db)
+        assert admin_view.username == user.username
+        assert admin_view.history.total == 1
+        assert admin_view.history.items[0].amount == -3
+    finally:
+        await db.close()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_admin_wallet_returns_404_for_unknown_user():
+    engine, db = await _database()
+    try:
+        admin = User(
+            username="admin", email="admin@example.com", hashed_password="unused", is_admin=True
+        )
+        db.add(admin)
+        await db.commit()
+        with pytest.raises(HTTPException) as error:
+            await inspect_user_wallet(999_999, 0, 20, admin, db)
+        assert error.value.status_code == 404
     finally:
         await db.close()
         await engine.dispose()

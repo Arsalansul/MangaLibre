@@ -1,14 +1,12 @@
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.core.auth import get_current_user
 from app.core.config import get_settings
 from app.database.session import get_db
-from app.models.models import User, WalletEntry, WalletOperation
+from app.models.models import User
 from app.schemas.schemas import (
     ReadingRewardResponse,
     WalletBalanceResponse,
@@ -19,6 +17,7 @@ from app.services.wallet import (
     claim_reading_reward,
     daily_earned,
     get_balance,
+    list_operations,
     total_balance,
 )
 
@@ -53,21 +52,9 @@ async def wallet_transactions(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    total = await db.scalar(
-        select(func.count(WalletOperation.id)).where(
-            WalletOperation.user_id == current_user.id
-        )
+    total, operations = await list_operations(
+        db, current_user.id, offset=offset, limit=limit
     )
-    operations = (
-        await db.scalars(
-            select(WalletOperation)
-            .options(selectinload(WalletOperation.entries))
-            .where(WalletOperation.user_id == current_user.id)
-            .order_by(WalletOperation.created_at.desc(), WalletOperation.id.desc())
-            .offset(offset)
-            .limit(limit)
-        )
-    ).all()
     return WalletHistoryResponse(
         items=[
             WalletTransactionResponse(
@@ -87,7 +74,7 @@ async def wallet_transactions(
             )
             for operation in operations
         ],
-        total=int(total or 0),
+        total=total,
         offset=offset,
         limit=limit,
     )

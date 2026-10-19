@@ -55,7 +55,7 @@ import type {
   CollectionPage, CollectionSummary, CollectionDetail, CollectionVisibility, CollectionItem, ExternalCollectionImportSummary, MangaBuffBulkImportStatus,
   RecommendationPreferences, PersonalRecommendations,
   ModerationPage, ModerationTitle,
-  WalletBalance, WalletHistory, ReadingRewardResult,
+  AdminWallet, WalletBalance, WalletHistory, ReadingRewardResult,
 } from "@/types/types";
 
 // The browser asks the origin it already has open, which is the only answer
@@ -835,6 +835,17 @@ function multipart(onProgress?: (percent: number) => void) {
  */
 export async function searchUsers(query: string): Promise<AdminUser[]> {
   const { data } = await api.get<AdminUser[]>("/api/admin/users", { params: { q: query } });
+  return data;
+}
+
+export async function fetchAdminWallet(
+  userId: number,
+  offset = 0,
+  limit = 20,
+): Promise<AdminWallet> {
+  const { data } = await api.get<AdminWallet>(`/api/admin/wallet/users/${userId}`, {
+    params: { offset, limit },
+  });
   return data;
 }
 

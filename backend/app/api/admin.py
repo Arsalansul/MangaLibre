@@ -17,7 +17,15 @@ from app.models.models import (
     TitleRelation, User,
 )
 from app.core.team_auth import load_team
-from app.schemas.schemas import TeamCreateRequest, TeamMemberRequest, TeamPublic
+from app.schemas.schemas import (
+    AdminWalletResponse,
+    TeamCreateRequest,
+    TeamMemberRequest,
+    TeamPublic,
+    WalletHistoryResponse,
+    WalletTransactionResponse,
+)
+from app.services.wallet import get_balance, list_operations, total_balance
 from app.services.sync_service import SyncService
 from app.services.source_sweep import sweep_sources, sweepable_source_keys
 from app.services.chapter_providers import TitleSearchProvider, chapter_provider_registry
@@ -1202,6 +1210,60 @@ async def search_users(
         AdminUserSummary(id=user.id, username=user.username, is_admin=user.is_admin)
         for user in users
     ]
+
+
+@router.get("/wallet/users/{user_id}", response_model=AdminWalletResponse)
+async def inspect_user_wallet(
+    user_id: int,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Read-only support view of one user's balance and immutable ledger."""
+    user = await db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
+    balance = await get_balance(db, user_id)
+    total, operations = await list_operations(
+        db, user_id, offset=offset, limit=limit
+    )
+    history = WalletHistoryResponse(
+        items=[
+            WalletTransactionResponse(
+                id=operation.id,
+                kind=operation.kind,
+                bucket=(
+                    operation.entries[0].bucket
+                    if len(operation.entries) == 1
+                    else "mixed"
+                ),
+                amount=sum(entry.amount for entry in operation.entries),
+                entries=[
+                    {"bucket": entry.bucket, "amount": entry.amount}
+                    for entry in operation.entries
+                ],
+                balance_after=operation.balance_after,
+                reference_type=operation.reference_type,
+                reference_id=operation.reference_id,
+                details=operation.details or {},
+                created_at=operation.created_at,
+            )
+            for operation in operations
+        ],
+        total=total,
+        offset=offset,
+        limit=limit,
+    )
+    return AdminWalletResponse(
+        user_id=user.id,
+        username=user.username,
+        balance=total_balance(balance),
+        earned=balance.earned_balance if balance else 0,
+        purchased=balance.purchased_balance if balance else 0,
+        bonus=balance.bonus_balance if balance else 0,
+        history=history,
+    )
 
 
 @router.get("/teams/{slug}/members", response_model=list[AdminTeamMember])

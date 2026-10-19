@@ -355,6 +355,16 @@ class WalletHistoryResponse(BaseModel):
     limit: int
 
 
+class AdminWalletResponse(BaseModel):
+    user_id: int
+    username: str
+    balance: int
+    earned: int
+    purchased: int
+    bonus: int
+    history: WalletHistoryResponse
+
+
 class ReadingRewardResponse(BaseModel):
     awarded: bool
     amount: int
