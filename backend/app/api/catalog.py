@@ -834,9 +834,16 @@ async def get_title_chapters(
     # External providers never belong on the page-rendering path, including the
     # first visit when nothing is stored yet. The client polls source state and
     # refetches this list as soon as the background import changes its counts.
-    # Every source this title is mapped to, not just the default provider, and
-    # with no exclusion list: a reader asked for this title by opening it.
-    background_tasks.add_task(refresh_title_sources, [title_id])
+    # Every enabled source this title is mapped to, not just the default
+    # provider. The exclusion switch must cover this background task too: bots
+    # crawl title pages just like readers, and otherwise a temporarily broken
+    # source keeps consuming CPU and producing one issue per mapping even after
+    # an operator excluded it from scheduled synchronization.
+    background_tasks.add_task(
+        refresh_title_sources,
+        [title_id],
+        skip_keys=settings.BACKGROUND_SYNC_EXCLUDED_KEYS,
+    )
     return chapters
 
 

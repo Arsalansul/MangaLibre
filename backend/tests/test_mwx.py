@@ -1347,6 +1347,34 @@ def test_mangabuff_short_list_collects_dates_without_lazy_request(monkeypatch):
     post.assert_not_called()
 
 
+def test_mangabuff_reads_chapters_from_the_expanded_title_page(monkeypatch):
+    """The reader route no longer carries the title's complete chapter list."""
+    engine = MwxEngine("mangabuff", hosts=frozenset({"mangabuff.ru"}))
+    title_url = "https://mangabuff.ru/manga/work"
+    page = """
+      <title>Work</title>
+      <meta property="og:url" content="https://mangabuff.ru/manga/work">
+      <a href="https://mangabuff.ru/manga/work/1/2">Читать</a>
+      <div class="reader-chapters">
+        <a href="https://mangabuff.ru/manga/work/1/2">Том 1 Глава 2</a>
+        <a href="https://mangabuff.ru/manga/work/1/1">Том 1 Глава 1</a>
+      </div><div>Настройки</div>
+    """
+    fetch = MagicMock(return_value=(page, title_url))
+    monkeypatch.setattr(engine, "fetch", fetch)
+    try:
+        result = engine.manga(title_url)
+    finally:
+        engine.close()
+
+    assert [chapter["link"] for chapter in result["chapters"]] == [
+        "https://mangabuff.ru/manga/work/1/2",
+        "https://mangabuff.ru/manga/work/1/1",
+    ]
+    fetch.assert_called_once_with(title_url, engine.source.data["manga_complete"])
+    assert "chapters_from_page" in engine.source.data["manga_complete"]
+
+
 def test_secondary_page_variables_and_pagination(monkeypatch):
     from app.vendor.mwx.engine import Engine, Source
     from pathlib import Path

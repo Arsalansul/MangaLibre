@@ -6,6 +6,7 @@ import pytest
 import httpx
 from fastapi import BackgroundTasks
 
+from app.core.config import get_settings
 from app.services.sync_service import SyncService
 from app.services.chapter_providers import SourceChapter
 from app.services.chapter_providers.base import ChapterBatch, ProviderCapabilities
@@ -170,6 +171,9 @@ async def test_saved_chapters_are_served_without_waiting_for_the_provider():
     # included: they are synced per source, but by the same loop.
     assert [task.func for task in tasks.tasks] == [refresh_title_sources]
     assert tasks.tasks[0].args == ([7],)
+    assert tasks.tasks[0].kwargs == {
+        "skip_keys": get_settings().BACKGROUND_SYNC_EXCLUDED_KEYS,
+    }
 
 
 @pytest.mark.asyncio
@@ -187,6 +191,9 @@ async def test_an_empty_list_is_served_while_refresh_runs_in_background():
     assert result == []
     service_cls.return_value.sync_title_chapters.assert_not_awaited()
     assert [task.func for task in tasks.tasks] == [refresh_title_sources]
+    assert tasks.tasks[0].kwargs == {
+        "skip_keys": get_settings().BACKGROUND_SYNC_EXCLUDED_KEYS,
+    }
 
 
 @pytest.mark.asyncio

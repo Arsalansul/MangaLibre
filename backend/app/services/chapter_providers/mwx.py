@@ -736,8 +736,27 @@ class MwxEngine(Engine):
         return chapters
 
     def manga(self, url, *, include_chapters=True):
+        # MangaBuff used to expose the complete list only after following the
+        # title page's "Read" link, hence the legacy chapters_from_page recipe.
+        # The title response now contains the authoritative (and lazily
+        # expanded above) list, while the reader page contains only a handful
+        # of navigation links. Feeding that reader page to add_chapter makes
+        # every healthy title look empty. Restore the recipe after each call
+        # so repeated calls on one engine still see its original config.
+        manga_section = self.source.data.get("manga_complete")
+        chapter_page = None
+        if (
+            self.parser == "mangabuff"
+            and include_chapters
+            and isinstance(manga_section, dict)
+        ):
+            chapter_page = manga_section.pop("chapters_from_page", None)
         try:
-            result = super().manga(url, include_chapters=include_chapters)
+            try:
+                result = super().manga(url, include_chapters=include_chapters)
+            finally:
+                if chapter_page is not None:
+                    manga_section["chapters_from_page"] = chapter_page
             if self.parser == "mangabuff" and include_chapters:
                 for chapter in result.get("chapters", ()):
                     chapter["published_at"] = self._mangabuff_publication_dates.get(
