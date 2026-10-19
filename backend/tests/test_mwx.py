@@ -969,6 +969,44 @@ def test_mangabuff_authenticates_lazily_for_chapter_routes(monkeypatch):
     assert engine.client.post.call_args.kwargs["data"]["email"] == "reader@example.test"
 
 
+def test_mangabuff_accepts_login_redirect_for_an_authenticated_session(monkeypatch):
+    engine = MwxEngine("mangabuff", hosts=frozenset({"mangabuff.ru"}))
+    engine.client = MagicMock()
+    engine.client.get.return_value = httpx.Response(
+        302,
+        headers={"location": "https://mangabuff.ru"},
+        request=httpx.Request("GET", "https://mangabuff.ru/login"),
+    )
+    monkeypatch.setattr(
+        "app.services.chapter_providers.mwx.get_settings",
+        lambda: SimpleNamespace(MANGABUFF_LOGIN="reader@example.test", MANGABUFF_PASSWORD="secret"),
+    )
+
+    engine._authenticate_mangabuff()
+
+    engine.client.post.assert_not_called()
+    assert engine._mangabuff_authenticated is True
+
+
+def test_mangabuff_rejects_login_redirect_to_an_unexpected_destination(monkeypatch):
+    engine = MwxEngine("mangabuff", hosts=frozenset({"mangabuff.ru"}))
+    engine.client = MagicMock()
+    engine.client.get.return_value = httpx.Response(
+        302,
+        headers={"location": "https://example.test/login"},
+        request=httpx.Request("GET", "https://mangabuff.ru/login"),
+    )
+    monkeypatch.setattr(
+        "app.services.chapter_providers.mwx.get_settings",
+        lambda: SimpleNamespace(MANGABUFF_LOGIN="reader@example.test", MANGABUFF_PASSWORD="secret"),
+    )
+
+    with pytest.raises(httpx.HTTPStatusError):
+        engine._authenticate_mangabuff()
+
+    engine.client.post.assert_not_called()
+
+
 def test_yaoipoisk_reversed_chapter_identifier_is_recovered():
     provider = MwxChapterProvider({
         "parser": "yaoipoisk", "name": "YaoiPoisk", "language": "ru",

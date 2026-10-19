@@ -450,6 +450,20 @@ class MwxEngine(Engine):
     def _perform_mangabuff_login(self) -> None:
         settings = get_settings()
         login_page = self.client.get("https://mangabuff.ru/login")
+        if login_page.is_redirect:
+            destination = urlsplit(urljoin(str(login_page.url), login_page.headers.get("location", "")))
+            if (
+                destination.scheme == "https"
+                and destination.hostname == "mangabuff.ru"
+                and destination.path.rstrip("/") == ""
+            ):
+                # MangaBuff redirects an already authenticated reader away
+                # from the login form.  A shared source session can reach
+                # this branch while renewing after a stale page response;
+                # treating it as an HTTP failure takes the whole provider
+                # offline even though the cookie is still accepted.
+                logger.info("MangaBuff session is already authenticated")
+                return
         login_page.raise_for_status()
         token = re.search(
             r'<meta name="csrf-token" content="([^"]+)"',
