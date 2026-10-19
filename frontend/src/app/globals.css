@@ -161,6 +161,38 @@
     position: relative;
   }
 
+  .header-avatar {
+    position: relative;
+    display: grid;
+    width: 1.75rem;
+    height: 1.75rem;
+    flex: none;
+    place-items: center;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    background: var(--paper);
+    color: var(--paper-ink);
+    font-family: "Amethysta", "Iowan Old Style", Georgia, serif;
+    font-size: 0.75rem;
+    line-height: 1;
+  }
+
+  .header-avatar img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  @media (min-width: 640px) {
+    .header-avatar {
+      width: 1.5rem;
+      height: 1.5rem;
+    }
+  }
+
   .friend-request-count {
     display: inline-grid;
     min-width: 1.1rem;

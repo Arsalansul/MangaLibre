@@ -246,8 +246,28 @@ export function Header() {
                 <Gem className="h-4 w-4" />
                 <span className="tabular-nums">{wallet.data ? libraAmount(wallet.data.balance, locale) : wallet.isLoading ? "…" : "Либры"}</span>
               </Link>
-              <Link href="/profile" className="header-action">
-                <User className="w-4 h-4" />
+              <Link
+                href="/profile"
+                className="header-action"
+                aria-label={user
+                  ? localize(locale, `Профиль пользователя ${user.username}`, `${user.username}'s profile`)
+                  : t("profile")}
+              >
+                {user ? (
+                  <span className="header-avatar" aria-hidden="true">
+                    {user.username.slice(0, 1).toUpperCase()}
+                    {user.avatar && (
+                      <img
+                        key={user.avatar}
+                        src={user.avatar}
+                        alt=""
+                        onError={(event) => { event.currentTarget.style.display = "none"; }}
+                      />
+                    )}
+                  </span>
+                ) : (
+                  <User className="w-4 h-4" />
+                )}
                 <span className="hidden sm:inline">{user?.username ?? t("profile")}</span>
               </Link>
               <Link href="/friends" className="header-action hidden sm:flex" aria-label={friendsLabel}>
