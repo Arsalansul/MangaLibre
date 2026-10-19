@@ -107,6 +107,14 @@ def test_mangarawclub_prologue_zero_comes_from_the_slug():
     assert chapter == ("0", None)
 
 
+def test_unicomics_keeps_negative_issue_number():
+    chapter = chapter_number({
+        "title": "X-Man #-1",
+        "link": "https://unicomics.ru/comics/online/x-man-1995-marvel-000-1",
+    }, parser="unicomics")
+    assert chapter == ("-1", None)
+
+
 def test_mangarawclub_ignores_coming_soon_placeholder():
     provider = MwxChapterProvider({
         "parser": "mangarawclub", "name": "Manga Geko", "language": "en",
@@ -1234,6 +1242,48 @@ def test_mangabuff_lazy_chapters_are_joined_before_recipe_parsing(monkeypatch):
         "https://mangabuff.ru/manga/work/1/1": "05.09.2026",
     }
     response.raise_for_status.assert_called_once_with()
+
+
+def test_mangabuff_lazy_chapters_refresh_stale_csrf_once(monkeypatch):
+    engine = MwxEngine("mangabuff", hosts=frozenset({"mangabuff.ru"}))
+    stale_page = """
+      <meta name="csrf-token" content="stale-token">
+      <div class="manga" data-id="61"></div>
+      <div class="load-chapters-trigger"></div>
+      <div class="chapters__list"></div>
+      <div class="col l3 l12">
+    """
+    fresh_page = stale_page.replace("stale-token", "fresh-token")
+    rejected = MagicMock(status_code=419)
+    accepted = MagicMock(status_code=200)
+    accepted.json.return_value = {"content": r"""
+      <a href=\"https://mangabuff.ru/manga/work/1/1\" class=\"chapters__item\"
+         data-chapter-date=\"05.09.2026\"><div class=\"chapters__add-date\">05.09.2026</div></a>
+    """}
+    post = MagicMock(side_effect=[rejected, accepted])
+    renew = MagicMock()
+    refresh = MagicMock(return_value=(
+        fresh_page, "https://mangabuff.ru/manga/work",
+    ))
+    monkeypatch.setattr(engine.client, "post", post)
+    monkeypatch.setattr(engine, "_authenticate_mangabuff", renew)
+    monkeypatch.setattr(engine, "_fetch_once", refresh)
+    try:
+        expanded = engine._expand_mangabuff_chapters(
+            stale_page, "https://mangabuff.ru/manga/work",
+        )
+    finally:
+        engine.close()
+
+    assert "https://mangabuff.ru/manga/work/1/1" in expanded
+    renew.assert_called_once_with(renew=True)
+    refresh.assert_called_once_with(
+        "https://mangabuff.ru/manga/work", "manga_complete",
+    )
+    assert post.call_count == 2
+    assert post.call_args_list[0].kwargs["headers"]["X-CSRF-TOKEN"] == "stale-token"
+    assert post.call_args_list[1].kwargs["headers"]["X-CSRF-TOKEN"] == "fresh-token"
+    accepted.raise_for_status.assert_called_once_with()
 
 
 def test_mangabuff_short_list_collects_dates_without_lazy_request(monkeypatch):

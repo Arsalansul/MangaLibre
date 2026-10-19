@@ -341,6 +341,14 @@ def chapter_number(item: dict, *, single: bool = False, parser: str | None = Non
     # A/B/... as decimal supplements so the catalogue keeps them distinct and
     # orders them immediately after the base issue.
     if parser == "unicomics":
+        negative_issue = re.search(
+            r"#\s*(-[0-9]+(?:[.,][0-9]+)?)\b", label, re.I,
+        )
+        if negative_issue:
+            return format(
+                Decimal(negative_issue.group(1).replace(",", ".")).normalize(),
+                "f",
+            ), None
         lettered_issue = re.search(
             r"#\s*([0-9]+)\s*([a-z])\b", label, re.I,
         ) or re.search(r"-([0-9]+)([a-z])/?$", path, re.I)
@@ -492,7 +500,9 @@ class MwxEngine(Engine):
         self._keep_page(text, final)
         return text, final
 
-    def _expand_mangabuff_chapters(self, text: str, final_url: str) -> str:
+    def _expand_mangabuff_chapters(
+        self, text: str, final_url: str, *, retry_stale_csrf: bool = True,
+    ) -> str:
         """Join MangaBuff's initial chapter page with its lazy-loaded remainder."""
         if (
             self.parser != "mangabuff"
@@ -520,6 +530,20 @@ class MwxEngine(Engine):
                     "Referer": final_url,
                 },
             )
+            if response.status_code == 419 and retry_stale_csrf:
+                # Laravel binds the page token to its session. A long-lived
+                # MangaBuff identity can remain accepted for ordinary GETs
+                # while the lazy-list token has expired, making the first
+                # POST fail with 419. Renew at most once, then re-fetch the
+                # title so the retry uses a token and cookie from the same
+                # session instead of parking an otherwise healthy mapping.
+                self._authenticate_mangabuff(renew=True)
+                refreshed, refreshed_url = self._fetch_once(
+                    final_url, "manga_complete",
+                )
+                return self._expand_mangabuff_chapters(
+                    refreshed, refreshed_url, retry_stale_csrf=False,
+                )
             response.raise_for_status()
             try:
                 remainder = response.json().get("content", "")
