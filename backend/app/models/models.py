@@ -1,4 +1,4 @@
-from sqlalchemy import CheckConstraint, Column, Index, Integer, String, Float, DateTime, JSON, Text, Boolean, ForeignKey, UniqueConstraint, func, text as sql_text
+from sqlalchemy import CheckConstraint, Column, Date, Index, Integer, String, Float, DateTime, JSON, Text, Boolean, ForeignKey, UniqueConstraint, func, text as sql_text
 from sqlalchemy.orm import DeclarativeBase, deferred, relationship
 
 
@@ -711,6 +711,110 @@ class UserReadProgress(Base):
 
     user = relationship("User", back_populates="read_progress")
     logical_chapter = relationship("LogicalChapter", back_populates="read_progress")
+
+
+class WalletBalance(Base):
+    """Fast projection of the append-only wallet ledger.
+
+    Buckets are separate from day one so a later paid balance can be refunded
+    without pretending earned rewards were money. PostgreSQL remains the source
+    of truth; Redis must never own any part of this state.
+    """
+
+    __tablename__ = "wallet_balances"
+    __table_args__ = (
+        CheckConstraint("earned_balance >= 0", name="ck_wallet_earned_nonnegative"),
+        CheckConstraint("purchased_balance >= 0", name="ck_wallet_purchased_nonnegative"),
+        CheckConstraint("bonus_balance >= 0", name="ck_wallet_bonus_nonnegative"),
+    )
+
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    earned_balance = Column(Integer, nullable=False, default=0, server_default="0")
+    purchased_balance = Column(Integer, nullable=False, default=0, server_default="0")
+    bonus_balance = Column(Integer, nullable=False, default=0, server_default="0")
+    updated_at = Column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class WalletOperation(Base):
+    """One user-visible wallet event; entries below are its bucket postings."""
+
+    __tablename__ = "wallet_operations"
+    __table_args__ = (
+        CheckConstraint("balance_after >= 0", name="ck_wallet_operation_balance_nonnegative"),
+        CheckConstraint(
+            "kind IN ('reading_reward', 'payment', 'purchase', 'refund', 'bonus', 'adjustment')",
+            name="ck_wallet_operation_kind",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind = Column(String(32), nullable=False)
+    idempotency_key = Column(String(96), nullable=False, unique=True)
+    reference_type = Column(String(32), nullable=False)
+    reference_id = Column(String(96), nullable=False)
+    details = Column(JSON, nullable=False, default=dict, server_default="{}")
+    balance_after = Column(Integer, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)
+
+    entries = relationship(
+        "WalletEntry", back_populates="operation", cascade="all, delete-orphan"
+    )
+
+
+class WalletEntry(Base):
+    """A signed posting to one wallet bucket."""
+
+    __tablename__ = "wallet_entries"
+    __table_args__ = (
+        CheckConstraint("amount <> 0", name="ck_wallet_entry_nonzero"),
+        CheckConstraint(
+            "bucket IN ('earned', 'purchased', 'bonus')", name="ck_wallet_entry_bucket"
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    operation_id = Column(
+        Integer, ForeignKey("wallet_operations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    bucket = Column(String(16), nullable=False)
+    amount = Column(Integer, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    operation = relationship("WalletOperation", back_populates="entries")
+
+
+class ReadingRewardClaim(Base):
+    """Permanent outcome of the first completion of one logical chapter.
+
+    A zero-amount claim means the reader completed the chapter after reaching
+    the daily cap. Keeping that row prevents saving the completion until a
+    later day and makes the cap a limit on reading rewards, not on API timing.
+    """
+
+    __tablename__ = "reading_reward_claims"
+    __table_args__ = (
+        UniqueConstraint("user_id", "logical_chapter_id", name="uq_reading_reward_claim"),
+        CheckConstraint("amount >= 0", name="ck_reading_reward_amount_nonnegative"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    logical_chapter_id = Column(
+        Integer,
+        ForeignKey("logical_chapters.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    operation_id = Column(
+        Integer, ForeignKey("wallet_operations.id", ondelete="RESTRICT"), nullable=True, unique=True
+    )
+    reward_program_version = Column(Integer, nullable=False, default=1, server_default="1")
+    reward_date = Column(Date, nullable=False, index=True)
+    amount = Column(Integer, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
 class Comment(Base):

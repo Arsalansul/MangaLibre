@@ -668,6 +668,26 @@ async def create_tables():
             FROM _logical_chapter_merge AS merge
             WHERE chapter.logical_chapter_id = merge.loser_id
         """))
+        # Wallet operations are immutable, but reward claims follow the
+        # canonical logical chapter so a compatibility merge cannot make the
+        # same completion earnable again. When both sides have a claim, keep
+        # the keeper row and retain both historical ledger operations.
+        await conn.execute(text("""
+            DELETE FROM reading_reward_claims AS loser_claim
+            USING _logical_chapter_merge AS merge
+            WHERE loser_claim.logical_chapter_id = merge.loser_id
+              AND EXISTS (
+                  SELECT 1 FROM reading_reward_claims AS keeper_claim
+                  WHERE keeper_claim.logical_chapter_id = merge.keeper_id
+                    AND keeper_claim.user_id = loser_claim.user_id
+              )
+        """))
+        await conn.execute(text("""
+            UPDATE reading_reward_claims AS claim
+            SET logical_chapter_id = merge.keeper_id
+            FROM _logical_chapter_merge AS merge
+            WHERE claim.logical_chapter_id = merge.loser_id
+        """))
         await conn.execute(text("""
             DELETE FROM logical_chapters
             WHERE id IN (SELECT loser_id FROM _logical_chapter_merge)

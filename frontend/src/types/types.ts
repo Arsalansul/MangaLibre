@@ -185,6 +185,49 @@ export interface User {
   teams: TeamMembership[];
 }
 
+export interface WalletBalance {
+  balance: number;
+  earned: number;
+  purchased: number;
+  bonus: number;
+  daily_earned: number;
+  daily_limit: number;
+  rewards_enabled: boolean;
+}
+
+export interface WalletTransaction {
+  id: number;
+  kind: "reading_reward" | "payment" | "purchase" | "refund" | "bonus" | "adjustment";
+  bucket: "earned" | "purchased" | "bonus" | "mixed";
+  amount: number;
+  entries: Array<{ bucket: "earned" | "purchased" | "bonus"; amount: number }>;
+  balance_after: number;
+  reference_type: string;
+  reference_id: string;
+  details: {
+    title_id?: number;
+    title?: string;
+    chapter_number?: string;
+  };
+  created_at: string;
+}
+
+export interface WalletHistory {
+  items: WalletTransaction[];
+  total: number;
+  offset: number;
+  limit: number;
+}
+
+export interface ReadingRewardResult {
+  awarded: boolean;
+  amount: number;
+  balance: number;
+  daily_earned: number;
+  daily_remaining: number;
+  reason: "awarded" | "already_claimed" | "daily_limit" | "disabled" | "ineligible";
+}
+
 export interface RecommendationPreferences {
   genre_ids: number[];
   onboarding_pending: boolean;

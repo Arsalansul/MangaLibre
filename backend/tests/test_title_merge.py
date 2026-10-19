@@ -6,6 +6,8 @@ reader anything: the chapter they were part way through, the rating they gave,
 the mapping that tells a site where to fetch from all survive, and where both
 rows had their own version of the same thing exactly one of them remains.
 """
+from datetime import date
+
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -14,7 +16,8 @@ from sqlalchemy.pool import StaticPool
 from app.models.models import (
     Author, Base, Comment, Genre, LogicalChapter, MwxCatalogCandidate, Review,
     SourceRelease, SourceTitleMapping, Title, TitleAuthor, TitleGenre, TitleRelation,
-    User, UserFavorite, UserLibrary, UserRating, UserReadProgress,
+    ReadingRewardClaim, User, UserFavorite, UserLibrary, UserRating, UserReadProgress,
+    WalletEntry, WalletOperation,
 )
 from app.services.title_merge import merge_titles
 
@@ -86,6 +89,31 @@ async def test_the_same_chapter_on_both_rows_becomes_one_chapter():
         UserReadProgress(user_id=other.id, logical_chapter_id=theirs.id),
         Comment(logical_chapter_id=theirs.id, user_id=reader.id, text="caught up"),
     ])
+    await db.flush()
+    first_reward = WalletOperation(
+        user_id=reader.id, kind="reading_reward", idempotency_key="merge-ours",
+        reference_type="logical_chapter", reference_id=str(ours.id), details={},
+        balance_after=2,
+    )
+    first_reward.entries.append(WalletEntry(bucket="earned", amount=2))
+    second_reward = WalletOperation(
+        user_id=reader.id, kind="reading_reward", idempotency_key="merge-theirs",
+        reference_type="logical_chapter", reference_id=str(theirs.id), details={},
+        balance_after=4,
+    )
+    second_reward.entries.append(WalletEntry(bucket="earned", amount=2))
+    db.add_all([first_reward, second_reward])
+    await db.flush()
+    db.add_all([
+        ReadingRewardClaim(
+            user_id=reader.id, logical_chapter_id=ours.id, operation_id=first_reward.id,
+            reward_date=date(2026, 10, 19), amount=2,
+        ),
+        ReadingRewardClaim(
+            user_id=reader.id, logical_chapter_id=theirs.id, operation_id=second_reward.id,
+            reward_date=date(2026, 10, 19), amount=2,
+        ),
+    ])
     await db.commit()
 
     report = await merge_titles(db, keep.id, drop.id)
@@ -102,6 +130,12 @@ async def test_the_same_chapter_on_both_rows_becomes_one_chapter():
     assert sorted(row.user_id for row in progress) == sorted([reader.id, other.id])
     assert all(row.logical_chapter_id == ours.id for row in progress)
     assert (await db.scalar(select(Comment.logical_chapter_id))) == ours.id
+    claims = (await db.execute(select(ReadingRewardClaim))).scalars().all()
+    assert [(claim.user_id, claim.logical_chapter_id) for claim in claims] == [
+        (reader.id, ours.id)
+    ]
+    # Ledger history is append-only even when catalogue identity is folded.
+    assert await db.scalar(select(func.count(WalletOperation.id))) == 2
 
 
 @pytest.mark.asyncio

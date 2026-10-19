@@ -325,6 +325,45 @@ class UserResponse(UserBase):
         from_attributes = True
 
 
+class WalletBalanceResponse(BaseModel):
+    balance: int
+    earned: int
+    purchased: int
+    bonus: int
+    daily_earned: int
+    daily_limit: int
+    rewards_enabled: bool
+
+
+class WalletTransactionResponse(BaseModel):
+    id: int
+    kind: str
+    bucket: str
+    amount: int
+    entries: List[dict]
+    balance_after: int
+    reference_type: str
+    reference_id: str
+    details: dict
+    created_at: datetime
+
+
+class WalletHistoryResponse(BaseModel):
+    items: List[WalletTransactionResponse]
+    total: int
+    offset: int
+    limit: int
+
+
+class ReadingRewardResponse(BaseModel):
+    awarded: bool
+    amount: int
+    balance: int
+    daily_earned: int
+    daily_remaining: int
+    reason: Literal["awarded", "already_claimed", "daily_limit", "disabled", "ineligible"]
+
+
 class RecommendationPreferenceUpdate(BaseModel):
     genre_ids: List[int] = Field(default_factory=list, max_length=12)
     completed: bool = True

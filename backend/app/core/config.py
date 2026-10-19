@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import model_validator
 from pydantic_settings import BaseSettings
 from functools import lru_cache
@@ -78,6 +80,16 @@ class Settings(BaseSettings):
     # truth, while the profile version in the key makes mutations miss stale
     # values immediately without a Redis key scan.
     RECOMMENDATIONS_CACHE_TTL: int = 1800  # 30 minutes
+    # Libra starts as a reading reward only. Production keeps issuance off
+    # until the operator explicitly enables it; balances and history remain
+    # readable while issuance is disabled.
+    LIBRA_REWARDS_ENABLED: bool = False
+    LIBRA_READING_REWARD_AMOUNT: int = 2
+    LIBRA_DAILY_REWARD_LIMIT: int = 20
+    LIBRA_REWARD_PROGRAM_VERSION: int = 1
+    # Required when issuance is enabled. Existing read-progress rows before
+    # this instant form the rollout baseline and can never be rewarded later.
+    LIBRA_REWARDS_STARTED_AT: str = ""
     CHAPTER_PROVIDER: str = "mangadex"
     MANGAPDF_API_URL: str = "https://api.mangapdf.org"
     MANGAPDF_TIMEOUT_SECONDS: float = 20.0
@@ -410,6 +422,36 @@ class Settings(BaseSettings):
                 "waiting on it and must not be able to crowd out a reader who has."
             )
         return self
+
+    @model_validator(mode="after")
+    def _validate_libra_rewards(self) -> "Settings":
+        if self.LIBRA_READING_REWARD_AMOUNT <= 0:
+            raise ValueError("LIBRA_READING_REWARD_AMOUNT must be positive")
+        if self.LIBRA_DAILY_REWARD_LIMIT < self.LIBRA_READING_REWARD_AMOUNT:
+            raise ValueError(
+                "LIBRA_DAILY_REWARD_LIMIT must be at least one reading reward"
+            )
+        if self.LIBRA_REWARD_PROGRAM_VERSION <= 0:
+            raise ValueError("LIBRA_REWARD_PROGRAM_VERSION must be positive")
+        if self.LIBRA_REWARDS_ENABLED and not self.LIBRA_REWARDS_STARTED_AT.strip():
+            raise ValueError(
+                "LIBRA_REWARDS_STARTED_AT is required when Libra rewards are enabled"
+            )
+        if self.LIBRA_REWARDS_STARTED_AT.strip():
+            try:
+                start = datetime.fromisoformat(
+                    self.LIBRA_REWARDS_STARTED_AT.strip().replace("Z", "+00:00")
+                )
+            except ValueError as exc:
+                raise ValueError("LIBRA_REWARDS_STARTED_AT must be an ISO-8601 instant") from exc
+            if start.tzinfo is None:
+                raise ValueError("LIBRA_REWARDS_STARTED_AT must include a timezone")
+        return self
+
+    @property
+    def libra_rewards_started_at(self) -> datetime | None:
+        value = self.LIBRA_REWARDS_STARTED_AT.strip()
+        return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
 
     @model_validator(mode="after")
     def _thread_pool_outsizes_the_image_ceiling(self) -> "Settings":

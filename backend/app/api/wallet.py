@@ -1,0 +1,111 @@
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.auth import get_current_user
+from app.core.config import get_settings
+from app.database.session import get_db
+from app.models.models import User, WalletEntry, WalletOperation
+from app.schemas.schemas import (
+    ReadingRewardResponse,
+    WalletBalanceResponse,
+    WalletHistoryResponse,
+    WalletTransactionResponse,
+)
+from app.services.wallet import (
+    claim_reading_reward,
+    daily_earned,
+    get_balance,
+    total_balance,
+)
+
+router = APIRouter()
+
+
+@router.get("", response_model=WalletBalanceResponse)
+async def wallet_summary(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    settings = get_settings()
+    balance = await get_balance(db, current_user.id)
+    earned_today = await daily_earned(
+        db, current_user.id, datetime.now(timezone.utc).date()
+    )
+    return WalletBalanceResponse(
+        balance=total_balance(balance),
+        earned=balance.earned_balance if balance else 0,
+        purchased=balance.purchased_balance if balance else 0,
+        bonus=balance.bonus_balance if balance else 0,
+        daily_earned=earned_today,
+        daily_limit=settings.LIBRA_DAILY_REWARD_LIMIT,
+        rewards_enabled=settings.LIBRA_REWARDS_ENABLED,
+    )
+
+
+@router.get("/transactions", response_model=WalletHistoryResponse)
+async def wallet_transactions(
+    offset: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    total = await db.scalar(
+        select(func.count(WalletOperation.id)).where(
+            WalletOperation.user_id == current_user.id
+        )
+    )
+    operations = (
+        await db.scalars(
+            select(WalletOperation)
+            .options(selectinload(WalletOperation.entries))
+            .where(WalletOperation.user_id == current_user.id)
+            .order_by(WalletOperation.created_at.desc(), WalletOperation.id.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+    ).all()
+    return WalletHistoryResponse(
+        items=[
+            WalletTransactionResponse(
+                id=operation.id,
+                kind=operation.kind,
+                bucket=operation.entries[0].bucket if len(operation.entries) == 1 else "mixed",
+                amount=sum(entry.amount for entry in operation.entries),
+                entries=[
+                    {"bucket": entry.bucket, "amount": entry.amount}
+                    for entry in operation.entries
+                ],
+                balance_after=operation.balance_after,
+                reference_type=operation.reference_type,
+                reference_id=operation.reference_id,
+                details=operation.details or {},
+                created_at=operation.created_at,
+            )
+            for operation in operations
+        ],
+        total=int(total or 0),
+        offset=offset,
+        limit=limit,
+    )
+
+
+@router.post(
+    "/reading-rewards/{logical_chapter_id}", response_model=ReadingRewardResponse
+)
+async def complete_chapter_for_reward(
+    logical_chapter_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        result = await claim_reading_reward(
+            db, user_id=current_user.id, logical_chapter_id=logical_chapter_id
+        )
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Глава не найдена")
+    await db.commit()
+    return ReadingRewardResponse(**result.__dict__)

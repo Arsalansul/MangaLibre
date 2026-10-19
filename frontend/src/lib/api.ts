@@ -55,6 +55,7 @@ import type {
   CollectionPage, CollectionSummary, CollectionDetail, CollectionVisibility, CollectionItem, ExternalCollectionImportSummary, MangaBuffBulkImportStatus,
   RecommendationPreferences, PersonalRecommendations,
   ModerationPage, ModerationTitle,
+  WalletBalance, WalletHistory, ReadingRewardResult,
 } from "@/types/types";
 
 // The browser asks the origin it already has open, which is the only answer
@@ -647,6 +648,25 @@ export async function markChapterRead(logicalChapterId: number, language?: strin
   await api.post(`/api/library/progress/${logicalChapterId}`, null, {
     params: language ? { language } : undefined,
   });
+}
+
+export async function fetchWallet() {
+  const { data } = await api.get<WalletBalance>("/api/wallet");
+  return data;
+}
+
+export async function fetchWalletTransactions(offset = 0, limit = 20) {
+  const { data } = await api.get<WalletHistory>("/api/wallet/transactions", {
+    params: { offset, limit },
+  });
+  return data;
+}
+
+export async function claimReadingReward(logicalChapterId: number) {
+  const { data } = await api.post<ReadingRewardResult>(
+    `/api/wallet/reading-rewards/${logicalChapterId}`,
+  );
+  return data;
 }
 
 export async function addToLibrary(payload: {

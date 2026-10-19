@@ -79,6 +79,13 @@ services:
       MANGABUFF_LOGIN: ${MANGABUFF_LOGIN:-}
       MANGABUFF_PASSWORD: ${MANGABUFF_PASSWORD:-}
       BACKGROUND_SYNC_EXCLUDED_KEYS: '${BACKGROUND_SYNC_EXCLUDED_KEYS:-["nyora-weebcentral"]}'
+      # Reading rewards are opt-in so deploying the code cannot silently start
+      # issuing Libra before the product switch is approved.
+      LIBRA_REWARDS_ENABLED: ${LIBRA_REWARDS_ENABLED:-false}
+      LIBRA_READING_REWARD_AMOUNT: ${LIBRA_READING_REWARD_AMOUNT:-2}
+      LIBRA_DAILY_REWARD_LIMIT: ${LIBRA_DAILY_REWARD_LIMIT:-20}
+      LIBRA_REWARD_PROGRAM_VERSION: ${LIBRA_REWARD_PROGRAM_VERSION:-1}
+      LIBRA_REWARDS_STARTED_AT: ${LIBRA_REWARDS_STARTED_AT:-}
       # Where the browser fetches Nyora page images from, and -- through
       # Settings.site_origin -- the origin under every other absolute URL this
       # API hands out, covers included. A path rather than an origin leaves all

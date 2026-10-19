@@ -5,9 +5,9 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
 import { useQuery } from "react-query";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { Menu, Search, User, BookOpen, LogOut, Database, Users, UserRoundCheck } from "lucide-react";
+import { Menu, Search, User, BookOpen, LogOut, Database, Users, UserRoundCheck, Gem } from "lucide-react";
 import { useAuth } from "@/lib/auth";
-import { fetchFriendSummary } from "@/lib/api";
+import { fetchFriendSummary, fetchWallet } from "@/lib/api";
 import { SearchAutocomplete } from "@/components/search-autocomplete";
 import { localize, UI_LOCALE_LABELS, useTranslations, useUiLocale, type UiLocale } from "@/stores/ui-locale";
 
@@ -20,6 +20,14 @@ const ADMIN_LINKS = [
   { href: "/admin/moderation", label: "Карантин контента" },
   { href: "/admin/teams", label: "Команды переводчиков" },
 ];
+
+function libraAmount(value: number, locale: UiLocale) {
+  if (locale === "en") return `${value} Libra`;
+  const mod100 = value % 100;
+  const mod10 = value % 10;
+  const noun = mod100 >= 11 && mod100 <= 14 ? "либр" : mod10 === 1 ? "либра" : mod10 >= 2 && mod10 <= 4 ? "либры" : "либр";
+  return `${value} ${noun}`;
+}
 
 export function Header() {
   const router = useRouter();
@@ -44,6 +52,11 @@ export function Header() {
     refetchIntervalInBackground: false,
   });
   const incomingRequests = friendSummary.data?.incoming_count ?? 0;
+  const wallet = useQuery(["libra-wallet"], fetchWallet, {
+    enabled: isAuthenticated,
+    retry: false,
+    staleTime: 30_000,
+  });
   const requestCount = incomingRequests > 9 ? "9+" : String(incomingRequests);
   const friendsLabel = incomingRequests
     ? localize(locale, `Друзья, входящих заявок: ${incomingRequests}`, `Friends, incoming requests: ${incomingRequests}`)
@@ -220,6 +233,18 @@ export function Header() {
                   </DropdownMenu.Portal>
                 </DropdownMenu.Root>
               )}
+              <Link
+                href="/profile/libra"
+                className="header-action hidden lg:flex"
+                aria-label={localize(
+                  locale,
+                  wallet.data ? `Баланс: ${libraAmount(wallet.data.balance, locale)}. Открыть историю` : "Либры. Открыть историю",
+                  wallet.data ? `Balance: ${wallet.data.balance} Libra. Open activity` : "Libra. Open activity",
+                )}
+              >
+                <Gem className="h-4 w-4" />
+                <span className="tabular-nums">{wallet.data ? libraAmount(wallet.data.balance, locale) : wallet.isLoading ? "…" : "Либры"}</span>
+              </Link>
               <Link href="/profile" className="header-action">
                 <User className="w-4 h-4" />
                 <span className="hidden sm:inline">{user?.username ?? t("profile")}</span>
@@ -287,6 +312,7 @@ export function Header() {
             <Link href="/catalog" onClick={() => setMobileOpen(false)}>{t("catalog")}</Link>
             <Link href="/library" onClick={() => setMobileOpen(false)}><BookOpen className="h-4 w-4" />{t("library")}</Link>
             <Link href="/collections" onClick={() => setMobileOpen(false)}>{localize(locale, "Коллекции", "Collections")}</Link>
+            {isAuthenticated && <Link className="min-h-11" href="/profile/libra" onClick={() => setMobileOpen(false)}><Gem className="h-4 w-4" />{localize(locale, "Либры", "Libra")}<span className="ml-auto tabular-nums">{wallet.data ? libraAmount(wallet.data.balance, locale) : "—"}</span></Link>}
             {isAuthenticated && <Link href="/friends" onClick={() => setMobileOpen(false)} aria-label={friendsLabel}><UserRoundCheck className="h-4 w-4" />{localize(locale, "Друзья", "Friends")}{incomingRequests > 0 && <span className="friend-request-count" aria-hidden="true">{requestCount}</span>}</Link>}
             {/* Below sm the action cluster is already four icons wide, so the
                 team entry lives here instead — flat rows, since a nested menu

@@ -8,7 +8,7 @@ import { ArrowLeft, ArrowRight, BookOpen, Bug, Check, ChevronLeft, ChevronRight,
 import { getLocalizedTitle, useTitleDisplayLanguage } from "@/lib/title-language";
 import { useUiLocale, type UiLocale } from "@/stores/ui-locale";
 import { useReaderPageView, type PageView } from "@/stores/page-view";
-import { fetchChapterCommentCount, fetchReadProgress, markChapterRead } from "@/lib/api";
+import { claimReadingReward, fetchChapterCommentCount, fetchReadProgress, markChapterRead } from "@/lib/api";
 import { useBugReportConfig } from "@/lib/use-bug-report-config";
 import { AddToLibraryButton } from "@/components/add-to-library-button";
 import { BugReportDialog } from "@/components/bug-report-dialog";
@@ -53,6 +53,7 @@ const readerMessages = {
     backToPages: "Вернуться к страницам",
     loadingChapter: "Загружаем следующую главу",
     reportProblem: "Сообщить о проблеме", reportProblemAria: "Сообщить о проблеме с этой главой",
+    rewardEarned: "+{amount} Либры за завершённую главу", rewardBalance: "Баланс: {balance}", dismissReward: "Закрыть уведомление",
   },
   en: {
     titleFallback: "Title", chapter: "Chapter", unavailableChapter: "Chapter unavailable", skipToPages: "Skip to chapter pages",
@@ -81,6 +82,7 @@ const readerMessages = {
     backToPages: "Back to the pages",
     loadingChapter: "Loading the next chapter",
     reportProblem: "Report a problem", reportProblemAria: "Report a problem with this chapter",
+    rewardEarned: "+{amount} Libra for completing the chapter", rewardBalance: "Balance: {balance}", dismissReward: "Dismiss notification",
   },
 } as const;
 
@@ -186,6 +188,8 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   const [page, setPage] = useState(1);
   const pageRefs = useRef<(HTMLElement | null)[]>([]);
   const [signedIn, setSignedIn] = useState(false);
+  const [rewardNotice, setRewardNotice] = useState<{ amount: number; balance: number } | null>(null);
+  const rewardAttempts = useRef(new Set<number>());
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
   // The panel has two jobs and shows one at a time. It always opens on the
@@ -644,6 +648,35 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     if (window.location.hash === target) return;
     window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${target}`);
   }, [mobileComments, page, pages.length]);
+
+  // Opening a chapter still records continuation progress immediately. Libra
+  // uses a separate completion signal: only the reader reaching the actual end
+  // of a non-empty chapter attempts a reward, and the server remains the final
+  // idempotency boundary across tabs, translations and repeat readings.
+  useEffect(() => {
+    const logicalId = currentChapter?.logical_chapter_id;
+    if (!signedIn || !logicalId || !pages.length || progress < 100) return;
+    if (rewardAttempts.current.has(logicalId)) return;
+    rewardAttempts.current.add(logicalId);
+    claimReadingReward(logicalId)
+      .then((result) => {
+        if (!result.awarded) return;
+        setRewardNotice({ amount: result.amount, balance: result.balance });
+        void queryClient.invalidateQueries(["libra-wallet"]);
+        void queryClient.invalidateQueries(["libra-transactions"]);
+      })
+      .catch(() => {
+        // A reward failure must never interrupt or rewind reading. A later
+        // visit may retry because the server, not this tab, owns idempotency.
+        rewardAttempts.current.delete(logicalId);
+      });
+  }, [currentChapter?.logical_chapter_id, pages.length, progress, queryClient, signedIn]);
+
+  useEffect(() => {
+    if (!rewardNotice) return;
+    const timer = window.setTimeout(() => setRewardNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [rewardNotice]);
 
   // Measured against the pages, not the document height: images load as the strip
   // is scrolled, so the document grows underneath a reader who has not moved and a
@@ -1238,6 +1271,8 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
           </button>
         </>}</div>
       </footer>
+
+      {rewardNotice && <div className="fixed bottom-[88px] left-1/2 z-[70] flex w-[min(calc(100%_-_2rem),390px)] -translate-x-1/2 items-center gap-4 border border-[#4f4a40] bg-[#151a17] px-4 py-3 text-[#e9e7d9] shadow-[0_12px_32px_rgba(0,0,0,.35)] motion-reduce:transition-none" role="status" aria-live="polite"><div className="min-w-0 flex-1"><strong className="block text-sm font-medium">{t("rewardEarned", { amount: rewardNotice.amount })}</strong><span className="mt-1 block text-xs tabular-nums text-[#aaa99f]">{t("rewardBalance", { balance: rewardNotice.balance })}</span></div><button type="button" onClick={() => setRewardNotice(null)} className="grid h-11 w-11 shrink-0 place-items-center border border-white/15 text-[#aaa99f] hover:border-white/35 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d56447]" aria-label={t("dismissReward")}><X className="h-4 w-4" /></button></div>}
 
       {/* The same form the rest of the site opens, carrying what the rest of
           the site cannot know. It portals out of the reader, so the 76px bar

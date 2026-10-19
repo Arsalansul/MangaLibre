@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.models import (
     Chapter, Comment, LogicalChapter, MwxCatalogCandidate, Review, SourceRelease,
     SourceTitleMapping, Title, TitleAuthor, TitleGenre, TitleRelation, UserFavorite,
-    UserLibrary, UserRating, UserReadProgress,
+    ReadingRewardClaim, UserLibrary, UserRating, UserReadProgress,
 )
 from app.services.rating_aggregate import rebuild_title_rating
 
@@ -73,6 +73,18 @@ async def _fold_chapters(db: AsyncSession, keep: Title, drop: Title) -> int:
             UserReadProgress.user_id.in_(already or {0})))
         await db.execute(update(UserReadProgress)
                          .where(UserReadProgress.logical_chapter_id == chapter.id)
+                         .values(logical_chapter_id=target))
+        # Claims outlive catalogue deduplication. Where the reader completed
+        # both formerly separate chapters, keep the target claim and its ledger
+        # history; otherwise repoint the claim before the duplicate chapter is
+        # deleted so it cannot be earned again under the keeper.
+        rewarded = set((await db.execute(select(ReadingRewardClaim.user_id).where(
+            ReadingRewardClaim.logical_chapter_id == target))).scalars())
+        await db.execute(delete(ReadingRewardClaim).where(
+            ReadingRewardClaim.logical_chapter_id == chapter.id,
+            ReadingRewardClaim.user_id.in_(rewarded or {0})))
+        await db.execute(update(ReadingRewardClaim)
+                         .where(ReadingRewardClaim.logical_chapter_id == chapter.id)
                          .values(logical_chapter_id=target))
         await db.delete(chapter)
         folded += 1
