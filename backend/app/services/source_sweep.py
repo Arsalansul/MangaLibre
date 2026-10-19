@@ -160,15 +160,6 @@ async def record_failure(db, mapping_id: int, now=None) -> None:
     await db.commit()
 
 
-# Consecutive failures we cannot pin on the site after which a source is left
-# alone until the next tick. The same number as `source_feeds`, spelled again
-# rather than imported: three titles failing in a row is a site that is down
-# rather than unlucky, and the two passes are free to disagree about it later.
-# Unreachable on its own, which is the point of the second threshold below:
-# every source outside SWEEP_BUDGET_OVERRIDES is drawn two mappings per pass,
-# and `failures` starts at zero on each one.
-FAILURES_BEFORE_DROPPING_SOURCE = 3
-
 # The same, for failures the site itself owns -- a 5xx, a refused connection.
 # Two, because it has to be reachable at the default budget of two and because
 # one is too few: a single bad response would then cost a thirty-budget source
@@ -211,14 +202,12 @@ async def sweep_sources(db, *, budget_per_source: int, budget_overrides=None,
     from app.services.sync_service import SyncService
 
     sync = SyncService(db)
-    failures = dict.fromkeys(queues, 0)
     outages = dict.fromkeys(queues, 0)
     last_started_at: dict[str, float] = {}
     for wave in range(max((len(queue) for queue in queues.values()), default=0)):
         for source_key, queue in queues.items():
             if (
                 wave >= len(queue)
-                or failures[source_key] >= FAILURES_BEFORE_DROPPING_SOURCE
                 or outages[source_key] >= OUTAGES_BEFORE_DROPPING_SOURCE
             ):
                 continue
@@ -251,24 +240,24 @@ async def sweep_sources(db, *, budget_per_source: int, budget_overrides=None,
                     # -- asking a different one of this source's titles would
                     # have failed in exactly the same way.
                     outages[source_key] += 1
-                    failures[source_key] = 0
-                    reached = outages[source_key], OUTAGES_BEFORE_DROPPING_SOURCE
+                    if outages[source_key] == OUTAGES_BEFORE_DROPPING_SOURCE:
+                        report["sources_dropped"].append(source_key)
+                        logger.warning(
+                            "Leaving %s alone until the next tick: %s failures in a row",
+                            source_key, OUTAGES_BEFORE_DROPPING_SOURCE,
+                        )
                 else:
-                    failures[source_key] += 1
+                    # A missing page or malformed title is evidence about that
+                    # mapping (or its adapter input), not that the whole site
+                    # is unavailable. Cool this row down and keep walking the
+                    # bounded queue. Three old/deleted works in import order
+                    # must not suppress every healthy mapping behind them.
                     outages[source_key] = 0
                     # The stamp went back with that rollback, so this is the
                     # only record that the mapping was reached at all -- and
                     # the only thing keeping it out of the very next tick.
                     await record_failure(db, mapping_id, now=now)
-                    reached = failures[source_key], FAILURES_BEFORE_DROPPING_SOURCE
-                if reached[0] == reached[1]:
-                    report["sources_dropped"].append(source_key)
-                    logger.warning(
-                        "Leaving %s alone until the next tick: %s failures in a row",
-                        source_key, reached[1],
-                    )
             else:
                 report["refreshed"] += 1
-                failures[source_key] = 0
                 outages[source_key] = 0
     return report

@@ -363,13 +363,8 @@ async def test_the_sources_are_taken_in_turn_rather_than_one_at_a_time(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_a_source_that_is_down_is_dropped_and_the_others_carry_on(monkeypatch):
-    """One site being down must cost that site's tick and nobody else's.
-
-    Three in a row is the same threshold `source_feeds` uses. The sources are
-    interleaved, so the healthy one is being served throughout -- the test
-    would pass by accident if the dead one were drained first.
-    """
+async def test_unclassified_mapping_failures_do_not_drop_the_source(monkeypatch):
+    """Bad rows cool down without hiding healthy mappings behind them."""
     engine, factory = await _factory()
     fake = _install(monkeypatch, fails_for=["mwx-dead"])
     try:
@@ -383,16 +378,16 @@ async def test_a_source_that_is_down_is_dropped_and_the_others_carry_on(monkeypa
             report = await _sweep(db, source_keys=["mwx-dead", "mwx-live"],
                                   budget_per_source=6)
 
-            assert report == {"refreshed": 6, "failed": 3,
-                              "sources_dropped": ["mwx-dead"]}
+            assert report == {"refreshed": 6, "failed": 6,
+                              "sources_dropped": []}
             assert sum(1 for _, key in fake.asked if key == "mwx-live") == 6
-            # The three it did reach are noted as unanswered, which is what
+            # Every row it reached is noted as unanswered, which is what
             # keeps them out of the next tick -- and nothing more than that.
             stopped = (await db.scalars(select(SourceTitleMapping).where(
                 SourceTitleMapping.source_key == "mwx-dead",
                 SourceTitleMapping.chapter_refresh_failed_at.is_not(None),
             ))).all()
-            assert len(stopped) == 3
+            assert len(stopped) == 6
             assert {row.chapter_refresh_error for row in stopped} == {None}
     finally:
         await engine.dispose()
@@ -446,10 +441,10 @@ async def test_a_page_the_site_says_is_gone_still_earns_the_week(monkeypatch):
 
             report = await _sweep(db, source_keys=["mwx-moved"], budget_per_source=6)
 
-            assert report == {"refreshed": 0, "failed": 3,
-                              "sources_dropped": ["mwx-moved"]}
+            assert report == {"refreshed": 0, "failed": 6,
+                              "sources_dropped": []}
             stamped = await _stamped(db, "mwx-moved")
-            assert len(stamped) == 3
+            assert len(stamped) == 6
             assert {row.chapter_refresh_error for row in stamped} == {None}
     finally:
         await engine.dispose()
