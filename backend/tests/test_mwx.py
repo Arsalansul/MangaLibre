@@ -19,7 +19,7 @@ from app.services.chapter_providers.mwx import (
     MANIFEST, MwxChapterProvider, MwxEngine, UnexpectedSourcePageError, chapter_number,
     mwx_published_at,
 )
-from app.services.source_failures import SourceLoginRefused
+from app.services.source_failures import SourceFailure, SourceLoginRefused, classify
 from app.services.mwx_transport import (
     HostAllowList, fetch_public, fetch_public_async, normalize_public_url, source_headers,
 )
@@ -1322,6 +1322,28 @@ def test_mangabuff_lazy_chapters_refresh_stale_csrf_once(monkeypatch):
     assert post.call_args_list[0].kwargs["headers"]["X-CSRF-TOKEN"] == "stale-token"
     assert post.call_args_list[1].kwargs["headers"]["X-CSRF-TOKEN"] == "fresh-token"
     accepted.raise_for_status.assert_called_once_with()
+
+
+def test_maintenance_200_response_is_a_source_outage(monkeypatch):
+    engine = MwxEngine("mangakatana", hosts=frozenset({"mangakatana.com"}))
+    monkeypatch.setattr(
+        engine,
+        "_fetch_once",
+        lambda _url, _section=None: (
+            "maintenance",
+            "https://mangakatana.com/manga/a.1",
+        ),
+    )
+    try:
+        with pytest.raises(UnexpectedSourcePageError) as caught:
+            engine.fetch(
+                "https://mangakatana.com/manga/a.1",
+                "manga_complete",
+            )
+    finally:
+        engine.close()
+
+    assert classify(caught.value) is SourceFailure.UNAVAILABLE
 
 
 def test_mangabuff_short_list_collects_dates_without_lazy_request(monkeypatch):

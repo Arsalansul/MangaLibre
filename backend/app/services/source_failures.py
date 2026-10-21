@@ -77,6 +77,15 @@ class SourceDeadlineExceeded(Exception):
     """
 
 
+class UnexpectedSourcePageError(RuntimeError):
+    """A successful HTTP response that is a temporary service page.
+
+    Some sources return status 200 for maintenance or overload pages. The
+    bytes are not evidence that one title mapping or parser recipe is broken,
+    so callers must treat this the same way as a source outage.
+    """
+
+
 # Answered, but not with the page: the row is wrong, not the site.
 MISSING_STATUSES = frozenset({404, 410})
 # "Not now" rather than "not ever". Retrying is the documented response to all
@@ -104,7 +113,10 @@ def classify(exc: BaseException) -> SourceFailure | None:
     into its own exception and the cause is the only thing left that says
     whether the site answered at all.
     """
-    if isinstance(exc, (SourceLoginRefused, SourceDeadlineExceeded)):
+    if isinstance(
+        exc,
+        (SourceLoginRefused, SourceDeadlineExceeded, UnexpectedSourcePageError),
+    ):
         # Nothing about the drawn mapping: the site never got as far as being
         # asked for it, or we stopped asking. Reported as UNAVAILABLE rather
         # than earning a sixth verdict because every caller would treat a

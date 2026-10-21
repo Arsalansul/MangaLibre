@@ -11,7 +11,8 @@ import httpx
 import pytest
 
 from app.services.source_failures import (
-    SourceFailure, SourceLoginRefused, blames_the_source, classify,
+    SourceFailure, SourceLoginRefused, UnexpectedSourcePageError,
+    blames_the_source, classify,
 )
 from app.vendor.mwx.engine import ParserError
 
@@ -131,6 +132,12 @@ def test_a_refused_sign_in_is_about_the_source_and_nothing_else():
     refusal = SourceLoginRefused("the sign-in form answered refused")
     assert classify(refusal) is SourceFailure.UNAVAILABLE
     assert blames_the_source(classify(refusal))
+
+
+def test_a_temporary_200_service_page_is_about_the_source():
+    failure = UnexpectedSourcePageError("maintenance")
+    assert classify(failure) is SourceFailure.UNAVAILABLE
+    assert blames_the_source(classify(failure))
 
 
 def test_a_login_refusal_is_not_a_parser_error():

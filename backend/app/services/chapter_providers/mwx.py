@@ -29,7 +29,7 @@ from app.services.mwx_transport import (
     source_headers,
 )
 from app.services.source_failures import (
-    SourceDeadlineExceeded, SourceLoginRefused,
+    SourceDeadlineExceeded, SourceLoginRefused, UnexpectedSourcePageError,
 )
 from app.vendor.mwx.engine import Engine, ParserError, load_source
 
@@ -61,10 +61,6 @@ VOLUME_LOCAL_CHAPTER_SOURCES = frozenset({
 })
 DUPLICATE_CHAPTER_SOURCES = frozenset({"mangapoisk", "weebcentral"})
 UNNUMBERED_EXTRA_SOURCES = frozenset({"mangapoisk", "yaoipoisk"})
-
-
-class UnexpectedSourcePageError(RuntimeError):
-    """A 200 response that is not the source page the parser requested."""
 
 
 def plain(value: str) -> str:
@@ -510,6 +506,15 @@ class MwxEngine(Engine):
             # not a source we are signed out of.
             self._authenticate_mangabuff(renew=True)
             text, final = self._fetch_once(url, section)
+        # MangaKatana has been observed returning HTTP 200 with the literal
+        # body "maintenance" for every title. Letting the legacy recipe see
+        # that body turns a site-wide outage into one terminal parser error
+        # and one GitHub issue per mapping. Keep this check deliberately
+        # exact: ordinary pages may mention the word in their content.
+        if text.strip().casefold() == "maintenance":
+            raise UnexpectedSourcePageError(
+                f"{self.parser}: источник временно находится на обслуживании"
+            )
         text = self._expand_mangabuff_chapters(text, final)
         self._keep_page(text, final)
         return text, final
