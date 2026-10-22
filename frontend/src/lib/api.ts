@@ -305,6 +305,10 @@ export async function fetchTitleChapters(
   return data;
 }
 
+export async function requestTitleChapterRefresh(titleId: number): Promise<void> {
+  await api.post(`/api/refresh/${titleId}/chapters`);
+}
+
 export async function fetchTitleSources(titleId: number): Promise<TitleSource[]> {
   const { data } = await api.get<TitleSource[]>(`/api/catalog/${titleId}/sources`);
   return data;

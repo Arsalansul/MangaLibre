@@ -56,6 +56,13 @@ def test_expensive_reader_routes_are_rate_limited():
     assert "zone=chapter_page_images:10m rate=15r/s" in template
 
 
+def test_browser_chapter_refresh_is_rate_limited():
+    block = location("~ ^/api/refresh/[0-9]+/chapters$")
+    assert "limit_req zone=title_chapter_refresh" in block
+    template = next(path for path in TEMPLATE_CANDIDATES if path.exists()).read_text("utf-8")
+    assert "zone=title_chapter_refresh:10m rate=30r/m" in template
+
+
 def test_ai_crawlers_are_blocked_before_the_application():
     config = next(path for path in CANDIDATES if path.exists()).read_text("utf-8")
     template = next(path for path in TEMPLATE_CANDIDATES if path.exists()).read_text("utf-8")
@@ -63,6 +70,7 @@ def test_ai_crawlers_are_blocked_before_the_application():
     for crawler in (
         "GPTBot", "OAI-SearchBot", "ChatGPT-User",
         "ClaudeBot", "Claude-SearchBot", "Claude-User",
+        "Amazonbot",
     ):
         assert crawler in template
     assert "robots\\.txt" in template

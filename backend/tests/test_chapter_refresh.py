@@ -4,15 +4,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import httpx
-from fastapi import BackgroundTasks
 
-from app.core.config import get_settings
 from app.services.sync_service import SyncService
 from app.services.chapter_providers import SourceChapter
 from app.services.chapter_providers.base import ChapterBatch, ProviderCapabilities
 from app.vendor.mwx.engine import ParserError
 from app.services import chapter_refresh as chapter_refresh_module
-from app.services.chapter_refresh import refresh_title_sources
 from app.services.source_failures import SourceLoginRefused
 from app.api.catalog import get_title_chapters
 
@@ -150,50 +147,38 @@ async def test_sync_skips_unavailable_chapter_without_pages_or_external_url():
 
 @pytest.mark.asyncio
 async def test_saved_chapters_are_served_without_waiting_for_the_provider():
-    """The reader gets the list we already have; the provider is asked afterwards.
+    """The reader gets the saved list and this GET never asks the provider.
 
     Refreshing first put a site we do not control on the critical path of every
-    title page, and an unreachable one cost seconds of retries per open.
+    title page, and an unreachable one cost seconds of retries per open. The
+    hydrated browser now asks for refresh through its separate endpoint.
     """
     db = _mock_db()
     title = SimpleNamespace(id=7, mangadex_id="manga-1")
     saved = SimpleNamespace(chapter_number="1")
     db.execute.side_effect = [_Result(scalar=title), _Result(rows=[]), _Result(rows=[saved])]
-    tasks = BackgroundTasks()
 
     with patch("app.api.catalog.SyncService") as service_cls:
         service_cls.return_value.sync_title_chapters = AsyncMock(return_value=0)
-        result = await get_title_chapters(7, tasks, db)
+        result = await get_title_chapters(7, db)
 
     assert result == [saved]
     service_cls.return_value.sync_title_chapters.assert_not_awaited()
-    # One pass over every source the title is mapped to, the default provider
-    # included: they are synced per source, but by the same loop.
-    assert [task.func for task in tasks.tasks] == [refresh_title_sources]
-    assert tasks.tasks[0].args == ([7],)
-    assert tasks.tasks[0].kwargs == {
-        "skip_keys": get_settings().BACKGROUND_SYNC_EXCLUDED_KEYS,
-    }
 
 
 @pytest.mark.asyncio
-async def test_an_empty_list_is_served_while_refresh_runs_in_background():
+async def test_an_empty_saved_list_is_served_without_starting_provider_work():
     """A first visit renders immediately instead of waiting on external sites."""
     db = _mock_db()
     title = SimpleNamespace(id=7, mangadex_id="manga-1")
     db.execute.side_effect = [_Result(scalar=title), _Result(rows=[]), _Result(rows=[])]
-    tasks = BackgroundTasks()
 
     with patch("app.api.catalog.SyncService") as service_cls:
         service_cls.return_value.sync_title_chapters = AsyncMock(return_value=1)
-        result = await get_title_chapters(7, tasks, db)
+        result = await get_title_chapters(7, db)
 
     assert result == []
     service_cls.return_value.sync_title_chapters.assert_not_awaited()
-    assert [task.func for task in tasks.tasks] == [refresh_title_sources]
-    assert tasks.tasks[0].kwargs == {
-        "skip_keys": get_settings().BACKGROUND_SYNC_EXCLUDED_KEYS,
-    }
 
 
 @pytest.mark.asyncio
@@ -235,7 +220,7 @@ async def test_get_title_chapters_can_filter_by_translation_language():
 
     with patch("app.api.catalog.SyncService") as service_cls:
         service_cls.return_value.sync_title_chapters = AsyncMock(return_value=0)
-        result = await get_title_chapters(7, BackgroundTasks(), db, language="en")
+        result = await get_title_chapters(7, db, language="en")
 
     assert result == [english]
     assert "chapters.language" in str(db.execute.await_args_list[2].args[0])

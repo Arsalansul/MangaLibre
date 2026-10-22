@@ -14,7 +14,7 @@ import { ReviewsSection } from "@/components/reviews-section";
 import { UiText } from "@/components/ui-text";
 import type { Chapter, Comment, TitleSource } from "@/types/types";
 import { maxChapterCount } from "@/lib/chapter-language";
-import { fetchTitleChapters, fetchTitleSources } from "@/lib/api";
+import { fetchTitleChapters, fetchTitleSources, requestTitleChapterRefresh } from "@/lib/api";
 import { localize, useUiLocale } from "@/stores/ui-locale";
 
 const VALID = new Set(["info", "chapters", "comments", "reviews"]);
@@ -24,7 +24,7 @@ export function TitleTabs({ titleId, chapters, sources, comments, reviewCount, r
   const queryClient = useQueryClient();
   const locale = useUiLocale((state) => state.locale);
   // A mapped MWX source may already have one stale chapter, so `refresh_pending`
-  // alone cannot tell us that the background refresh started by the chapters
+  // alone cannot tell us that the browser-triggered background refresh
   // request is still running. Briefly watch the cheap DB-backed source counts;
   // the provider itself remains protected by the 30-minute backend claim.
   const mwxRefreshWatchUntil = useRef(
@@ -32,6 +32,12 @@ export function TitleTabs({ titleId, chapters, sources, comments, reviewCount, r
   );
   const requested = search.get("tab") ?? "info"; const active = VALID.has(requested) ? requested : "info";
   const change = (tab: string) => { const params = new URLSearchParams(search.toString()); if (tab === "info") params.delete("tab"); else params.set("tab", tab); router.replace(`${pathname}${params.size ? `?${params}` : ""}`, { scroll: false }); };
+  // Server rendering only reads the saved snapshot. A real browser asks for a
+  // refresh after hydration, so sitemap crawlers cannot turn page rendering
+  // into provider work. Backend claims make Strict Mode and extra tabs cheap.
+  useEffect(() => {
+    void requestTitleChapterRefresh(titleId).catch(() => undefined);
+  }, [titleId]);
   // This observer lives above TabsContent so chapter progress remains visible
   // while the reader is looking at information, comments, or reviews.
   const { data: liveSources = sources } = useQuery(

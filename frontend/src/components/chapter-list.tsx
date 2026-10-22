@@ -118,7 +118,7 @@ export function ChapterList({ titleId, initialChapters, initialSources }: Chapte
   // No sync on mount any more. Every visit used to block the list on a full
   // provider fetch -- one the reader never asked for, on a site we do not
   // control, so an unreachable one cost seconds of "Главы загружаются...".
-  // Reading the list now refreshes it behind the response instead.
+  // The title shell now requests that refresh after browser hydration instead.
   const showEmpty = chapters.length > 0 ? "ready" : chaptersLoading ? "loading" : "empty";
   // Counted over every translation, so the number is a fact about the title:
   // switching to a team that has done 40 of 116 chapters must not make the
