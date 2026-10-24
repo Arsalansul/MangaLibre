@@ -15,6 +15,7 @@ import { TitleTeams } from "@/components/title-teams";
 import { TitleReadCta } from "@/components/title-read-cta";
 import { descriptionForDisplay } from "@/lib/title-description";
 import { maxChapterCount } from "@/lib/chapter-language";
+import { YandexTitleAd } from "@/components/yandex-ad";
 import styles from "./title-page.module.css";
 
 export const dynamic = "force-dynamic";
@@ -139,6 +140,8 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
             </div>
           </div>
         </div>
+
+        <YandexTitleAd />
 
         <TitleTabs titleId={title.id} chapters={chapters} sources={sources} comments={comments} reviewCount={reviews.length} rating={title.rating} ratingCount={title.rating_count} />
       </main>

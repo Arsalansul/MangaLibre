@@ -38,6 +38,12 @@ ENV NEXT_PUBLIC_YOOMONEY_URL=$NEXT_PUBLIC_YOOMONEY_URL
 ARG NEXT_PUBLIC_BOOSTY_URL=
 ENV NEXT_PUBLIC_BOOSTY_URL=$NEXT_PUBLIC_BOOSTY_URL
 
+# Public identifier of the RTB block shown on title pages. This is not a
+# credential; keeping it configurable lets a block be disabled or replaced by
+# rebuilding the frontend without touching application code.
+ARG NEXT_PUBLIC_YANDEX_RTB_TITLE_BLOCK_ID=
+ENV NEXT_PUBLIC_YANDEX_RTB_TITLE_BLOCK_ID=$NEXT_PUBLIC_YANDEX_RTB_TITLE_BLOCK_ID
+
 # The /api rewrite in next.config.js is resolved into the route manifest by
 # `next build`, so this one is a build argument too even though the value is
 # only ever used at run time. Set for the container it runs in as well, which

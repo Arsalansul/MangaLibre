@@ -1,0 +1,45 @@
+.slot,
+.preview {
+  width: 100%;
+  margin: 0 0 2rem;
+}
+
+.preview {
+  min-height: 150px;
+  display: grid;
+  place-content: center;
+  gap: .35rem;
+  padding: 1.5rem;
+  border: 1px dashed #5a554b;
+  background: #151a17;
+  color: #aaa99f;
+  text-align: center;
+}
+
+.preview span {
+  font-size: .7rem;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+
+.preview strong {
+  color: #e9e7d9;
+  font-family: Amethysta, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  font-size: clamp(1.25rem, 3vw, 1.7rem);
+  font-weight: 400;
+}
+
+.preview small {
+  font-size: .8rem;
+}
+
+@media (max-width: 640px) {
+  .slot,
+  .preview {
+    margin-bottom: 1.5rem;
+  }
+
+  .preview {
+    min-height: 200px;
+  }
+}

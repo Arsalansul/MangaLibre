@@ -199,6 +199,7 @@ services:
         NEXT_PUBLIC_SUPPORT_PROVIDER: ${NEXT_PUBLIC_SUPPORT_PROVIDER:-}
         NEXT_PUBLIC_YOOMONEY_URL: ${NEXT_PUBLIC_YOOMONEY_URL:-}
         NEXT_PUBLIC_BOOSTY_URL: ${NEXT_PUBLIC_BOOSTY_URL:-}
+        NEXT_PUBLIC_YANDEX_RTB_TITLE_BLOCK_ID: ${NEXT_PUBLIC_YANDEX_RTB_TITLE_BLOCK_ID:-R-A-20270246-1}
         API_URL_INTERNAL: http://backend:8000
     # Deliberately unpublished. nginx reaches this on the compose network, and
     # a browser pointed straight at :3000 got pages whose every API call then
