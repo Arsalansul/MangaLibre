@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Fragment } from "react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "react-query";
@@ -14,6 +15,7 @@ import { AddToLibraryButton } from "@/components/add-to-library-button";
 import { BugReportDialog } from "@/components/bug-report-dialog";
 import { CommentsSection } from "@/components/comments-section";
 import { ReaderPageImage } from "@/components/reader-page-image";
+import { YandexAd } from "@/components/yandex-ad";
 import { TeamVerifiedBadge } from "@/components/team-verified-badge";
 import type { Chapter, ChapterPages, ChapterSource, Title } from "@/types/types";
 
@@ -118,6 +120,14 @@ const INFO_PANEL_KEY = "webmanga:reader-info-open";
 // the connection least able to finish in time. This window is ours instead;
 // lazy stays behind it as the backstop for the rest of the chapter.
 const PRELOAD_AHEAD = 3;
+
+const READER_AD_BLOCK_IDS = (process.env.NEXT_PUBLIC_YANDEX_RTB_READER_BLOCK_IDS ?? "")
+  .split(",")
+  .map((id) => id.trim())
+  .filter(Boolean)
+  .slice(0, 5);
+const INLINE_AD_AFTER_PAGES = [12, 24, 36];
+const INLINE_AD_END_BUFFER = 6;
 
 // Long enough to cover a browser's own smooth scroll of about a screen, short
 // enough that a reader who takes the wheel back is not left with a stale aim.
@@ -240,6 +250,9 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   const titleLanguage = useTitleDisplayLanguage();
   const { kind: pageKind, view: pageView, setView: setPageView, load: loadPageView } = useReaderPageView(title?.type);
   const pages = pagesData?.pages ?? [];
+  const inlineAdPositions = INLINE_AD_AFTER_PAGES.filter(
+    (pageNumber) => pages.length - pageNumber >= INLINE_AD_END_BUFFER,
+  );
   // The strip replaces the paper table wholesale -- mat, margins, cards and
   // all -- so everything from the container down has to know which of the two
   // is about to be drawn, not merely which one the reader asked for.
@@ -1122,7 +1135,18 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
           // unloaded strip has no height at all, every slice crosses the observer
           // band at once and the counter jumps to the end. On white it reads as
           // paper still arriving, not as a hole.
-          : pages.length ? <div className={`flex flex-col ${showStrip ? "" : "gap-4 sm:gap-5"}`}>{pages.map((src, index) => <figure key={src} id={`page-${index + 1}`} data-page={index + 1} ref={(node) => { pageRefs.current[index] = node; }} className={`min-h-[35vh] ${immersive ? "" : "scroll-mt-14"} xl:scroll-mt-0 ${showStrip ? "" : "overflow-hidden bg-[#eadfc8] sm:rounded-[10px] sm:border sm:border-[#b69c76] sm:p-3 sm:shadow-[0_10px_28px_rgba(63,43,23,.18)]"}`}><ReaderPageImage src={src} alt={t("pageAlt", { page: index + 1, total: pages.length })} loading={index <= page - 1 + PRELOAD_AHEAD ? "eager" : "lazy"} decoding={index ? "async" : "sync"} failedLabel={t("pageFailed")} retryLabel={t("pageRetry")} /></figure>)}</div>
+          : pages.length ? <div className={`flex flex-col ${showStrip ? "" : "gap-4 sm:gap-5"}`}>
+            <YandexAd blockId={READER_AD_BLOCK_IDS[0]} placement="reader" previewLabel="Читалка · верх" lazy />
+            {pages.map((src, index) => {
+              const pageNumber = index + 1;
+              const inlineIndex = inlineAdPositions.indexOf(pageNumber);
+              return <Fragment key={src}>
+                <figure id={`page-${pageNumber}`} data-page={pageNumber} ref={(node) => { pageRefs.current[index] = node; }} className={`min-h-[35vh] ${immersive ? "" : "scroll-mt-14"} xl:scroll-mt-0 ${showStrip ? "" : "overflow-hidden bg-[#eadfc8] sm:rounded-[10px] sm:border sm:border-[#b69c76] sm:p-3 sm:shadow-[0_10px_28px_rgba(63,43,23,.18)]"}`}><ReaderPageImage src={src} alt={t("pageAlt", { page: pageNumber, total: pages.length })} loading={index <= page - 1 + PRELOAD_AHEAD ? "eager" : "lazy"} decoding={index ? "async" : "sync"} failedLabel={t("pageFailed")} retryLabel={t("pageRetry")} /></figure>
+                {inlineIndex >= 0 && <YandexAd blockId={READER_AD_BLOCK_IDS[inlineIndex + 1]} placement="reader" previewLabel={`Читалка · после страницы ${pageNumber}`} lazy />}
+              </Fragment>;
+            })}
+            <YandexAd blockId={READER_AD_BLOCK_IDS[4]} placement="reader" previewLabel="Читалка · низ" lazy />
+          </div>
           : <ReaderState icon={<BookOpen className="h-9 w-9" />} title={t("emptyTitle")} body={t("emptyBody", { source: sourceSubject })}><Link href={`/title/${titleId}`} className="mt-7 inline-flex h-11 items-center border border-[#6b5e4e] px-5 text-sm font-medium hover:bg-black/5">{t("chaptersList")}</Link></ReaderState>}
         </div>
         {/* What used to be eight hundred pixels of discussion at the foot of

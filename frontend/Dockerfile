@@ -43,6 +43,8 @@ ENV NEXT_PUBLIC_BOOSTY_URL=$NEXT_PUBLIC_BOOSTY_URL
 # rebuilding the frontend without touching application code.
 ARG NEXT_PUBLIC_YANDEX_RTB_TITLE_BLOCK_ID=
 ENV NEXT_PUBLIC_YANDEX_RTB_TITLE_BLOCK_ID=$NEXT_PUBLIC_YANDEX_RTB_TITLE_BLOCK_ID
+ARG NEXT_PUBLIC_YANDEX_RTB_READER_BLOCK_IDS=
+ENV NEXT_PUBLIC_YANDEX_RTB_READER_BLOCK_IDS=$NEXT_PUBLIC_YANDEX_RTB_READER_BLOCK_IDS
 
 # The /api rewrite in next.config.js is resolved into the route manifest by
 # `next build`, so this one is a build argument too even though the value is

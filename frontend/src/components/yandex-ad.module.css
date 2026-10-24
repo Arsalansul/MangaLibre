@@ -1,7 +1,17 @@
 .slot,
 .preview {
   width: 100%;
+}
+
+.title {
   margin: 0 0 2rem;
+}
+
+.reader {
+  min-height: 180px;
+  padding: 1.5rem 1rem;
+  background: #0e1512;
+  color: #aaa99f;
 }
 
 .preview {
@@ -34,12 +44,16 @@
 }
 
 @media (max-width: 640px) {
-  .slot,
-  .preview {
+  .title {
     margin-bottom: 1.5rem;
   }
 
   .preview {
     min-height: 200px;
+  }
+
+  .reader {
+    min-height: 220px;
+    padding: 1.25rem .75rem;
   }
 }
