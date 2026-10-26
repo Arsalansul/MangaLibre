@@ -6,6 +6,7 @@ import Link from "next/link";
 import axios from "axios";
 import { ArrowRight, Lock } from "lucide-react";
 import { Header } from "@/components/header";
+import { FramedAvatar } from "@/components/framed-avatar";
 import { FriendAction } from "@/components/friend-action";
 import { CollectionCard } from "@/components/collection-card";
 import { fetchPublicLibrary, fetchPublicProfile, fetchUserCollections } from "@/lib/api";
@@ -28,7 +29,7 @@ export default function PublicProfilePage() {
   if (query.isLoading) return <div className="min-h-screen"><Header /><main className={styles.page}><div className={styles.loading} aria-label={l("Загружаем профиль", "Loading profile")} /></main></div>;
   if (query.isError || !query.data) return <div className="min-h-screen"><Header /><main className={`${styles.page} ${styles.notFound}`}><span>404</span><h1>{l("Профиль не найден", "Profile not found")}</h1><p>{l("Пользователь закрыл страницу или такого имени не существует.", "This reader made the page private, or the username does not exist.")}</p><a href="/">{l("На главную", "Back home")} →</a></main></div>;
 
-  const { stats, visibility, avatar, created_at } = query.data;
+  const { stats, visibility, avatar, avatar_frame, created_at } = query.data;
   const totalVisible = visibility.show_activity || visibility.show_library || visibility.show_ratings || visibility.show_genres;
   const maxStatus = Math.max(1, ...STATUS_KEYS.map((key) => stats.library_statuses[key]));
   const maxGenre = Math.max(1, ...stats.top_genres.map((genre) => genre.title_count));
@@ -37,7 +38,7 @@ export default function PublicProfilePage() {
   const maxDay = Math.max(1, ...stats.activity.map((day) => day.chapters_read));
 
   return <div className="min-h-screen"><Header /><main className={styles.page}>
-    <header className={styles.identity}>{avatar ? <img src={avatar} alt="" /> : <div className={styles.fallback} aria-hidden="true">{username[0]?.toUpperCase()}</div>}<div><h1>{query.data.username}</h1><p>{l(`Читает с ${joined}`, `Reading since ${joined}`)}</p><div className={styles.identityActions}><div className={styles.friendAction}><FriendAction username={query.data.username} /></div>{visibility.show_library && <Link className={styles.libraryLink} href={`/user/${encodeURIComponent(query.data.username)}/library`}>{l("Открыть библиотеку", "Open library")} <ArrowRight aria-hidden="true" /></Link>}</div></div></header>
+    <header className={styles.identity}><FramedAvatar className={styles.publicAvatar} src={avatar} fallback={username[0]?.toUpperCase() ?? "?"} frame={avatar_frame} /><div><h1>{query.data.username}</h1><p>{l(`Читает с ${joined}`, `Reading since ${joined}`)}</p><div className={styles.identityActions}><div className={styles.friendAction}><FriendAction username={query.data.username} /></div>{visibility.show_library && <Link className={styles.libraryLink} href={`/user/${encodeURIComponent(query.data.username)}/library`}>{l("Открыть библиотеку", "Open library")} <ArrowRight aria-hidden="true" /></Link>}</div></div></header>
     {!totalVisible && <section className={styles.quiet}><h2>{l("Здесь пока тихо", "It is quiet here")}</h2><p>{l("Пользователь открыл профиль, но не публикует читательскую статистику.", "This reader has a public profile but keeps their reading statistics private.")}</p></section>}
     {(visibility.show_activity || visibility.show_library || visibility.show_ratings) && <section className={styles.ledger} aria-label={l("Читательская статистика", "Reading statistics")}>
       {visibility.show_activity && <div className={styles.primary}><p>{l("История складывается из", "A reading story in")}</p><strong>{n(stats.summary.chapters_read)}</strong><span>{l("прочитанных глав", "chapters read")}</span></div>}

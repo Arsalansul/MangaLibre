@@ -185,6 +185,7 @@ async def get_public_profile(
     return {
         "username": user.username,
         "avatar": absolute_media_url(user.avatar, storage),
+        "avatar_frame": user.active_avatar_frame,
         "created_at": user.created_at,
         "visibility": visibility,
         "stats": stats,

@@ -175,6 +175,7 @@ export interface User {
   username: string;
   email: string;
   avatar: string | null;
+  active_avatar_frame: string | null;
   rating: number;
   is_active: boolean;
   is_admin: boolean;
@@ -289,9 +290,27 @@ export interface ProfilePrivacy {
 export interface PublicProfile {
   username: string;
   avatar: string | null;
+  avatar_frame: string | null;
   created_at: string;
   visibility: ProfilePrivacy;
   stats: PersonalProfileStats;
+}
+
+export interface AvatarFrameItem {
+  slug: "binding" | "ex-libris";
+  name_ru: string;
+  name_en: string;
+  description_ru: string;
+  description_en: string;
+  price: number;
+  owned: boolean;
+  active: boolean;
+}
+
+export interface AvatarFrameShop {
+  balance: number;
+  active_frame: AvatarFrameItem["slug"] | null;
+  items: AvatarFrameItem[];
 }
 
 export type FriendRelationship = "none" | "outgoing" | "incoming" | "friends";

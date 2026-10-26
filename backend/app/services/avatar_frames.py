@@ -1,0 +1,85 @@
+"""Purchasable avatar frames backed by the Libra ledger."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.models import User, UserAvatarFrame, WalletBalance, WalletEntry, WalletOperation
+from app.services.wallet import total_balance
+
+
+@dataclass(frozen=True)
+class AvatarFrameDefinition:
+    slug: str
+    name_ru: str
+    name_en: str
+    description_ru: str
+    description_en: str
+    price: int
+
+
+CATALOG = (
+    AvatarFrameDefinition("binding", "Переплёт", "Binding", "Тонкие бронзовые уголки старого переплёта.", "Fine bronze corners from an old binding.", 100),
+    AvatarFrameDefinition("ex-libris", "Экслибрис", "Ex Libris", "Книжный орнамент с редким ржаво-красным акцентом.", "A bookplate ornament with a restrained rust accent.", 300),
+)
+CATALOG_BY_SLUG = {item.slug: item for item in CATALOG}
+
+
+class UnknownFrameError(LookupError): pass
+class AlreadyOwnedError(ValueError): pass
+class InsufficientBalanceError(ValueError): pass
+
+
+async def frame_shop(db: AsyncSession, user_id: int) -> dict:
+    owned = set((await db.scalars(select(UserAvatarFrame.frame_slug).where(UserAvatarFrame.user_id == user_id))).all())
+    user = await db.get(User, user_id)
+    balance = await db.get(WalletBalance, user_id)
+    return {"balance": total_balance(balance), "active_frame": user.active_avatar_frame if user else None,
+            "items": [{**item.__dict__, "owned": item.slug in owned, "active": bool(user and user.active_avatar_frame == item.slug)} for item in CATALOG]}
+
+
+async def purchase_frame(db: AsyncSession, user_id: int, slug: str) -> dict:
+    item = CATALOG_BY_SLUG.get(slug)
+    if item is None: raise UnknownFrameError(slug)
+    user = await db.scalar(select(User).where(User.id == user_id).with_for_update())
+    if await db.scalar(select(UserAvatarFrame.id).where(UserAvatarFrame.user_id == user_id, UserAvatarFrame.frame_slug == slug)):
+        raise AlreadyOwnedError(slug)
+    balance = await db.get(WalletBalance, user_id)
+    if total_balance(balance) < item.price: raise InsufficientBalanceError(slug)
+    moment = datetime.now(timezone.utc)
+    remaining = item.price
+    postings: list[WalletEntry] = []
+    # Promotional value expires in usefulness first; paid Libra is preserved for refunds.
+    for bucket, field in (("bonus", "bonus_balance"), ("earned", "earned_balance"), ("purchased", "purchased_balance")):
+        available = getattr(balance, field)
+        spent = min(available, remaining)
+        if spent:
+            setattr(balance, field, available - spent)
+            postings.append(WalletEntry(bucket=bucket, amount=-spent, created_at=moment))
+            remaining -= spent
+        if not remaining: break
+    balance.updated_at = moment
+    operation = WalletOperation(user_id=user_id, kind="purchase", idempotency_key=f"avatar-frame:{user_id}:{slug}",
+        reference_type="avatar_frame", reference_id=slug,
+        details={"name_ru": item.name_ru, "name_en": item.name_en, "price": item.price},
+        balance_after=total_balance(balance), created_at=moment, entries=postings)
+    db.add(operation)
+    await db.flush()
+    db.add(UserAvatarFrame(user_id=user_id, frame_slug=slug, operation_id=operation.id, acquired_at=moment))
+    user.active_avatar_frame = slug
+    await db.flush()
+    return await frame_shop(db, user_id)
+
+
+async def equip_frame(db: AsyncSession, user_id: int, slug: str | None) -> dict:
+    user = await db.scalar(select(User).where(User.id == user_id).with_for_update())
+    if slug is not None:
+        if slug not in CATALOG_BY_SLUG: raise UnknownFrameError(slug)
+        owned = await db.scalar(select(UserAvatarFrame.id).where(UserAvatarFrame.user_id == user_id, UserAvatarFrame.frame_slug == slug))
+        if not owned: raise PermissionError(slug)
+    user.active_avatar_frame = slug
+    await db.flush()
+    return await frame_shop(db, user_id)

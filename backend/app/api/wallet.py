@@ -12,6 +12,8 @@ from app.schemas.schemas import (
     WalletBalanceResponse,
     WalletHistoryResponse,
     WalletTransactionResponse,
+    AvatarFrameShopResponse,
+    AvatarFrameEquipRequest,
 )
 from app.services.wallet import (
     claim_reading_reward,
@@ -19,6 +21,10 @@ from app.services.wallet import (
     get_balance,
     list_operations,
     total_balance,
+)
+from app.services.avatar_frames import (
+    AlreadyOwnedError, InsufficientBalanceError, UnknownFrameError,
+    equip_frame, frame_shop, purchase_frame,
 )
 
 router = APIRouter()
@@ -43,6 +49,37 @@ async def wallet_summary(
         daily_limit=settings.LIBRA_DAILY_REWARD_LIMIT,
         rewards_enabled=settings.LIBRA_REWARDS_ENABLED,
     )
+
+
+@router.get("/avatar-frames", response_model=AvatarFrameShopResponse)
+async def avatar_frame_shop(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    return await frame_shop(db, current_user.id)
+
+
+@router.post("/avatar-frames/{slug}/purchase", response_model=AvatarFrameShopResponse)
+async def buy_avatar_frame(slug: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    try:
+        result = await purchase_frame(db, current_user.id, slug)
+        await db.commit()
+        return result
+    except UnknownFrameError:
+        raise HTTPException(status_code=404, detail="Рамка не найдена")
+    except AlreadyOwnedError:
+        raise HTTPException(status_code=409, detail="Рамка уже куплена")
+    except InsufficientBalanceError:
+        raise HTTPException(status_code=409, detail="Недостаточно Либр")
+
+
+@router.put("/avatar-frames/active", response_model=AvatarFrameShopResponse)
+async def select_avatar_frame(payload: AvatarFrameEquipRequest, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    try:
+        result = await equip_frame(db, current_user.id, payload.slug)
+        await db.commit()
+        return result
+    except UnknownFrameError:
+        raise HTTPException(status_code=404, detail="Рамка не найдена")
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Сначала купите рамку")
 
 
 @router.get("/transactions", response_model=WalletHistoryResponse)

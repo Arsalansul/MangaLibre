@@ -1,0 +1,4 @@
+.root{position:relative;display:grid;aspect-ratio:1;place-items:center;background:var(--paper);color:var(--paper-ink)}
+.root>img,.fallback{width:100%;height:100%;object-fit:cover}.fallback{display:grid;place-items:center;font:400 3.6rem/1 "Amethysta",Georgia,serif}
+.ornament{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;fill:none;stroke:#a68550;stroke-width:1.7;vector-effect:non-scaling-stroke;filter:drop-shadow(0 1px 1px rgba(0,0,0,.65))}
+.root[data-frame="ex-libris"] .ornament{stroke:#c0a06b;stroke-width:1.5}.ornament .accent{stroke:#d56447;stroke-width:2.1}

@@ -101,6 +101,9 @@ BACKFILL_LEGACY_CONTENT_RATINGS = """
 async def create_tables():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(text(
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS active_avatar_frame VARCHAR(48)"
+        ))
         # create_all does not add columns to an existing Docker volume. Keep the
         # lightweight development startup compatible with pre-migration data.
         await conn.execute(text(

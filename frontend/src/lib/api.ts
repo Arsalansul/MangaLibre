@@ -55,7 +55,7 @@ import type {
   CollectionPage, CollectionSummary, CollectionDetail, CollectionVisibility, CollectionItem, ExternalCollectionImportSummary, MangaBuffBulkImportStatus,
   RecommendationPreferences, PersonalRecommendations,
   ModerationPage, ModerationTitle,
-  AdminWallet, WalletBalance, WalletHistory, ReadingRewardResult,
+  AdminWallet, WalletBalance, WalletHistory, ReadingRewardResult, AvatarFrameShop,
 } from "@/types/types";
 
 // The browser asks the origin it already has open, which is the only answer
@@ -531,6 +531,21 @@ export async function updateProfilePrivacy(payload: ProfilePrivacy): Promise<Pro
 
 export async function fetchPublicProfile(username: string): Promise<PublicProfile> {
   const { data } = await api.get<PublicProfile>(`/api/users/public/${encodeURIComponent(username)}`);
+  return data;
+}
+
+export async function fetchAvatarFrames(): Promise<AvatarFrameShop> {
+  const { data } = await api.get<AvatarFrameShop>("/api/wallet/avatar-frames");
+  return data;
+}
+
+export async function purchaseAvatarFrame(slug: string): Promise<AvatarFrameShop> {
+  const { data } = await api.post<AvatarFrameShop>(`/api/wallet/avatar-frames/${encodeURIComponent(slug)}/purchase`);
+  return data;
+}
+
+export async function equipAvatarFrame(slug: string | null): Promise<AvatarFrameShop> {
+  const { data } = await api.put<AvatarFrameShop>("/api/wallet/avatar-frames/active", { slug });
   return data;
 }
 

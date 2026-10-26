@@ -1,6 +1,7 @@
 .previewError{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1.5rem 0;border-bottom:1px solid var(--border)}.previewError p{margin:0;color:var(--muted-foreground)}.previewError button{flex:none}
 .page{width:min(100% - 2rem,1320px);margin-inline:auto;padding:3.5rem 0 6rem}
 .identity{display:grid;grid-template-columns:144px minmax(0,1fr);gap:1.75rem;align-items:end;padding-bottom:2.4rem;border-bottom:1px solid var(--border)}
+.publicAvatar{width:100%}
 .identity img,.fallback{width:144px;aspect-ratio:1;object-fit:cover}.fallback{display:grid;place-items:center;background:var(--paper);color:var(--paper-ink);font:400 3.6rem/1 "Amethysta",Georgia,serif}
 .identity h1{overflow:hidden;margin:0;font-size:clamp(2.6rem,5vw,4.75rem);font-weight:400;line-height:.95;text-overflow:ellipsis;white-space:nowrap}.identity p{margin:.7rem 0 0;color:var(--muted-foreground);text-transform:capitalize}
 .friendAction{margin-top:1.2rem}.friendAction button,.friendAction a{min-height:44px}

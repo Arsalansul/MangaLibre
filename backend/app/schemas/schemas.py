@@ -313,6 +313,7 @@ class UserUpdate(BaseModel):
 class UserResponse(UserBase):
     id: int
     avatar: Optional[str]
+    active_avatar_frame: Optional[str] = None
     rating: int
     is_active: bool
     is_admin: bool
@@ -372,6 +373,27 @@ class ReadingRewardResponse(BaseModel):
     daily_earned: int
     daily_remaining: int
     reason: Literal["awarded", "already_claimed", "daily_limit", "disabled", "ineligible"]
+
+
+class AvatarFrameItemResponse(BaseModel):
+    slug: str
+    name_ru: str
+    name_en: str
+    description_ru: str
+    description_en: str
+    price: int
+    owned: bool
+    active: bool
+
+
+class AvatarFrameShopResponse(BaseModel):
+    balance: int
+    active_frame: Optional[str] = None
+    items: List[AvatarFrameItemResponse]
+
+
+class AvatarFrameEquipRequest(BaseModel):
+    slug: Optional[str] = None
 
 
 class RecommendationPreferenceUpdate(BaseModel):
@@ -446,6 +468,7 @@ class ProfilePrivacyUpdate(ProfilePrivacyResponse):
 class PublicProfileResponse(BaseModel):
     username: str
     avatar: Optional[str] = None
+    avatar_frame: Optional[str] = None
     created_at: datetime
     visibility: ProfilePrivacyResponse
     stats: PersonalProfileStatsResponse

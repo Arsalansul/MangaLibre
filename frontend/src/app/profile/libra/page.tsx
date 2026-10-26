@@ -5,6 +5,7 @@ import { Gem } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useQuery } from "react-query";
 import { Header } from "@/components/header";
+import { AvatarFrameShop } from "@/components/avatar-frame-shop";
 import { fetchWallet, fetchWalletTransactions } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { localize, useUiLocale } from "@/stores/ui-locale";
@@ -63,6 +64,7 @@ export default function LibraPage() {
 
     {wallet.data?.rewards_enabled && <section className={styles.allowance} aria-label={l("Дневной лимит", "Daily allowance")}><span>{l("Сегодня начислено", "Earned today")}</span><strong>{libraAmount(wallet.data.daily_earned, locale)} / {libraAmount(wallet.data.daily_limit, locale)}</strong><div><i style={{ width: `${Math.min(100, wallet.data.daily_earned / wallet.data.daily_limit * 100)}%` }} /></div><small>{l("Лимит обновляется по UTC", "The allowance resets on UTC")}</small></section>}
 
+    <AvatarFrameShop />
     <section className={styles.history} aria-labelledby="libra-history-title">
       <div className={styles.heading}><div><span className={styles.eyebrow}>{l("Читательский журнал", "Reader ledger")}</span><h2 id="libra-history-title">{l("История операций", "Activity")}</h2></div><p>{l("Каждое начисление сохраняется отдельно.", "Every reward is recorded separately.")}</p></div>
       {history.isLoading && !history.data ? <div className={styles.loading} role="status" aria-label={l("Загружаем историю", "Loading activity")}>{[0, 1, 2, 3].map((item) => <span key={item} />)}</div>

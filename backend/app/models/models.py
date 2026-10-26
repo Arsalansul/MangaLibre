@@ -364,6 +364,7 @@ class User(Base):
     email = Column(String, unique=True, nullable=False)
     hashed_password = Column(String, nullable=False)
     avatar = Column(String)
+    active_avatar_frame = Column(String(48), nullable=True)
     rating = Column(Integer, default=0, server_default="0")
     is_active = Column(Boolean, default=True, server_default=sql_text("true"))
     is_admin = Column(Boolean, default=False, server_default=sql_text("false"))
@@ -784,6 +785,27 @@ class WalletEntry(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     operation = relationship("WalletOperation", back_populates="entries")
+
+
+class UserAvatarFrame(Base):
+    """An avatar frame permanently owned by a reader.
+
+    The visual catalogue lives in application code; this table records only
+    durable ownership and the wallet operation that granted it.
+    """
+
+    __tablename__ = "user_avatar_frames"
+    __table_args__ = (
+        UniqueConstraint("user_id", "frame_slug", name="uq_user_avatar_frame"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    frame_slug = Column(String(48), nullable=False)
+    operation_id = Column(
+        Integer, ForeignKey("wallet_operations.id", ondelete="RESTRICT"), nullable=False, unique=True
+    )
+    acquired_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
 class ReadingRewardClaim(Base):
