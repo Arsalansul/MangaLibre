@@ -31,6 +31,7 @@ class Settings:
     remote_command: str = "/usr/local/sbin/mangalibre-ops"
     allow_deploy: bool = False
     allow_ambiguous_mutations: bool = False
+    allow_moderation_mutations: bool = False
     github_repository: str = ""
     github_app_id: str = ""
     github_app_installation_id: str = ""
@@ -101,6 +102,9 @@ class Settings:
             allow_deploy=_bool_env("MANGALIBRE_OPS_ALLOW_DEPLOY"),
             allow_ambiguous_mutations=_bool_env(
                 "MANGALIBRE_OPS_ALLOW_AMBIGUOUS_MUTATIONS"
+            ),
+            allow_moderation_mutations=_bool_env(
+                "MANGALIBRE_OPS_ALLOW_MODERATION_MUTATIONS"
             ),
             github_repository=os.getenv("MANGALIBRE_GITHUB_REPOSITORY", "").strip(),
             github_app_id=os.getenv("MANGALIBRE_GITHUB_APP_ID", "").strip(),

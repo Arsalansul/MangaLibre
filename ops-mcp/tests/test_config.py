@@ -10,6 +10,7 @@ def test_accepts_ssh_alias_and_https_url():
     )
     assert settings.allow_deploy is False
     assert settings.allow_ambiguous_mutations is False
+    assert settings.allow_moderation_mutations is False
     assert settings.allow_github_mutations is False
 
 

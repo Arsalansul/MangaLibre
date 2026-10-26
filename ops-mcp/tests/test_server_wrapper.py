@@ -19,6 +19,11 @@ def test_wrapper_contains_deploy_safety_invariants():
     assert "ambiguous_queue" in script
     assert "ambiguous-list" in script
     assert "ALLOW_AMBIGUOUS_MUTATIONS" in script
+    assert "moderation-list" in script
+    assert "moderation-decide" in script
+    assert "ALLOW_MODERATION_MUTATIONS" in script
+    assert "mangalibre-moderation.lock" in script
+    assert "app.scripts.moderation_ops" in script
     assert "mangalibre-ambiguous.lock" in script
     assert "app.scripts.ambiguous_ops" in script
     assert "recent_orphans" in script
@@ -30,4 +35,4 @@ def test_wrapper_contains_deploy_safety_invariants():
 
 def test_wrapper_rejects_unknown_commands():
     script = WRAPPER.read_text(encoding="utf-8")
-    assert "ambiguous-merge-link, preflight, deploy" in script
+    assert "moderation-decide, ambiguous-list" in script

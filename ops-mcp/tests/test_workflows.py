@@ -71,6 +71,58 @@ def test_ambiguous_queue_arguments_are_bounded():
         ))
 
 
+def test_moderation_queue_arguments_are_bounded():
+    runner = FakeRunner()
+    asyncio.run(workflows.get_moderation_queue(
+        settings(), runner, page=2, limit=10, status="quarantined", query="Берсерк",
+    ))
+    assert runner.calls[0] == (
+        ("moderation-list", "quarantined", "2", "10", "Берсерк"), 120,
+    )
+    with pytest.raises(ValueError):
+        asyncio.run(workflows.get_moderation_queue(
+            settings(), runner, page=1, limit=31, status="quarantined",
+        ))
+    with pytest.raises(ValueError):
+        asyncio.run(workflows.get_moderation_queue(
+            settings(), runner, page=1, limit=10, status="pending",
+        ))
+    with pytest.raises(ValueError):
+        asyncio.run(workflows.get_moderation_queue(
+            settings(), runner, page=1, limit=10, status="quarantined", query="x\nid",
+        ))
+
+
+def test_moderation_decision_requires_flags_confirmation_and_matching_id():
+    runner = FakeRunner()
+    with pytest.raises(PermissionError):
+        asyncio.run(workflows.decide_moderation(
+            settings(), runner, title_id=17, action="approve",
+            expected_status="quarantined", confirm_title_id=17, confirm=True,
+        ))
+    enabled = settings(allow_moderation_mutations=True)
+    with pytest.raises(ValueError):
+        asyncio.run(workflows.decide_moderation(
+            enabled, runner, title_id=17, action="approve",
+            expected_status="quarantined", confirm_title_id=18, confirm=True,
+        ))
+    asyncio.run(workflows.decide_moderation(
+        enabled, runner, title_id=17, action="block",
+        expected_status="quarantined", confirm_title_id=17, confirm=True,
+    ))
+    assert runner.calls == [
+        (("moderation-decide", "17", "block", "quarantined", "-"), 120),
+    ]
+    asyncio.run(workflows.decide_moderation(
+        enabled, runner, title_id=18, action="set_rating",
+        expected_status="quarantined", confirm_title_id=18, confirm=True,
+        content_rating="explicit",
+    ))
+    assert runner.calls[-1] == (
+        ("moderation-decide", "18", "set_rating", "quarantined", "explicit"), 120,
+    )
+
+
 def test_ambiguous_mutations_require_both_feature_flag_and_confirmation():
     runner = FakeRunner()
     with pytest.raises(PermissionError):

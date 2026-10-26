@@ -15,6 +15,13 @@
   `retired_chapter_diagnostics`. Последний показывает сохранённые baseline,
   settled/young, streak и до пяти затронутых тайтлов на источник за последние
   48 часов; он не принимает SQL или параметры выборки от вызывающей стороны.
+- `mangalibre_moderation_queue` — постранично показывает карантин и другие
+  статусы модерации: описание, возрастную категорию, причины, найденные
+  фрагменты, источники и URL обложки. Поддерживает поиск по названию или ID.
+- `mangalibre_moderation_decide` — допускает, блокирует, повторно проверяет или
+  исправляет возрастную категорию одного уже просмотренного тайтла. Требует
+  ожидаемый текущий статус, повтор ID и
+  явное подтверждение, поэтому устаревшее решение не применяется молча.
 - `mangalibre_deploy_preflight` — clean tree, точный SHA `origin/master`,
   fast-forward, свежая канарейка, Compose и диск.
 - `mangalibre_deploy` — backup PostgreSQL и выкладка точного SHA через
@@ -124,7 +131,8 @@ bash install.sh
 Установщик копирует wrapper и конфиг в root-owned системные пути, проверяет
 отдельное правило `sudoers` через `visudo` и сразу запускает read-only `status`
 от имени `codexagent`. В `/etc/mangalibre-ops.conf` сначала оставьте
-`ALLOW_DEPLOY=false` и `ALLOW_AMBIGUOUS_MUTATIONS=false`.
+`ALLOW_DEPLOY=false`, `ALLOW_AMBIGUOUS_MUTATIONS=false` и
+`ALLOW_MODERATION_MUTATIONS=false`.
 
 ## Установка
 
@@ -149,6 +157,7 @@ MANGALIBRE_OPS_HEALTH_URL = "https://mangalibre.com/api/health"
 MANGALIBRE_OPS_REMOTE_COMMAND = "/usr/local/sbin/mangalibre-ops"
 MANGALIBRE_OPS_ALLOW_DEPLOY = "false"
 MANGALIBRE_OPS_ALLOW_AMBIGUOUS_MUTATIONS = "false"
+MANGALIBRE_OPS_ALLOW_MODERATION_MUTATIONS = "false"
 MANGALIBRE_GITHUB_REPOSITORY = "Arsalansul/MangaLibre"
 MANGALIBRE_GITHUB_APP_ID = "5184169"
 MANGALIBRE_GITHUB_APP_INSTALLATION_ID = "167764685"
@@ -165,6 +174,16 @@ MANGALIBRE_OPS_ALLOW_GITHUB_MUTATIONS = "false"
 `MANGALIBRE_OPS_ALLOW_AMBIGUOUS_MUTATIONS=true` в локальном окружении MCP,
 после чего перезапустить MCP. Каждый изменяющий инструмент дополнительно
 требует `confirm=true`; read-only просмотр и preview доступны без флагов.
+
+Решения по карантину требуют одновременно установить
+`ALLOW_MODERATION_MUTATIONS=true` в root-owned конфиге VPS и
+`MANGALIBRE_OPS_ALLOW_MODERATION_MUTATIONS=true` в локальном окружении MCP,
+после чего перезапустить MCP. Перед решением сначала вызовите
+`mangalibre_moderation_queue`, затем передайте увиденные `title_id` и
+`moderation_status` в `mangalibre_moderation_decide`, повторите ID в
+`confirm_title_id` и установите `confirm=true`. Доступны действия `approve`,
+`block`, `recheck` и `set_rating`; последнее требует `content_rating`.
+Произвольное редактирование тайтла через MCP не разрешено.
 
 GitHub-инструменты работают локально и не используют SSH или production
 backend. PEM-файл должен лежать вне репозитория. GitHub App должна иметь для

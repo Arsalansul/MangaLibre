@@ -3,6 +3,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
+from app.api.admin import ModerationDecisionRequest, moderate_title
 from app.api.catalog import get_title
 from app.models.models import Base, Title
 from app.services.content_moderation import (
@@ -17,11 +18,12 @@ from app.services.content_moderation import (
 
 def a_title(name: str = "Ordinary story", **fields) -> Title:
     moderation_override = fields.pop("moderation_override", False)
+    moderation_status = fields.pop("moderation_status", PUBLIC)
     return Title(
         mangadex_id="moderation-test",
         title=name,
         content_rating="safe",
-        moderation_status=PUBLIC,
+        moderation_status=moderation_status,
         moderation_override=moderation_override,
         **fields,
     )
@@ -109,5 +111,36 @@ async def test_quarantined_title_returns_a_real_catalogue_404():
             with pytest.raises(HTTPException) as missing:
                 await get_title(title.id, db)
             assert missing.value.status_code == 404
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_mcp_moderation_decision_rejects_a_stale_status():
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with sessions() as db:
+            title = a_title("Queued title", moderation_status=QUARANTINED)
+            db.add(title)
+            await db.commit()
+            with pytest.raises(HTTPException) as stale:
+                await moderate_title(
+                    title.id,
+                    ModerationDecisionRequest(
+                        action="approve", expected_status=PUBLIC,
+                    ),
+                    current_user=type("Operator", (), {"id": "mcp-test"})(),
+                    db=db,
+                )
+            assert stale.value.status_code == 409
+            await db.refresh(title)
+            assert title.moderation_status == QUARANTINED
     finally:
         await engine.dispose()

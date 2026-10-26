@@ -4,3 +4,4 @@ HEALTH_URL=https://mangalibre.com/api/health
 BRANCH=master
 ALLOW_DEPLOY=false
 ALLOW_AMBIGUOUS_MUTATIONS=false
+ALLOW_MODERATION_MUTATIONS=false

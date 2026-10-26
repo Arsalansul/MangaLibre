@@ -89,6 +89,10 @@ class MangaBuffCollectionImportRequest(BaseModel):
 
 class ModerationDecisionRequest(BaseModel):
     action: str = Field(pattern="^(approve|block|recheck|set_rating)$")
+    expected_status: str | None = Field(
+        default=None,
+        pattern="^(public|quarantined|blocked)$",
+    )
     content_rating: str | None = Field(
         default=None,
         pattern="^(safe|mature|suggestive|explicit)$",
@@ -98,6 +102,7 @@ class ModerationDecisionRequest(BaseModel):
 @router.get("/moderation/titles")
 async def moderation_titles(
     page: int = Query(1, ge=1),
+    page_size: int = Query(30, ge=1, le=30),
     status: str = Query("quarantined", pattern="^(all|quarantined|blocked|public)$"),
     q: str = Query("", max_length=120),
     current_user: User = Depends(get_current_admin),
@@ -118,7 +123,6 @@ async def moderation_titles(
         if query.isdigit():
             search_filters.append(Title.id == int(query))
         filters.append(or_(*search_filters))
-    page_size = 30
     total = int(await db.scalar(select(func.count(Title.id)).where(*filters)) or 0)
     titles = (await db.scalars(
         select(Title)
@@ -167,6 +171,12 @@ async def moderate_title(
     )
     if title is None:
         raise HTTPException(404, "Тайтл не найден")
+    if (payload.expected_status is not None
+            and title.moderation_status != payload.expected_status):
+        raise HTTPException(
+            409,
+            f"Статус тайтла изменился: {title.moderation_status}",
+        )
     from app.services.content_moderation import (
         BLOCKED, PUBLIC, apply_automatic_moderation,
     )

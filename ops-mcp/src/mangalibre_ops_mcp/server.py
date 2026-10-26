@@ -86,6 +86,42 @@ async def mangalibre_db_report(report: str) -> dict[str, object]:
 @mcp.tool(annotations=ToolAnnotations(
     readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True
 ))
+async def mangalibre_moderation_queue(page: int = 1, limit: int = 10,
+                                      status: str = "quarantined",
+                                      query: str = "") -> dict[str, object]:
+    """List moderation titles with evidence, metadata, cover URL, and sources."""
+    try:
+        settings, runner = _context()
+        return await workflows.get_moderation_queue(
+            settings, runner, page=page, limit=limit, status=status, query=query,
+        )
+    except Exception as exc:
+        return _safe_error(exc)
+
+
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True
+))
+async def mangalibre_moderation_decide(
+    title_id: int, action: str, expected_status: str,
+    confirm_title_id: int, confirm: bool = False,
+    content_rating: str | None = None,
+) -> dict[str, object]:
+    """Approve, block, or recheck one reviewed title with stale-state protection."""
+    try:
+        settings, runner = _context()
+        return await workflows.decide_moderation(
+            settings, runner, title_id=title_id, action=action,
+            expected_status=expected_status, confirm_title_id=confirm_title_id,
+            confirm=confirm, content_rating=content_rating,
+        )
+    except Exception as exc:
+        return _safe_error(exc)
+
+
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True
+))
 async def mangalibre_parser_issues(
     state: str = "open", limit: int = 50
 ) -> dict[str, object]:

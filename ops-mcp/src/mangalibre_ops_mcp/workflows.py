@@ -19,6 +19,7 @@ REPORTS = frozenset({
 })
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _SOURCE = re.compile(r"^[a-z0-9_-]{0,64}$")
+_MODERATION_QUERY = re.compile(r"^[^\r\n\x00]{0,120}$")
 
 
 def _issue_number(value: int) -> int:
@@ -108,6 +109,58 @@ async def get_db_report(settings: Settings, runner: Runner,
     if report not in REPORTS:
         raise ValueError(f"report must be one of: {', '.join(sorted(REPORTS))}")
     return _result(f"db_report:{report}", await runner.run("db-report", report))
+
+
+async def get_moderation_queue(settings: Settings, runner: Runner, *, page: int,
+                               limit: int, status: str,
+                               query: str = "") -> dict[str, object]:
+    if page < 1:
+        raise ValueError("page must be positive")
+    if not 1 <= limit <= 30:
+        raise ValueError("limit must be between 1 and 30")
+    if status not in {"all", "quarantined", "blocked", "public"}:
+        raise ValueError("status must be all, quarantined, blocked or public")
+    if not _MODERATION_QUERY.fullmatch(query):
+        raise ValueError("query must be one line containing at most 120 characters")
+    return _result(
+        "moderation_queue",
+        await runner.run(
+            "moderation-list", status, str(page), str(limit), query, timeout=120,
+        ),
+    )
+
+
+async def decide_moderation(settings: Settings, runner: Runner, *, title_id: int,
+                            action: str, expected_status: str,
+                            confirm_title_id: int, confirm: bool,
+                            content_rating: str | None = None) -> dict[str, object]:
+    if not confirm:
+        raise ValueError("confirm must be true")
+    if not settings.allow_moderation_mutations:
+        raise PermissionError(
+            "moderation mutations are disabled locally; set "
+            "MANGALIBRE_OPS_ALLOW_MODERATION_MUTATIONS=true"
+        )
+    if (not isinstance(title_id, int) or isinstance(title_id, bool) or title_id < 1
+            or confirm_title_id != title_id):
+        raise ValueError("confirm_title_id must exactly match the positive title_id")
+    if action not in {"approve", "block", "recheck", "set_rating"}:
+        raise ValueError("action must be approve, block, recheck or set_rating")
+    if expected_status not in {"public", "quarantined", "blocked"}:
+        raise ValueError("expected_status must be public, quarantined or blocked")
+    if action == "set_rating" and content_rating not in {
+        "safe", "mature", "suggestive", "explicit",
+    }:
+        raise ValueError("set_rating requires a valid content_rating")
+    if action != "set_rating" and content_rating is not None:
+        raise ValueError("content_rating is accepted only for set_rating")
+    return _result(
+        "moderation_decision",
+        await runner.run(
+            "moderation-decide", str(title_id), action, expected_status,
+            content_rating or "-", timeout=120,
+        ),
+    )
 
 
 async def get_ambiguous_queue(settings: Settings, runner: Runner, *, page: int,
