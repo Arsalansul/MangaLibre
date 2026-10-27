@@ -9,6 +9,7 @@ import { Menu, Search, User, BookOpen, LogOut, Database, Users, UserRoundCheck, 
 import { useAuth } from "@/lib/auth";
 import { fetchFriendSummary, fetchWallet } from "@/lib/api";
 import { SearchAutocomplete } from "@/components/search-autocomplete";
+import { FramedAvatar } from "@/components/framed-avatar";
 import { localize, UI_LOCALE_LABELS, useTranslations, useUiLocale, type UiLocale } from "@/stores/ui-locale";
 
 // Listed twice below -- as a dropdown from sm up, as flat rows in the burger
@@ -254,17 +255,7 @@ export function Header() {
                   : t("profile")}
               >
                 {user ? (
-                  <span className="header-avatar" aria-hidden="true">
-                    {user.username.slice(0, 1).toUpperCase()}
-                    {user.avatar && (
-                      <img
-                        key={user.avatar}
-                        src={user.avatar}
-                        alt=""
-                        onError={(event) => { event.currentTarget.style.display = "none"; }}
-                      />
-                    )}
-                  </span>
+                  <FramedAvatar className="header-avatar" src={user.avatar} fallback={user.username.slice(0, 1).toUpperCase()} frame={user.active_avatar_frame} compact />
                 ) : (
                   <User className="w-4 h-4" />
                 )}

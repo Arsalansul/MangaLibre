@@ -31,10 +31,10 @@ async def optional_user_id(token: Optional[str] = Depends(optional_oauth2)) -> O
         return None
 
 
-def _response(comment: Comment, username: str, avatar: str | None = None, my_reaction: Optional[int] = None, replies=None):
+def _response(comment: Comment, username: str, avatar: str | None = None, avatar_frame: str | None = None, my_reaction: Optional[int] = None, replies=None):
     return CommentResponse(
         id=comment.id, title_id=comment.title_id, logical_chapter_id=comment.logical_chapter_id,
-        user_id=comment.user_id, username=username, avatar=absolute_media_url(avatar),
+        user_id=comment.user_id, username=username, avatar=absolute_media_url(avatar), avatar_frame=avatar_frame,
         text="" if comment.is_deleted else comment.text, parent_id=comment.parent_id,
         likes_count=comment.likes_count or 0, dislikes_count=comment.dislikes_count or 0,
         score=(comment.likes_count or 0) - (comment.dislikes_count or 0),
@@ -46,23 +46,23 @@ def _response(comment: Comment, username: str, avatar: str | None = None, my_rea
 
 async def _list_comments(db: AsyncSession, target_filter, sort: str, user_id: Optional[int]):
     order = (Comment.likes_count - Comment.dislikes_count).desc() if sort == "popular" else Comment.created_at.desc()
-    roots = (await db.execute(select(Comment, User.username, User.avatar).join(User)
+    roots = (await db.execute(select(Comment, User.username, User.avatar, User.active_avatar_frame).join(User)
         .where(target_filter, Comment.parent_id.is_(None)).order_by(order, Comment.created_at.desc()))).all()
     if not roots:
         return []
-    root_ids = [comment.id for comment, _, _ in roots]
-    reply_rows = (await db.execute(select(Comment, User.username, User.avatar).join(User)
+    root_ids = [comment.id for comment, _, _, _ in roots]
+    reply_rows = (await db.execute(select(Comment, User.username, User.avatar, User.active_avatar_frame).join(User)
         .where(Comment.parent_id.in_(root_ids)).order_by(Comment.created_at.asc()))).all()
-    ids = root_ids + [c.id for c, _, _ in reply_rows]
+    ids = root_ids + [c.id for c, _, _, _ in reply_rows]
     reactions = {}
     if user_id:
         user_reactions = (await db.execute(select(CommentReaction).where(
             CommentReaction.user_id == user_id, CommentReaction.comment_id.in_(ids)))).scalars()
         reactions = {r.comment_id: r.value for r in user_reactions}
     by_parent = {}
-    for reply, username, avatar in reply_rows:
-        by_parent.setdefault(reply.parent_id, []).append(_response(reply, username, avatar, reactions.get(reply.id)))
-    return [_response(c, username, avatar, reactions.get(c.id), by_parent.get(c.id)) for c, username, avatar in roots]
+    for reply, username, avatar, avatar_frame in reply_rows:
+        by_parent.setdefault(reply.parent_id, []).append(_response(reply, username, avatar, avatar_frame, reactions.get(reply.id)))
+    return [_response(c, username, avatar, avatar_frame, reactions.get(c.id), by_parent.get(c.id)) for c, username, avatar, avatar_frame in roots]
 
 
 @router.get("/titles/{title_id}/comments", response_model=list[CommentResponse])
@@ -138,7 +138,7 @@ async def _create_comment(db, user, data, title_id=None, logical_chapter_id=None
     db.add(comment)
     await db.commit()
     await db.refresh(comment)
-    return _response(comment, user.username, user.avatar)
+    return _response(comment, user.username, user.avatar, user.active_avatar_frame)
 
 
 @router.post("/titles/{title_id}/comments", response_model=CommentResponse, status_code=201)
@@ -168,7 +168,7 @@ async def edit_comment(comment_id: int, data: CommentUpdate, user: User = Depend
     comment.text, comment.is_spoiler, comment.edited_at = text, data.is_spoiler, datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(comment)
-    return _response(comment, user.username, user.avatar)
+    return _response(comment, user.username, user.avatar, user.active_avatar_frame)
 
 
 @router.delete("/comments/{comment_id}", status_code=204)

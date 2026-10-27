@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
+from uuid import uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -67,6 +68,37 @@ async def list_operations(
         )
     ).all()
     return int(total or 0), list(operations)
+
+
+async def grant_admin_bonus(
+    db: AsyncSession, *, user_id: int, amount: int, reason: str, admin_id: int
+) -> WalletOperation:
+    """Credit a support bonus and append its immutable audit record."""
+    moment = datetime.now(timezone.utc)
+    user = await db.scalar(select(User).where(User.id == user_id).with_for_update())
+    if user is None:
+        raise LookupError("user_not_found")
+    balance = await db.get(WalletBalance, user_id)
+    if balance is None:
+        balance = WalletBalance(user_id=user_id)
+        db.add(balance)
+        await db.flush()
+    balance.bonus_balance += amount
+    balance.updated_at = moment
+    operation = WalletOperation(
+        user_id=user_id,
+        kind="adjustment",
+        idempotency_key=f"admin-bonus:{user_id}:{uuid4().hex}",
+        reference_type="admin_bonus",
+        reference_id=str(admin_id),
+        details={"reason": reason, "admin_id": admin_id},
+        balance_after=total_balance(balance),
+        created_at=moment,
+    )
+    operation.entries.append(WalletEntry(bucket="bonus", amount=amount, created_at=moment))
+    db.add(operation)
+    await db.flush()
+    return operation
 
 
 async def daily_earned(

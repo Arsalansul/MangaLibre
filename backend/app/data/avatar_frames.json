@@ -1,0 +1,79 @@
+[
+  {
+    "slug": "binding",
+    "name_ru": "Переплёт",
+    "name_en": "Binding",
+    "description_ru": "Тонкие бронзовые уголки старого переплёта.",
+    "description_en": "Fine bronze corners from an old binding.",
+    "price": 100,
+    "rarity": "common",
+    "status": "active",
+    "sort_order": 10
+  },
+  {
+    "slug": "ex-libris",
+    "name_ru": "Экслибрис",
+    "name_en": "Ex Libris",
+    "description_ru": "Книжный орнамент с редким ржаво-красным акцентом.",
+    "description_en": "A bookplate ornament with a restrained rust accent.",
+    "price": 300,
+    "rarity": "rare",
+    "status": "active",
+    "sort_order": 20
+  },
+  {
+    "slug": "silver-imprint",
+    "name_ru": "Серебряный оттиск",
+    "name_en": "Silver Imprint",
+    "description_ru": "Холодное серебро с медленным переливом по гравированному контуру.",
+    "description_en": "Cool silver with a slow shimmer along an engraved contour.",
+    "price": 750,
+    "rarity": "rare",
+    "status": "active",
+    "sort_order": 30
+  },
+  {
+    "slug": "crimson-eclipse",
+    "name_ru": "Алое затмение",
+    "name_en": "Crimson Eclipse",
+    "description_ru": "Чернёный металл и алые дуги, медленно сходящиеся вокруг портрета.",
+    "description_en": "Blackened metal and crimson arcs slowly converging around the portrait.",
+    "price": 900,
+    "rarity": "epic",
+    "status": "active",
+    "sort_order": 40
+  },
+  {
+    "slug": "golden-chapter",
+    "name_ru": "Золотая глава",
+    "name_en": "Golden Chapter",
+    "description_ru": "Праздничный переплёт с сусальным золотом и бегущим бликом.",
+    "description_en": "A ceremonial binding in gold leaf with a travelling gleam.",
+    "price": 1200,
+    "rarity": "epic",
+    "status": "active",
+    "sort_order": 50
+  },
+  {
+    "slug": "moonlit-archive",
+    "name_ru": "Лунный архив",
+    "name_en": "Moonlit Archive",
+    "description_ru": "Холодная архивная сталь, лунные серпы и мерцающие звёздные метки.",
+    "description_en": "Cold archival steel, lunar crescents and shimmering star marks.",
+    "price": 1600,
+    "rarity": "legendary",
+    "status": "active",
+    "sort_order": 60
+  },
+  {
+    "slug": "living-ink",
+    "name_ru": "Живые чернила",
+    "name_en": "Living Ink",
+    "description_ru": "Редкий оттиск, чьи чернильные штрихи никогда не повторяют один ритм.",
+    "description_en": "A rare imprint whose ink strokes never repeat the same rhythm.",
+    "price": 2000,
+    "rarity": "legendary",
+    "status": "active",
+    "sort_order": 70
+  }
+]

@@ -20,7 +20,7 @@ from app.models.models import (
     WalletEntry,
     WalletOperation,
 )
-from app.services.wallet import claim_reading_reward
+from app.services.wallet import claim_reading_reward, grant_admin_bonus
 
 
 async def _database():
@@ -242,6 +242,29 @@ async def test_admin_wallet_returns_404_for_unknown_user():
         with pytest.raises(HTTPException) as error:
             await inspect_user_wallet(999_999, 0, 20, admin, db)
         assert error.value.status_code == 404
+    finally:
+        await db.close()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_admin_bonus_is_audited_in_bonus_bucket():
+    engine, db = await _database()
+    try:
+        admin = User(username="admin", email="admin-bonus@example.com", hashed_password="unused", is_admin=True)
+        reader = User(username="reader", email="reader-bonus@example.com", hashed_password="unused")
+        db.add_all([admin, reader])
+        await db.flush()
+        operation = await grant_admin_bonus(
+            db, user_id=reader.id, amount=500, reason="Тестирование магазина", admin_id=admin.id
+        )
+        await db.commit()
+        balance = await db.get(WalletBalance, reader.id)
+        assert balance is not None and balance.bonus_balance == 500
+        assert operation.kind == "adjustment"
+        assert operation.balance_after == 500
+        assert operation.details == {"reason": "Тестирование магазина", "admin_id": admin.id}
+        assert operation.entries[0].bucket == "bonus" and operation.entries[0].amount == 500
     finally:
         await db.close()
         await engine.dispose()

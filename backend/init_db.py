@@ -19,6 +19,7 @@ from app.database.session import engine, async_session
 from app.models.models import Base, Genre, GenreAlias
 from app.services.genre_vocabulary import CANON, alias_key, iter_aliases
 from app.services.title_index import NAME_KEY_VERSION
+from app.services.avatar_frames import seed_avatar_frames
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -104,6 +105,24 @@ async def create_tables():
         await conn.execute(text(
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS active_avatar_frame VARCHAR(48)"
         ))
+        await conn.execute(text("ALTER TABLE avatar_frames ADD COLUMN IF NOT EXISTS rarity VARCHAR(16)"))
+        await conn.execute(text("""
+            UPDATE avatar_frames SET rarity = CASE
+                WHEN price >= 1500 THEN 'legendary'
+                WHEN price >= 800 THEN 'epic'
+                WHEN price >= 300 THEN 'rare'
+                ELSE 'common'
+            END WHERE rarity IS NULL
+        """))
+        await conn.execute(text("ALTER TABLE avatar_frames ALTER COLUMN rarity SET DEFAULT 'common'"))
+        await conn.execute(text("ALTER TABLE avatar_frames ALTER COLUMN rarity SET NOT NULL"))
+        await conn.execute(text("""
+            DO $$ BEGIN
+                ALTER TABLE avatar_frames ADD CONSTRAINT ck_avatar_frame_rarity
+                CHECK (rarity IN ('common', 'rare', 'epic', 'legendary'));
+            EXCEPTION WHEN duplicate_object THEN NULL;
+            END $$
+        """))
         # create_all does not add columns to an existing Docker volume. Keep the
         # lightweight development startup compatible with pre-migration data.
         await conn.execute(text(
@@ -1124,8 +1143,35 @@ async def seed_genres():
     logger.info("Словарь: %d жанров и тегов, %d написаний обновлено", len(CANON), added)
 
 
+async def seed_frame_catalog():
+    """Add built-in products once; subsequent catalogue edits belong to PostgreSQL."""
+    async with async_session() as db:
+        added = await seed_avatar_frames(db)
+        await db.commit()
+    logger.info("Каталог рамок: добавлено %d", added)
+
+
+async def ensure_avatar_frame_constraints():
+    """Add the legacy ownership FK only after its catalogue rows have been seeded."""
+    async with engine.begin() as conn:
+        await conn.execute(text("""
+            DO $$ BEGIN
+                ALTER TABLE user_avatar_frames
+                ADD CONSTRAINT fk_user_avatar_frames_catalog
+                FOREIGN KEY (frame_slug) REFERENCES avatar_frames(slug) ON DELETE RESTRICT
+                NOT VALID;
+            EXCEPTION WHEN duplicate_object THEN NULL;
+            END $$
+        """))
+        await conn.execute(text(
+            "ALTER TABLE user_avatar_frames VALIDATE CONSTRAINT fk_user_avatar_frames_catalog"
+        ))
+
+
 async def main():
     await create_tables()
+    await seed_frame_catalog()
+    await ensure_avatar_frame_constraints()
     await seed_genres()
     logger.info("Инициализация завершена!")
 

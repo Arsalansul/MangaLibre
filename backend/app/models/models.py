@@ -787,12 +787,42 @@ class WalletEntry(Base):
     operation = relationship("WalletOperation", back_populates="entries")
 
 
-class UserAvatarFrame(Base):
-    """An avatar frame permanently owned by a reader.
+class AvatarFrame(Base):
+    """A sellable avatar-frame product. PostgreSQL is the catalogue authority."""
 
-    The visual catalogue lives in application code; this table records only
-    durable ownership and the wallet operation that granted it.
-    """
+    __tablename__ = "avatar_frames"
+    __table_args__ = (
+        CheckConstraint("price >= 0", name="ck_avatar_frame_price_nonnegative"),
+        CheckConstraint(
+            "status IN ('draft', 'active', 'archived')", name="ck_avatar_frame_status"
+        ),
+        CheckConstraint(
+            "rarity IN ('common', 'rare', 'epic', 'legendary')",
+            name="ck_avatar_frame_rarity",
+        ),
+        CheckConstraint(
+            "ends_at IS NULL OR starts_at IS NULL OR ends_at > starts_at",
+            name="ck_avatar_frame_sale_window",
+        ),
+    )
+
+    slug = Column(String(48), primary_key=True)
+    name_ru = Column(String(120), nullable=False)
+    name_en = Column(String(120), nullable=False)
+    description_ru = Column(Text, nullable=False, default="", server_default="")
+    description_en = Column(Text, nullable=False, default="", server_default="")
+    price = Column(Integer, nullable=False)
+    rarity = Column(String(16), nullable=False, default="common", server_default="common")
+    status = Column(String(16), nullable=False, default="draft", server_default="draft", index=True)
+    sort_order = Column(Integer, nullable=False, default=0, server_default="0")
+    starts_at = Column(DateTime(timezone=True), nullable=True)
+    ends_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class UserAvatarFrame(Base):
+    """An avatar frame permanently owned by a reader."""
 
     __tablename__ = "user_avatar_frames"
     __table_args__ = (
@@ -801,7 +831,13 @@ class UserAvatarFrame(Base):
 
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    frame_slug = Column(String(48), nullable=False)
+    frame_slug = Column(
+        String(48),
+        ForeignKey(
+            "avatar_frames.slug", ondelete="RESTRICT", name="fk_user_avatar_frames_catalog"
+        ),
+        nullable=False,
+    )
     operation_id = Column(
         Integer, ForeignKey("wallet_operations.id", ondelete="RESTRICT"), nullable=False, unique=True
     )

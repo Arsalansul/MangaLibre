@@ -209,6 +209,7 @@ export interface WalletTransaction {
     title_id?: number;
     title?: string;
     chapter_number?: string;
+    reason?: string;
   };
   created_at: string;
 }
@@ -297,12 +298,13 @@ export interface PublicProfile {
 }
 
 export interface AvatarFrameItem {
-  slug: "binding" | "ex-libris";
+  slug: "binding" | "ex-libris" | "silver-imprint" | "crimson-eclipse" | "golden-chapter" | "moonlit-archive" | "living-ink";
   name_ru: string;
   name_en: string;
   description_ru: string;
   description_en: string;
   price: number;
+  rarity: "common" | "rare" | "epic" | "legendary";
   owned: boolean;
   active: boolean;
 }
@@ -689,6 +691,7 @@ export interface Comment {
   created_at: string;
   username: string;
   avatar: string | null;
+  avatar_frame: string | null;
   replies: Comment[];
 }
 

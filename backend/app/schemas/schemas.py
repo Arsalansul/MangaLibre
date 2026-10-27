@@ -366,6 +366,16 @@ class AdminWalletResponse(BaseModel):
     history: WalletHistoryResponse
 
 
+class AdminWalletGrantRequest(BaseModel):
+    amount: int = Field(ge=1, le=10000)
+    reason: str = Field(min_length=3, max_length=240)
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str) -> str:
+        return value.strip()
+
+
 class ReadingRewardResponse(BaseModel):
     awarded: bool
     amount: int
@@ -382,6 +392,7 @@ class AvatarFrameItemResponse(BaseModel):
     description_ru: str
     description_en: str
     price: int
+    rarity: Literal["common", "rare", "epic", "legendary"]
     owned: bool
     active: bool
 
@@ -800,6 +811,7 @@ class CommentResponse(BaseModel):
     created_at: datetime
     username: str
     avatar: Optional[str] = None
+    avatar_frame: Optional[str] = None
     replies: list["CommentResponse"] = Field(default_factory=list)
 
     class Config:

@@ -19,13 +19,14 @@ from app.models.models import (
 from app.core.team_auth import load_team
 from app.schemas.schemas import (
     AdminWalletResponse,
+    AdminWalletGrantRequest,
     TeamCreateRequest,
     TeamMemberRequest,
     TeamPublic,
     WalletHistoryResponse,
     WalletTransactionResponse,
 )
-from app.services.wallet import get_balance, list_operations, total_balance
+from app.services.wallet import get_balance, grant_admin_bonus, list_operations, total_balance
 from app.services.sync_service import SyncService
 from app.services.source_sweep import sweep_sources, sweepable_source_keys
 from app.services.chapter_providers import TitleSearchProvider, chapter_provider_registry
@@ -1274,6 +1275,28 @@ async def inspect_user_wallet(
         bonus=balance.bonus_balance if balance else 0,
         history=history,
     )
+
+
+@router.post("/wallet/users/{user_id}/grant", response_model=AdminWalletResponse)
+async def grant_user_libra(
+    user_id: int,
+    payload: AdminWalletGrantRequest,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Grant bonus Libra for support and testing with a visible audit reason."""
+    try:
+        await grant_admin_bonus(
+            db,
+            user_id=user_id,
+            amount=payload.amount,
+            reason=payload.reason,
+            admin_id=current_user.id,
+        )
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
+    await db.commit()
+    return await inspect_user_wallet(user_id, 0, 20, current_user, db)
 
 
 @router.get("/teams/{slug}/members", response_model=list[AdminTeamMember])

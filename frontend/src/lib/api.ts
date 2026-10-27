@@ -868,6 +868,11 @@ export async function fetchAdminWallet(
   return data;
 }
 
+export async function grantAdminLibra(userId: number, amount: number, reason: string): Promise<AdminWallet> {
+  const { data } = await api.post<AdminWallet>(`/api/admin/wallet/users/${userId}/grant`, { amount, reason });
+  return data;
+}
+
 export async function createTeam(payload: {
   slug: string;
   name: string;
