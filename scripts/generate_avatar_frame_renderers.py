@@ -40,7 +40,7 @@ def main() -> None:
                     raise SystemExit(f"renderer asset must be square: {path}")
                 source = source.convert("RGBA")
                 for label, size in RASTER_SIZES.items():
-                    filename = f"{key}-{size}.webp"
+                    filename = f"{key}-v{item['version']}-{size}.webp"
                     target = ASSETS / filename
                     temporary = target.with_suffix(".webp.tmp")
                     source.resize((size, size), Image.Resampling.LANCZOS).save(

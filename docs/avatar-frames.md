@@ -17,7 +17,8 @@ until its renderer is present in the deployed application.
    ```
 
    It refuses missing assets, duplicate keys and stale hashes, generates physical
-   96px/384px/768px WebP derivatives with their hashes, then regenerates
+   versioned WebP derivatives (`slug-v{version}-96.webp`, `-384.webp`, `-768.webp`)
+   with their hashes, then regenerates
    `frontend/src/generated/avatar-frame-renderers.ts`. Compact lists use 96px,
    shop cards use 384px, and profile/large previews use 768px.
 4. Add optional frame-specific effects in `framed-avatar.module.css`. Without
@@ -42,6 +43,8 @@ running the generator and deploying.
   lookup.
 - A purchase includes `render_key`, `render_version` and `asset_hash`; stale
   clients receive `409` before Libra is spent.
+- Increment `version` whenever a renderer changes. The version is part of every
+  generated asset URL, so browser and CDN caches cannot serve the previous art.
 - Never activate a renderer before both application images are deployed.
 - A rollback may keep owned products in PostgreSQL, but unsupported products
   are hidden from an older shop. Archive newly introduced products before a

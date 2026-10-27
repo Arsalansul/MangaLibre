@@ -64,17 +64,17 @@ export const avatarFrameRendererList = [
     ],
     "assets": {
       "compact": {
-        "file": "ember-dragon-96.webp",
+        "file": "ember-dragon-v1-96.webp",
         "size": 96,
         "hash": "73255e39364393d8421eb4e844196d9742baeb8d3905d1a01c27467a05cc9bc3"
       },
       "medium": {
-        "file": "ember-dragon-384.webp",
+        "file": "ember-dragon-v1-384.webp",
         "size": 384,
         "hash": "98235a8264a53d066c2b7b9664d34f37153246e4aac2f3326e877b91f7003393"
       },
       "large": {
-        "file": "ember-dragon-768.webp",
+        "file": "ember-dragon-v1-768.webp",
         "size": 768,
         "hash": "0cc098b5627593676dfb00259d3217f155eac91fdde4ae19986fcaf1801777e7"
       }
@@ -94,17 +94,17 @@ export const avatarFrameRendererList = [
     ],
     "assets": {
       "compact": {
-        "file": "crimson-roses-96.webp",
+        "file": "crimson-roses-v1-96.webp",
         "size": 96,
         "hash": "370aba07756446a3d4dde984ae555959e9868ec1f3191530c63db106649b0ef0"
       },
       "medium": {
-        "file": "crimson-roses-384.webp",
+        "file": "crimson-roses-v1-384.webp",
         "size": 384,
         "hash": "86af44277a927fb683d093536768184d33c9f596ed01dee0805a613f1771ad45"
       },
       "large": {
-        "file": "crimson-roses-768.webp",
+        "file": "crimson-roses-v1-768.webp",
         "size": 768,
         "hash": "dba4104affbc408e526176e4dbac39fc20daced834d393497f5f49732c32ca73"
       }
@@ -124,17 +124,17 @@ export const avatarFrameRendererList = [
     ],
     "assets": {
       "compact": {
-        "file": "moon-kitsune-96.webp",
+        "file": "moon-kitsune-v1-96.webp",
         "size": 96,
         "hash": "f3e7e8b6a859af6d1b85c063acd147a7ff086f381289da192406a94f71815b46"
       },
       "medium": {
-        "file": "moon-kitsune-384.webp",
+        "file": "moon-kitsune-v1-384.webp",
         "size": 384,
         "hash": "b2f3a11d42b412fa7b2d7c3aa4aae40dd5173492aef098acc7d83a1c041baa4b"
       },
       "large": {
-        "file": "moon-kitsune-768.webp",
+        "file": "moon-kitsune-v1-768.webp",
         "size": 768,
         "hash": "5c1e0cc29ae1f665ff965a8dd1cc0864869dbdd7214566fb04ed2e6f54ac4890"
       }
@@ -154,17 +154,17 @@ export const avatarFrameRendererList = [
     ],
     "assets": {
       "compact": {
-        "file": "sumi-koi-96.webp",
+        "file": "sumi-koi-v1-96.webp",
         "size": 96,
         "hash": "b0bcb1852d37f5c46653fea6182133d53588696e80837c5f2b06c1d30029f851"
       },
       "medium": {
-        "file": "sumi-koi-384.webp",
+        "file": "sumi-koi-v1-384.webp",
         "size": 384,
         "hash": "786523ff2ea943db5f8ce3c9831c1a4cce365f150310aefe23b0fc9ca8eb2410"
       },
       "large": {
-        "file": "sumi-koi-768.webp",
+        "file": "sumi-koi-v1-768.webp",
         "size": 768,
         "hash": "0823be8a5e871f4ec36bfe7bc1de63e87aae48d645d59f2cc219848449cf51f8"
       }
@@ -184,17 +184,17 @@ export const avatarFrameRendererList = [
     ],
     "assets": {
       "compact": {
-        "file": "arcane-ofuda-96.webp",
+        "file": "arcane-ofuda-v1-96.webp",
         "size": 96,
         "hash": "ff290b4ae599dd8ccf038f6c0e91570e51cbdacfcb221b67699f1254fcdcd62c"
       },
       "medium": {
-        "file": "arcane-ofuda-384.webp",
+        "file": "arcane-ofuda-v1-384.webp",
         "size": 384,
         "hash": "881f93abca3026e5f6b40b2a5923b271c6d114fbede7e5d9c881b8598c18dd85"
       },
       "large": {
-        "file": "arcane-ofuda-768.webp",
+        "file": "arcane-ofuda-v1-768.webp",
         "size": 768,
         "hash": "e0c20cd51810da858286c2846c9baaf17ef2a8c2acaa9c89b4140a672af97234"
       }
