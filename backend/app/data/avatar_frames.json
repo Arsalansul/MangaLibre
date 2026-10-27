@@ -75,5 +75,93 @@
     "rarity": "legendary",
     "status": "active",
     "sort_order": 70
+  },
+  {
+    "slug": "field-herbarium",
+    "name_ru": "Полевой гербарий",
+    "name_en": "Field Herbarium",
+    "description_ru": "Льняной переплёт с веточками, листьями и маленькими полевыми цветами.",
+    "description_en": "A linen binding with sprigs, leaves and tiny field flowers.",
+    "price": 650,
+    "rarity": "rare",
+    "status": "active",
+    "sort_order": 80
+  },
+  {
+    "slug": "sakura-margins",
+    "name_ru": "Сакура на полях",
+    "name_en": "Sakura Margins",
+    "description_ru": "Розовые ветви рукописи, с которых время от времени слетают лепестки.",
+    "description_en": "Rose-tinted manuscript branches that occasionally release their petals.",
+    "price": 1350,
+    "rarity": "epic",
+    "status": "active",
+    "sort_order": 90
+  },
+  {
+    "slug": "midnight-peony",
+    "name_ru": "Ночной пион",
+    "name_en": "Midnight Peony",
+    "description_ru": "Тёмное золото, глубокие лепестки и цветы, медленно раскрывающиеся в сумерках.",
+    "description_en": "Dark gold, deep petals and flowers slowly opening in the twilight.",
+    "price": 2400,
+    "rarity": "legendary",
+    "status": "active",
+    "sort_order": 100
+  },
+  {
+    "slug": "ember-dragon",
+    "name_ru": "Пепельный дракон",
+    "name_en": "Ember Dragon",
+    "description_ru": "Обсидиановая чешуя, тлеющий рубин и скользящий блик. Наведите на рамку, чтобы разбудить дракона.",
+    "description_en": "Obsidian scales, a smouldering ruby and a passing gleam. Hover over the frame to awaken the dragon.",
+    "price": 2400,
+    "rarity": "legendary",
+    "status": "active",
+    "sort_order": 110
+  },
+  {
+    "slug": "crimson-roses",
+    "name_ru": "Багровые розы",
+    "name_en": "Crimson Roses",
+    "description_ru": "Бархатные розы, чёрные шипы и рубиновое свечение тёмной романтики.",
+    "description_en": "Velvet roses, black thorns and a ruby glow of dark romance.",
+    "price": 2200,
+    "rarity": "legendary",
+    "status": "active",
+    "sort_order": 120
+  },
+  {
+    "slug": "moon-kitsune",
+    "name_ru": "Лунный кицунэ",
+    "name_en": "Moon Kitsune",
+    "description_ru": "Серебряные духи-лисы, лунные подвески и холодные блуждающие огни.",
+    "description_en": "Silver fox spirits, lunar charms and cool wandering flames.",
+    "price": 2600,
+    "rarity": "legendary",
+    "status": "active",
+    "sort_order": 130
+  },
+  {
+    "slug": "sumi-koi",
+    "name_ru": "Карпы в туши",
+    "name_en": "Sumi Koi",
+    "description_ru": "Два карпа кружат среди тушевых волн и киноварных лепестков.",
+    "description_en": "Two koi circle through ink waves and vermilion petals.",
+    "price": 1900,
+    "rarity": "epic",
+    "status": "active",
+    "sort_order": 140
+  },
+  {
+    "slug": "arcane-ofuda",
+    "name_ru": "Печати заклинателя",
+    "name_en": "Arcane Ofuda",
+    "description_ru": "Лаковые пластины, алые шнуры и талисманы с живым янтарным жаром.",
+    "description_en": "Lacquered plates, red cords and talismans alive with amber heat.",
+    "price": 2300,
+    "rarity": "legendary",
+    "status": "active",
+    "sort_order": 150
   }
 ]

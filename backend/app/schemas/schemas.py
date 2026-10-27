@@ -373,7 +373,10 @@ class AdminWalletGrantRequest(BaseModel):
     @field_validator("reason")
     @classmethod
     def normalize_reason(cls, value: str) -> str:
-        return value.strip()
+        value = value.strip()
+        if len(value) < 3:
+            raise ValueError("reason must contain at least 3 non-whitespace characters")
+        return value
 
 
 class ReadingRewardResponse(BaseModel):
@@ -387,6 +390,9 @@ class ReadingRewardResponse(BaseModel):
 
 class AvatarFrameItemResponse(BaseModel):
     slug: str
+    render_key: str
+    render_version: int
+    asset_hash: Optional[str] = None
     name_ru: str
     name_en: str
     description_ru: str
@@ -405,6 +411,79 @@ class AvatarFrameShopResponse(BaseModel):
 
 class AvatarFrameEquipRequest(BaseModel):
     slug: Optional[str] = None
+
+
+class AvatarFramePurchaseRequest(BaseModel):
+    render_key: str = Field(min_length=1, max_length=48)
+    render_version: int = Field(ge=1)
+    asset_hash: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+class AdminAvatarFrameResponse(BaseModel):
+    slug: str
+    render_key: str
+    render_version: int
+    asset_hash: Optional[str] = None
+    name_ru: str
+    name_en: str
+    description_ru: str
+    description_en: str
+    price: int
+    rarity: Literal["common", "rare", "epic", "legendary"]
+    status: Literal["draft", "active", "archived"]
+    sort_order: int
+
+
+class AdminAvatarFrameUpdate(BaseModel):
+    name_ru: str = Field(min_length=1, max_length=120)
+    name_en: str = Field(min_length=1, max_length=120)
+    description_ru: str = Field(max_length=1000)
+    description_en: str = Field(max_length=1000)
+    price: int = Field(ge=0, le=1_000_000)
+    rarity: Literal["common", "rare", "epic", "legendary"]
+    status: Literal["draft", "active", "archived"]
+    sort_order: int = Field(ge=-100_000, le=100_000)
+
+    @field_validator("name_ru", "name_en")
+    @classmethod
+    def nonempty_trimmed_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("name must not be blank")
+        return value
+
+    class Config:
+        extra = "forbid"
+
+
+class AdminAvatarFrameCreate(BaseModel):
+    render_key: str = Field(min_length=1, max_length=48, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    name_ru: str = Field(min_length=1, max_length=120)
+    name_en: str = Field(min_length=1, max_length=120)
+    description_ru: str = Field(default="", max_length=1000)
+    description_en: str = Field(default="", max_length=1000)
+    price: int = Field(default=0, ge=0, le=1_000_000)
+    rarity: Literal["common", "rare", "epic", "legendary"] = "common"
+    sort_order: int = Field(default=0, ge=-100_000, le=100_000)
+
+    @field_validator("name_ru", "name_en")
+    @classmethod
+    def nonempty_create_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("name must not be blank")
+        return value
+
+    class Config:
+        extra = "forbid"
+
+
+class AdminAvatarFrameRendererResponse(BaseModel):
+    key: str
+    version: int
+    kind: Literal["svg", "raster"]
+    asset_hash: Optional[str] = None
+    registered: bool
 
 
 class RecommendationPreferenceUpdate(BaseModel):
@@ -623,6 +702,7 @@ class CollectionReportCreate(BaseModel):
 class FriendUserCard(BaseModel):
     username: str
     avatar: Optional[str] = None
+    avatar_frame: Optional[str] = None
     created_at: datetime
     is_public: bool
     can_view_library: bool

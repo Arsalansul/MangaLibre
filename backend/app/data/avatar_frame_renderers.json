@@ -1,0 +1,17 @@
+[
+  {"key":"binding","version":1,"kind":"svg"},
+  {"key":"ex-libris","version":1,"kind":"svg"},
+  {"key":"silver-imprint","version":1,"kind":"svg"},
+  {"key":"crimson-eclipse","version":1,"kind":"svg"},
+  {"key":"golden-chapter","version":1,"kind":"svg"},
+  {"key":"moonlit-archive","version":1,"kind":"svg"},
+  {"key":"living-ink","version":1,"kind":"svg"},
+  {"key":"field-herbarium","version":1,"kind":"svg"},
+  {"key":"sakura-margins","version":1,"kind":"svg"},
+  {"key":"midnight-peony","version":1,"kind":"svg"},
+  {"key":"ember-dragon","version":1,"kind":"raster","asset":"ember-dragon.webp","asset_hash":"e3d039bfc1dc74b5794d9bea42d2432644bd0ab382e29ba308ea7f44bedbeeae","portrait_inset":"18%","sizes":[96,384,768]},
+  {"key":"crimson-roses","version":1,"kind":"raster","asset":"crimson-roses.webp","asset_hash":"3756fcf13c8aec81a7d6cf9bbe2a0774631789ff5c50c947474d80fd7217d973","portrait_inset":"19%","sizes":[96,384,768]},
+  {"key":"moon-kitsune","version":1,"kind":"raster","asset":"moon-kitsune.webp","asset_hash":"24d569879af844d4c91319d0b693a479d4dff115118ade15f12883f865edc032","portrait_inset":"20%","sizes":[96,384,768]},
+  {"key":"sumi-koi","version":1,"kind":"raster","asset":"sumi-koi.webp","asset_hash":"090983f76ce2a9198ab6497c86ea638ef6c9b63f01694d71acc3dbd8260d4741","portrait_inset":"20%","sizes":[96,384,768]},
+  {"key":"arcane-ofuda","version":1,"kind":"raster","asset":"arcane-ofuda.webp","asset_hash":"792eb3e40cbf4de167dc782801226ec30d5179f799345842b40ebc40b443367e","portrait_inset":"18%","sizes":[96,384,768]}
+]

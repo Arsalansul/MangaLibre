@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
@@ -21,6 +22,7 @@ from app.models.models import (
     WalletOperation,
 )
 from app.services.wallet import claim_reading_reward, grant_admin_bonus
+from app.schemas.schemas import AdminWalletGrantRequest
 
 
 async def _database():
@@ -28,6 +30,11 @@ async def _database():
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     return engine, async_sessionmaker(engine, expire_on_commit=False)()
+
+
+def test_admin_wallet_grant_rejects_whitespace_reason():
+    with pytest.raises(ValidationError):
+        AdminWalletGrantRequest(amount=100, reason="   ")
 
 
 async def _reader_with_chapters(db, count=1, read_at=None):

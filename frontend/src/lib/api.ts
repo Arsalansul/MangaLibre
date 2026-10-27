@@ -55,7 +55,7 @@ import type {
   CollectionPage, CollectionSummary, CollectionDetail, CollectionVisibility, CollectionItem, ExternalCollectionImportSummary, MangaBuffBulkImportStatus,
   RecommendationPreferences, PersonalRecommendations,
   ModerationPage, ModerationTitle,
-  AdminWallet, WalletBalance, WalletHistory, ReadingRewardResult, AvatarFrameShop,
+  AdminWallet, AdminAvatarFrame, AdminAvatarFrameCreate, AdminAvatarFrameRenderer, WalletBalance, WalletHistory, ReadingRewardResult, AvatarFrameShop,
 } from "@/types/types";
 
 // The browser asks the origin it already has open, which is the only answer
@@ -539,8 +539,12 @@ export async function fetchAvatarFrames(): Promise<AvatarFrameShop> {
   return data;
 }
 
-export async function purchaseAvatarFrame(slug: string): Promise<AvatarFrameShop> {
-  const { data } = await api.post<AvatarFrameShop>(`/api/wallet/avatar-frames/${encodeURIComponent(slug)}/purchase`);
+export async function purchaseAvatarFrame(frame: AvatarFrameShop["items"][number]): Promise<AvatarFrameShop> {
+  const { data } = await api.post<AvatarFrameShop>(`/api/wallet/avatar-frames/${encodeURIComponent(frame.slug)}/purchase`, {
+    render_key: frame.render_key,
+    render_version: frame.render_version,
+    asset_hash: frame.asset_hash,
+  });
   return data;
 }
 
@@ -870,6 +874,26 @@ export async function fetchAdminWallet(
 
 export async function grantAdminLibra(userId: number, amount: number, reason: string): Promise<AdminWallet> {
   const { data } = await api.post<AdminWallet>(`/api/admin/wallet/users/${userId}/grant`, { amount, reason });
+  return data;
+}
+
+export async function fetchAdminAvatarFrames(): Promise<AdminAvatarFrame[]> {
+  const { data } = await api.get<AdminAvatarFrame[]>("/api/admin/avatar-frames");
+  return data;
+}
+
+export async function fetchAdminAvatarFrameRenderers(): Promise<AdminAvatarFrameRenderer[]> {
+  const { data } = await api.get<AdminAvatarFrameRenderer[]>("/api/admin/avatar-frame-renderers");
+  return data;
+}
+
+export async function createAdminAvatarFrame(payload: AdminAvatarFrameCreate): Promise<AdminAvatarFrame> {
+  const { data } = await api.post<AdminAvatarFrame>("/api/admin/avatar-frames", payload);
+  return data;
+}
+
+export async function updateAdminAvatarFrame(slug: string, payload: Omit<AdminAvatarFrame, "slug" | "render_key" | "render_version" | "asset_hash">): Promise<AdminAvatarFrame> {
+  const { data } = await api.put<AdminAvatarFrame>(`/api/admin/avatar-frames/${encodeURIComponent(slug)}`, payload);
   return data;
 }
 

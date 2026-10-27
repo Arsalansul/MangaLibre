@@ -5,6 +5,7 @@ import { FormEvent, ReactNode, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "react-query";
 import { ArrowRight, BookOpen, Check, Search, UserPlus, X } from "lucide-react";
 import { Header } from "@/components/header";
+import { FramedAvatar } from "@/components/framed-avatar";
 import { useAuth } from "@/lib/auth";
 import {
   acceptFriendRequest,
@@ -21,9 +22,8 @@ import type { FriendUserCard } from "@/types/types";
 import styles from "./friends.module.css";
 
 function ReaderAvatar({ user }: { user: FriendUserCard }) {
-  return user.avatar
-    ? <img className={styles.avatar} src={user.avatar} alt="" />
-    : <span className={styles.avatarFallback} aria-hidden="true">{user.username[0]?.toUpperCase()}</span>;
+  return <FramedAvatar className={styles.avatar} src={user.avatar}
+    fallback={user.username[0]?.toUpperCase() ?? "?"} frame={user.avatar_frame} compact />;
 }
 
 function ReaderIdentity({ user, className, children }: { user: FriendUserCard; className?: string; children?: ReactNode }) {

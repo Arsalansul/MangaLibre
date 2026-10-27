@@ -14,6 +14,7 @@ from app.schemas.schemas import (
     WalletTransactionResponse,
     AvatarFrameShopResponse,
     AvatarFrameEquipRequest,
+    AvatarFramePurchaseRequest,
 )
 from app.services.wallet import (
     claim_reading_reward,
@@ -23,7 +24,7 @@ from app.services.wallet import (
     total_balance,
 )
 from app.services.avatar_frames import (
-    AlreadyOwnedError, InsufficientBalanceError, UnknownFrameError,
+    AlreadyOwnedError, InsufficientBalanceError, UnknownFrameError, UnsupportedRendererError,
     equip_frame, frame_shop, purchase_frame,
 )
 
@@ -57,9 +58,14 @@ async def avatar_frame_shop(current_user: User = Depends(get_current_user), db: 
 
 
 @router.post("/avatar-frames/{slug}/purchase", response_model=AvatarFrameShopResponse)
-async def buy_avatar_frame(slug: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def buy_avatar_frame(payload: AvatarFramePurchaseRequest, slug: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     try:
-        result = await purchase_frame(db, current_user.id, slug)
+        result = await purchase_frame(
+            db, current_user.id, slug,
+            render_key=payload.render_key,
+            render_version=payload.render_version,
+            asset_hash=payload.asset_hash,
+        )
         await db.commit()
         return result
     except UnknownFrameError:
@@ -68,6 +74,8 @@ async def buy_avatar_frame(slug: str, current_user: User = Depends(get_current_u
         raise HTTPException(status_code=409, detail="Рамка уже куплена")
     except InsufficientBalanceError:
         raise HTTPException(status_code=409, detail="Недостаточно Либр")
+    except UnsupportedRendererError:
+        raise HTTPException(status_code=409, detail="Версия рамки не поддерживается клиентом")
 
 
 @router.put("/avatar-frames/active", response_model=AvatarFrameShopResponse)

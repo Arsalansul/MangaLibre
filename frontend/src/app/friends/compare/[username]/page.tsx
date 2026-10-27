@@ -5,13 +5,15 @@ import { useParams } from "next/navigation";
 import { useQuery } from "react-query";
 import { ArrowLeft, ArrowRight, BookOpen } from "lucide-react";
 import { Header } from "@/components/header";
+import { FramedAvatar } from "@/components/framed-avatar";
 import { fetchFriendComparison } from "@/lib/api";
 import { localize, useUiLocale } from "@/stores/ui-locale";
 import type { FriendComparisonSide, FriendSnapshot } from "@/types/types";
 import styles from "./compare.module.css";
 
 function Face({ side }: { side: FriendComparisonSide }) {
-  return side.user.avatar ? <img className={styles.face} src={side.user.avatar} alt="" /> : <span className={styles.face} aria-hidden="true">{side.user.username[0]?.toUpperCase()}</span>;
+  return <FramedAvatar className={styles.face} src={side.user.avatar}
+    fallback={side.user.username[0]?.toUpperCase() ?? "?"} frame={side.user.avatar_frame} />;
 }
 
 export default function FriendComparisonPage() {

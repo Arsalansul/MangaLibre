@@ -1,6 +1,11 @@
 import styles from "./framed-avatar.module.css";
+import { IllustratedAvatar } from "./dragon-avatar";
+import { isIllustratedFrame } from "@/lib/avatar-frame-renderers";
 
-export function FramedAvatar({ src, fallback, frame, className = "", compact = false }: { src?: string | null; fallback: string; frame?: string | null; className?: string; compact?: boolean }) {
+export type AvatarFrameAssetSize = "compact" | "medium" | "large";
+
+export function FramedAvatar({ src, fallback, frame, className = "", compact = false, assetSize }: { src?: string | null; fallback: string; frame?: string | null; className?: string; compact?: boolean; assetSize?: AvatarFrameAssetSize }) {
+  if (frame && isIllustratedFrame(frame)) return <IllustratedAvatar src={src} fallback={fallback} className={className} compact={compact} frame={frame} assetSize={assetSize ?? (compact ? "compact" : "large")} />;
   return <div className={`${styles.root} ${className}`} data-frame={frame || "none"} data-compact={compact || undefined}>
     {src ? <img src={src} alt="" /> : <div className={styles.fallback} aria-hidden="true">{fallback}</div>}
     {frame && <svg className={styles.ornament} viewBox="0 0 100 100" aria-hidden="true">
@@ -49,6 +54,37 @@ export function FramedAvatar({ src, fallback, frame, className = "", compact = f
         <path className={styles.inkStroke} pathLength="100" d="M4 31Q7 20 4 4Q20 7 31 4M69 4Q80 7 96 4Q93 20 96 31M96 69Q93 80 96 96Q80 93 69 96M31 96Q20 93 4 96Q7 80 4 69" />
         <path className={styles.inkPulse} pathLength="100" d="M4 31Q7 20 4 4Q20 7 31 4M69 4Q80 7 96 4Q93 20 96 31M96 69Q93 80 96 96Q80 93 69 96M31 96Q20 93 4 96Q7 80 4 69" />
         <g className={styles.inkDrops}><circle cx="10" cy="10" r="2.2"/><circle cx="90" cy="10" r="1.5"/><circle cx="90" cy="90" r="2.2"/><circle cx="10" cy="90" r="1.5"/></g>
+      </>}
+      {frame === "field-herbarium" && <>
+        <rect className={styles.herbariumBinding} x="4" y="4" width="92" height="92" />
+        <g className={styles.herbariumSprigs}>
+          <path d="M5 31Q12 17 28 6M8 24l9-1M13 17l2 8M19 12l8 1M95 69Q88 83 72 94M92 76l-9 1M87 83l-2-8M81 88l-8-1" />
+          <path className={styles.herbariumLeaves} d="M10 25q-7-1-5-6 6 0 5 6m7-8q-1-7 5-6 1 5-5 6m66 66q7 1 5 6-6 0-5-6m-7 8q1 7-5 6-1-5 5-6" />
+        </g>
+        <g className={styles.herbariumFlowers}>
+          <path d="M26 7c-5-7-10 1-3 4-7 3-2 11 3 4 5 7 10-1 3-4 7-3 2-11-3-4Z"/><circle cx="26" cy="11" r="1.8"/>
+          <path d="M74 93c5 7 10-1 3-4 7-3 2-11-3-4-5-7-10 1-3 4-7 3-2 11 3 4Z"/><circle cx="74" cy="89" r="1.8"/>
+          <circle cx="7" cy="34" r="2.2"/><circle cx="93" cy="66" r="2.2"/>
+        </g>
+      </>}
+      {frame === "sakura-margins" && <>
+        <path className={styles.sakuraBranch} d="M3 34Q13 22 31 18M6 28Q18 27 23 12M97 66Q87 78 69 82M94 72Q82 73 77 88" />
+        <g className={styles.sakuraBlossoms}>
+          <path d="M13 24c-5-6-9 1-3 4-6 3-1 9 3 4 4 6 9-1 3-4 6-3 1-9-3-4Z"/><path d="M25 17c-4-5-8 1-2 3-5 3-1 8 2 4 4 5 8-1 3-4 5-2 1-8-3-3Z"/>
+          <path d="M87 76c5 6 9-1 3-4 6-3 1-9-3-4-4-6-9 1-3 4-6 3-1 9 3 4Z"/><path d="M75 83c4 5 8-1 2-3 5-3 1-8-2-4-4-5-8 1-3 4-5 2-1 8 3 3Z"/>
+        </g>
+        <g className={styles.sakuraPetals}><path d="M42 4q6 3 1 8-5-2-1-8Z"/><path d="M96 43q-3 6-8 1 2-5 8-1Z"/><path d="M58 96q-6-3-1-8 5 2 1 8Z"/><path d="M4 57q3-6 8-1-2 5-8 1Z"/></g>
+      </>}
+      {frame === "midnight-peony" && <>
+        <rect className={styles.peonyShadow} x="3" y="3" width="94" height="94" />
+        <path className={styles.peonyGold} d="M4 34V4h30M66 4h30v30M96 66v30H66M34 96H4V66" />
+        <path className={styles.peonyVines} d="M5 34Q9 18 34 5M66 5Q91 18 95 34M95 66Q91 82 66 95M34 95Q9 82 5 66" />
+        <g className={styles.peonyFlowers}>
+          <g transform="translate(9 9)"><path d="M0 0c4-10 10-10 10 0 8-7 12-1 5 5 10 0 10 7 0 9 7 7 1 12-5 5 0 10-7 10-9 0-7 7-12 1-5-5-10 0-10-7 0-9-7-7-1-12 5-5Z"/><circle cx="5" cy="7" r="3"/></g>
+          <g transform="translate(91 9) rotate(90)"><path d="M0 0c4-10 10-10 10 0 8-7 12-1 5 5 10 0 10 7 0 9 7 7 1 12-5 5 0 10-7 10-9 0-7 7-12 1-5-5-10 0-10-7 0-9-7-7-1-12 5-5Z"/><circle cx="5" cy="7" r="3"/></g>
+          <g transform="translate(91 91) rotate(180)"><path d="M0 0c4-10 10-10 10 0 8-7 12-1 5 5 10 0 10 7 0 9 7 7 1 12-5 5 0 10-7 10-9 0-7 7-12 1-5-5-10 0-10-7 0-9-7-7-1-12 5-5Z"/><circle cx="5" cy="7" r="3"/></g>
+          <g transform="translate(9 91) rotate(270)"><path d="M0 0c4-10 10-10 10 0 8-7 12-1 5 5 10 0 10 7 0 9 7 7 1 12-5 5 0 10-7 10-9 0-7 7-12 1-5-5-10 0-10-7 0-9-7-7-1-12 5-5Z"/><circle cx="5" cy="7" r="3"/></g>
+        </g>
       </>}
     </svg>}
   </div>;

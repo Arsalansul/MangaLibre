@@ -24,7 +24,7 @@ async def add_users(db):
     )
     bob = User(
         username="Bob", email="bob@example.com", hashed_password="unused",
-        profile_is_public=True,
+        profile_is_public=True, active_avatar_frame="crimson-roses",
     )
     private = User(
         username="Hidden", email="hidden@example.com", hashed_password="unused",
@@ -52,6 +52,7 @@ async def test_search_only_returns_public_active_readers_and_relationships():
 
         result = await friends.search_readers("bo", 12, alice, db, None)
         assert [(item["user"]["username"], item["relationship"]) for item in result] == [("Bob", "none")]
+        assert result[0]["user"]["avatar_frame"] == "crimson-roses"
         # Private readers are discoverable only by an exact username, so a
         # friend can invite them without turning search into an account index.
         assert await friends.search_readers("hid", 12, alice, db, None) == []
@@ -110,6 +111,7 @@ async def test_request_inbox_accept_decline_and_unfriend():
         assert accepted["relationship"] == "friends"
         listed = await friends.list_friends(alice, db, None)
         assert [item["user"]["username"] for item in listed] == ["Bob"]
+        assert listed[0]["user"]["avatar_frame"] == "crimson-roses"
 
         response = await friends.remove_friend("bob", alice, db)
         assert response.status_code == 204

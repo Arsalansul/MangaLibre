@@ -105,6 +105,28 @@ async def create_tables():
         await conn.execute(text(
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS active_avatar_frame VARCHAR(48)"
         ))
+        await conn.execute(text("ALTER TABLE avatar_frames ADD COLUMN IF NOT EXISTS render_key VARCHAR(48)"))
+        await conn.execute(text("ALTER TABLE avatar_frames ADD COLUMN IF NOT EXISTS render_version INTEGER"))
+        await conn.execute(text("ALTER TABLE avatar_frames ADD COLUMN IF NOT EXISTS asset_hash VARCHAR(64)"))
+        await conn.execute(text("UPDATE avatar_frames SET render_key = slug WHERE render_key IS NULL"))
+        await conn.execute(text("UPDATE avatar_frames SET render_version = 1 WHERE render_version IS NULL"))
+        await conn.execute(text("ALTER TABLE avatar_frames ALTER COLUMN render_key SET NOT NULL"))
+        await conn.execute(text("ALTER TABLE avatar_frames ALTER COLUMN render_version SET DEFAULT 1"))
+        await conn.execute(text("ALTER TABLE avatar_frames ALTER COLUMN render_version SET NOT NULL"))
+        await conn.execute(text("""
+            DO $$ BEGIN
+                ALTER TABLE avatar_frames ADD CONSTRAINT ck_avatar_frame_render_version
+                CHECK (render_version >= 1);
+            EXCEPTION WHEN duplicate_object THEN NULL;
+            END $$
+        """))
+        await conn.execute(text("""
+            DO $$ BEGIN
+                ALTER TABLE avatar_frames ADD CONSTRAINT ck_avatar_frame_renderer_identity
+                CHECK (render_key = slug);
+            EXCEPTION WHEN duplicate_object THEN NULL;
+            END $$
+        """))
         await conn.execute(text("ALTER TABLE avatar_frames ADD COLUMN IF NOT EXISTS rarity VARCHAR(16)"))
         await conn.execute(text("""
             UPDATE avatar_frames SET rarity = CASE

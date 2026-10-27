@@ -793,6 +793,8 @@ class AvatarFrame(Base):
     __tablename__ = "avatar_frames"
     __table_args__ = (
         CheckConstraint("price >= 0", name="ck_avatar_frame_price_nonnegative"),
+        CheckConstraint("render_version >= 1", name="ck_avatar_frame_render_version"),
+        CheckConstraint("render_key = slug", name="ck_avatar_frame_renderer_identity"),
         CheckConstraint(
             "status IN ('draft', 'active', 'archived')", name="ck_avatar_frame_status"
         ),
@@ -812,6 +814,11 @@ class AvatarFrame(Base):
     description_ru = Column(Text, nullable=False, default="", server_default="")
     description_en = Column(Text, nullable=False, default="", server_default="")
     price = Column(Integer, nullable=False)
+    # Rendering is a versioned client capability, distinct from commercial
+    # metadata. Asset hashes pin raster revisions; code-native SVGs use NULL.
+    render_key = Column(String(48), nullable=False)
+    render_version = Column(Integer, nullable=False, default=1, server_default="1")
+    asset_hash = Column(String(64), nullable=True)
     rarity = Column(String(16), nullable=False, default="common", server_default="common")
     status = Column(String(16), nullable=False, default="draft", server_default="draft", index=True)
     sort_order = Column(Integer, nullable=False, default=0, server_default="0")

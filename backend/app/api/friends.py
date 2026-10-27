@@ -43,6 +43,7 @@ def _card(user: User, storage: StorageBackend) -> dict:
     return {
         "username": user.username,
         "avatar": absolute_media_url(user.avatar, storage),
+        "avatar_frame": user.active_avatar_frame,
         "created_at": user.created_at,
         "is_public": bool(user.profile_is_public),
         "can_view_library": bool(user.profile_is_public and user.profile_show_library),

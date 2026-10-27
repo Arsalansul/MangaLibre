@@ -20,6 +20,10 @@ from app.core.team_auth import load_team
 from app.schemas.schemas import (
     AdminWalletResponse,
     AdminWalletGrantRequest,
+    AdminAvatarFrameResponse,
+    AdminAvatarFrameUpdate,
+    AdminAvatarFrameCreate,
+    AdminAvatarFrameRendererResponse,
     TeamCreateRequest,
     TeamMemberRequest,
     TeamPublic,
@@ -27,6 +31,10 @@ from app.schemas.schemas import (
     WalletTransactionResponse,
 )
 from app.services.wallet import get_balance, grant_admin_bonus, list_operations, total_balance
+from app.services.avatar_frames import (
+    FrameAlreadyExistsError, UnknownFrameError, UnsupportedRendererError,
+    admin_frame_catalog, admin_renderer_catalog, create_admin_frame, update_admin_frame,
+)
 from app.services.sync_service import SyncService
 from app.services.source_sweep import sweep_sources, sweepable_source_keys
 from app.services.chapter_providers import TitleSearchProvider, chapter_provider_registry
@@ -1197,6 +1205,53 @@ class AdminTeamMember(BaseModel):
 
 class TeamVerificationRequest(BaseModel):
     is_verified: bool
+
+
+@router.get("/avatar-frames", response_model=list[AdminAvatarFrameResponse])
+async def list_admin_avatar_frames(
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    return await admin_frame_catalog(db)
+
+
+@router.get("/avatar-frame-renderers", response_model=list[AdminAvatarFrameRendererResponse])
+async def list_admin_avatar_frame_renderers(
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    return await admin_renderer_catalog(db)
+
+
+@router.post("/avatar-frames", response_model=AdminAvatarFrameResponse, status_code=201)
+async def add_admin_avatar_frame(
+    payload: AdminAvatarFrameCreate,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        result = await create_admin_frame(db, payload.model_dump())
+    except UnsupportedRendererError:
+        raise HTTPException(status_code=422, detail="Рендерер не зарегистрирован в этой версии приложения")
+    except FrameAlreadyExistsError:
+        raise HTTPException(status_code=409, detail="Рамка уже существует")
+    await db.commit()
+    return result
+
+
+@router.put("/avatar-frames/{slug}", response_model=AdminAvatarFrameResponse)
+async def edit_admin_avatar_frame(
+    slug: str,
+    payload: AdminAvatarFrameUpdate,
+    current_user: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        result = await update_admin_frame(db, slug, payload.model_dump())
+    except UnknownFrameError:
+        raise HTTPException(status_code=404, detail="Рамка не найдена")
+    await db.commit()
+    return result
 
 
 @router.get("/users", response_model=list[AdminUserSummary])

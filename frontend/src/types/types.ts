@@ -298,7 +298,10 @@ export interface PublicProfile {
 }
 
 export interface AvatarFrameItem {
-  slug: "binding" | "ex-libris" | "silver-imprint" | "crimson-eclipse" | "golden-chapter" | "moonlit-archive" | "living-ink";
+  slug: string;
+  render_key: string;
+  render_version: number;
+  asset_hash: string | null;
   name_ru: string;
   name_en: string;
   description_ru: string;
@@ -315,11 +318,46 @@ export interface AvatarFrameShop {
   items: AvatarFrameItem[];
 }
 
+export interface AdminAvatarFrame {
+  slug: AvatarFrameItem["slug"];
+  render_key: string;
+  render_version: number;
+  asset_hash: string | null;
+  name_ru: string;
+  name_en: string;
+  description_ru: string;
+  description_en: string;
+  price: number;
+  rarity: AvatarFrameItem["rarity"];
+  status: "draft" | "active" | "archived";
+  sort_order: number;
+}
+
+export interface AdminAvatarFrameRenderer {
+  key: string;
+  version: number;
+  kind: "svg" | "raster";
+  asset_hash: string | null;
+  registered: boolean;
+}
+
+export interface AdminAvatarFrameCreate {
+  render_key: string;
+  name_ru: string;
+  name_en: string;
+  description_ru: string;
+  description_en: string;
+  price: number;
+  rarity: AvatarFrameItem["rarity"];
+  sort_order: number;
+}
+
 export type FriendRelationship = "none" | "outgoing" | "incoming" | "friends";
 
 export interface FriendUserCard {
   username: string;
   avatar: string | null;
+  avatar_frame: string | null;
   created_at: string;
   is_public: boolean;
   can_view_library: boolean;
