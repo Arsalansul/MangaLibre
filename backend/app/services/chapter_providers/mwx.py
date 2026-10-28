@@ -668,6 +668,23 @@ class MwxEngine(Engine):
                                          headers=headers, visited=self.visited,
                                          deadline=self.deadline)
         except httpx.HTTPStatusError as exc:
+            cloudflare_refusal = (
+                self.parser == "mangarawclub"
+                and exc.response.status_code == 403
+                and (
+                    "cloudflare" in exc.response.headers.get("server", "").casefold()
+                    or "cf-ray" in exc.response.headers
+                )
+            )
+            if cloudflare_refusal:
+                # Manga Geko's edge refuses the whole site from some regions,
+                # including its root and catalogue routes. A Cloudflare 403 is
+                # therefore not evidence that the one title URL is stale. Keep
+                # it retryable instead of parking every viewed mapping and
+                # opening one parser issue per title.
+                raise UnexpectedSourcePageError(
+                    "mangarawclub: Cloudflare temporarily refused the source"
+                ) from exc
             if (self.parser == "manga-shi" and exc.response.status_code == 404
                     and "/chapters/" in url and re.search(r"[?&]page=(?:[2-9]|[1-9][0-9]+)(?:&|$)", url)):
                 return "", url
@@ -824,7 +841,7 @@ class MwxEngine(Engine):
             # permanent parser defect. A page without the recipe's own anchor
             # proves no such thing: retry it instead of parking the pair.
             unrecognized_title_page = (
-                self.parser in {"hentai2read", "mangahere", "mangatown"}
+                self.parser in {"hentai2read", "mangahere", "mangakatana", "mangatown"}
                 and "главы не найдены" in str(exc)
                 and not source_declares_empty
                 and self._chapter_list_anchor().casefold() not in title_html

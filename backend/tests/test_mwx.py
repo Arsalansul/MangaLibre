@@ -624,7 +624,7 @@ def test_unicomics_uses_available_series_cards_when_first_issue_is_gone(monkeypa
         engine.close()
 
 
-@pytest.mark.parametrize("parser", ["hentai2read", "mangahere", "mangatown"])
+@pytest.mark.parametrize("parser", ["hentai2read", "mangahere", "mangakatana", "mangatown"])
 def test_temporary_200_page_without_chapters_is_retryable(monkeypatch, parser):
     from app.vendor.mwx.engine import Engine
 
@@ -1344,6 +1344,52 @@ def test_maintenance_200_response_is_a_source_outage(monkeypatch):
         engine.close()
 
     assert classify(caught.value) is SourceFailure.UNAVAILABLE
+
+
+def test_mangarawclub_cloudflare_403_is_a_source_outage(monkeypatch):
+    engine = MwxEngine("mangarawclub", hosts=frozenset({"www.mgeko.cc"}))
+    request = httpx.Request("GET", "https://www.mgeko.cc/manga/a/")
+    response = httpx.Response(
+        403,
+        headers={"server": "cloudflare", "cf-ray": "edge-request"},
+        request=request,
+    )
+
+    def refused(*_args, **_kwargs):
+        raise httpx.HTTPStatusError(
+            "forbidden", request=request, response=response,
+        )
+
+    monkeypatch.setattr(
+        "app.services.chapter_providers.mwx.fetch_public", refused,
+    )
+    try:
+        with pytest.raises(UnexpectedSourcePageError) as caught:
+            engine._fetch_once(request.url, engine.source.data["manga_complete"])
+    finally:
+        engine.close()
+
+    assert classify(caught.value) is SourceFailure.UNAVAILABLE
+
+
+def test_mangarawclub_origin_403_remains_mapping_failure(monkeypatch):
+    engine = MwxEngine("mangarawclub", hosts=frozenset({"www.mgeko.cc"}))
+    request = httpx.Request("GET", "https://www.mgeko.cc/manga/a/")
+    response = httpx.Response(403, headers={"server": "nginx"}, request=request)
+
+    def refused(*_args, **_kwargs):
+        raise httpx.HTTPStatusError(
+            "forbidden", request=request, response=response,
+        )
+
+    monkeypatch.setattr(
+        "app.services.chapter_providers.mwx.fetch_public", refused,
+    )
+    try:
+        with pytest.raises(httpx.HTTPStatusError):
+            engine._fetch_once(request.url, engine.source.data["manga_complete"])
+    finally:
+        engine.close()
 
 
 def test_mangabuff_short_list_collects_dates_without_lazy_request(monkeypatch):
