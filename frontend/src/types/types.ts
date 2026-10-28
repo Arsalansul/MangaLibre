@@ -221,6 +221,17 @@ export interface WalletHistory {
   limit: number;
 }
 
+export interface LibraPackage {
+  slug: string; name_ru: string; name_en: string; libra_amount: number; price_kopecks: number;
+}
+export interface LibraShop { enabled: boolean; test_mode: boolean; packages: LibraPackage[]; }
+export interface LibraPayment {
+  id: number; package_slug: string; package_name: string; libra_amount: number;
+  price_kopecks: number; currency: "RUB"; status: "pending" | "succeeded" | "canceled" | "refunded";
+  test_mode: boolean; created_at: string; paid_at: string | null;
+}
+export interface LibraCheckout { payment: LibraPayment; payment_url: string; }
+
 export interface AdminWallet {
   user_id: number;
   username: string;

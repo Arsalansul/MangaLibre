@@ -356,6 +356,42 @@ class WalletHistoryResponse(BaseModel):
     limit: int
 
 
+class LibraPackageResponse(BaseModel):
+    slug: str
+    name_ru: str
+    name_en: str
+    libra_amount: int
+    price_kopecks: int
+
+
+class LibraShopResponse(BaseModel):
+    enabled: bool
+    test_mode: bool
+    packages: List[LibraPackageResponse]
+
+
+class LibraCheckoutRequest(BaseModel):
+    package_slug: str = Field(min_length=1, max_length=48)
+
+
+class LibraPaymentResponse(BaseModel):
+    id: int
+    package_slug: str
+    package_name: str
+    libra_amount: int
+    price_kopecks: int
+    currency: str
+    status: Literal["pending", "succeeded", "canceled", "refunded"]
+    test_mode: bool
+    created_at: datetime
+    paid_at: Optional[datetime] = None
+
+
+class LibraCheckoutResponse(BaseModel):
+    payment: LibraPaymentResponse
+    payment_url: str
+
+
 class AdminWalletResponse(BaseModel):
     user_id: int
     username: str

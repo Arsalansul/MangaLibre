@@ -90,6 +90,11 @@ class Settings(BaseSettings):
     # Required when issuance is enabled. Existing read-progress rows before
     # this instant form the rollout baseline and can never be rewarded later.
     LIBRA_REWARDS_STARTED_AT: str = ""
+    ROBOKASSA_MERCHANT_LOGIN: str = ""
+    ROBOKASSA_PASSWORD1: str = ""
+    ROBOKASSA_PASSWORD2: str = ""
+    ROBOKASSA_TEST_MODE: bool = True
+    ROBOKASSA_PAYMENT_URL: str = "https://auth.robokassa.ru/Merchant/Index.aspx"
     CHAPTER_PROVIDER: str = "mangadex"
     MANGAPDF_API_URL: str = "https://api.mangapdf.org"
     MANGAPDF_TIMEOUT_SECONDS: float = 20.0
@@ -452,6 +457,27 @@ class Settings(BaseSettings):
     def libra_rewards_started_at(self) -> datetime | None:
         value = self.LIBRA_REWARDS_STARTED_AT.strip()
         return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
+
+    @model_validator(mode="after")
+    def _validate_robokassa(self) -> "Settings":
+        credentials = (
+            self.ROBOKASSA_MERCHANT_LOGIN.strip(),
+            self.ROBOKASSA_PASSWORD1.strip(),
+            self.ROBOKASSA_PASSWORD2.strip(),
+        )
+        if any(credentials) and not all(credentials):
+            raise ValueError("all ROBOKASSA credentials must be configured together")
+        if self.is_production and self.ROBOKASSA_TEST_MODE and all(credentials):
+            raise ValueError("ROBOKASSA_TEST_MODE must be false in production")
+        return self
+
+    @property
+    def robokassa_enabled(self) -> bool:
+        return all((
+            self.ROBOKASSA_MERCHANT_LOGIN.strip(),
+            self.ROBOKASSA_PASSWORD1.strip(),
+            self.ROBOKASSA_PASSWORD2.strip(),
+        ))
 
     @model_validator(mode="after")
     def _thread_pool_outsizes_the_image_ceiling(self) -> "Settings":

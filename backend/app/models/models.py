@@ -787,6 +787,58 @@ class WalletEntry(Base):
     operation = relationship("WalletOperation", back_populates="entries")
 
 
+class LibraPackage(Base):
+    """A server-owned bundle of purchased Libra offered for real money."""
+
+    __tablename__ = "libra_packages"
+    __table_args__ = (
+        CheckConstraint("libra_amount > 0", name="ck_libra_package_amount_positive"),
+        CheckConstraint("price_kopecks > 0", name="ck_libra_package_price_positive"),
+    )
+
+    slug = Column(String(48), primary_key=True)
+    name_ru = Column(String(120), nullable=False)
+    name_en = Column(String(120), nullable=False)
+    libra_amount = Column(Integer, nullable=False)
+    price_kopecks = Column(Integer, nullable=False)
+    is_active = Column(Boolean, nullable=False, default=True, server_default=sql_text("true"))
+    sort_order = Column(Integer, nullable=False, default=0, server_default="0")
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class LibraPayment(Base):
+    """Durable payment intent; all commercial values are immutable snapshots."""
+
+    __tablename__ = "libra_payments"
+    __table_args__ = (
+        CheckConstraint("libra_amount > 0", name="ck_libra_payment_amount_positive"),
+        CheckConstraint("price_kopecks > 0", name="ck_libra_payment_price_positive"),
+        CheckConstraint(
+            "status IN ('pending', 'succeeded', 'canceled', 'refunded')",
+            name="ck_libra_payment_status",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True)
+    package_slug = Column(String(48), nullable=False)
+    package_name = Column(String(120), nullable=False)
+    libra_amount = Column(Integer, nullable=False)
+    price_kopecks = Column(Integer, nullable=False)
+    currency = Column(String(3), nullable=False, default="RUB", server_default="RUB")
+    provider = Column(String(24), nullable=False, default="robokassa", server_default="robokassa")
+    status = Column(String(16), nullable=False, default="pending", server_default="pending", index=True)
+    customer_email = Column(String, nullable=False)
+    provider_operation_id = Column(String(96), nullable=True, unique=True)
+    wallet_operation_id = Column(
+        Integer, ForeignKey("wallet_operations.id", ondelete="RESTRICT"), nullable=True, unique=True
+    )
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    paid_at = Column(DateTime(timezone=True), nullable=True)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class AvatarFrame(Base):
     """A sellable avatar-frame product. PostgreSQL is the catalogue authority."""
 

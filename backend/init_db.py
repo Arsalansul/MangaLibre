@@ -102,6 +102,15 @@ BACKFILL_LEGACY_CONTENT_RATINGS = """
 async def create_tables():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(text("""
+            INSERT INTO libra_packages
+                (slug, name_ru, name_en, libra_amount, price_kopecks, is_active, sort_order)
+            VALUES
+                ('folio', 'Первый том', 'First volume', 300, 9900, true, 10),
+                ('shelf', 'Книжная полка', 'Bookshelf', 800, 19900, true, 20),
+                ('library', 'Личная библиотека', 'Personal library', 1800, 39900, true, 30)
+            ON CONFLICT (slug) DO NOTHING
+        """))
         await conn.execute(text(
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS active_avatar_frame VARCHAR(48)"
         ))

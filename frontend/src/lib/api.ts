@@ -55,7 +55,7 @@ import type {
   CollectionPage, CollectionSummary, CollectionDetail, CollectionVisibility, CollectionItem, ExternalCollectionImportSummary, MangaBuffBulkImportStatus,
   RecommendationPreferences, PersonalRecommendations,
   ModerationPage, ModerationTitle,
-  AdminWallet, AdminAvatarFrame, AdminAvatarFrameCreate, AdminAvatarFrameRenderer, WalletBalance, WalletHistory, ReadingRewardResult, AvatarFrameShop,
+  AdminWallet, AdminAvatarFrame, AdminAvatarFrameCreate, AdminAvatarFrameRenderer, WalletBalance, WalletHistory, ReadingRewardResult, AvatarFrameShop, LibraShop, LibraCheckout,
 } from "@/types/types";
 
 // The browser asks the origin it already has open, which is the only answer
@@ -682,6 +682,16 @@ export async function fetchWalletTransactions(offset = 0, limit = 20) {
   const { data } = await api.get<WalletHistory>("/api/wallet/transactions", {
     params: { offset, limit },
   });
+  return data;
+}
+
+export async function fetchLibraShop() {
+  const { data } = await api.get<LibraShop>("/api/wallet/shop");
+  return data;
+}
+
+export async function createLibraPayment(packageSlug: string) {
+  const { data } = await api.post<LibraCheckout>("/api/wallet/payments", { package_slug: packageSlug });
   return data;
 }
 

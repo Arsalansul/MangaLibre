@@ -1,12 +1,13 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import get_current_user
 from app.core.config import get_settings
 from app.database.session import get_db
-from app.models.models import User
+from app.models.models import LibraPayment, User
 from app.schemas.schemas import (
     ReadingRewardResponse,
     WalletBalanceResponse,
@@ -15,6 +16,11 @@ from app.schemas.schemas import (
     AvatarFrameShopResponse,
     AvatarFrameEquipRequest,
     AvatarFramePurchaseRequest,
+    LibraCheckoutRequest,
+    LibraCheckoutResponse,
+    LibraPackageResponse,
+    LibraPaymentResponse,
+    LibraShopResponse,
 )
 from app.services.wallet import (
     claim_reading_reward,
@@ -27,8 +33,32 @@ from app.services.avatar_frames import (
     AlreadyOwnedError, InsufficientBalanceError, UnknownFrameError, UnsupportedRendererError,
     equip_frame, frame_shop, purchase_frame,
 )
+from app.services.libra_payments import (
+    PaymentConfigurationError,
+    PaymentValidationError,
+    create_checkout,
+    list_packages,
+    settle_payment,
+    verify_callback,
+)
 
 router = APIRouter()
+
+
+def _payment_response(payment: LibraPayment) -> LibraPaymentResponse:
+    settings = get_settings()
+    return LibraPaymentResponse(
+        id=payment.id,
+        package_slug=payment.package_slug,
+        package_name=payment.package_name,
+        libra_amount=payment.libra_amount,
+        price_kopecks=payment.price_kopecks,
+        currency=payment.currency,
+        status=payment.status,
+        test_mode=settings.ROBOKASSA_TEST_MODE,
+        created_at=payment.created_at,
+        paid_at=payment.paid_at,
+    )
 
 
 @router.get("", response_model=WalletBalanceResponse)
@@ -50,6 +80,75 @@ async def wallet_summary(
         daily_limit=settings.LIBRA_DAILY_REWARD_LIMIT,
         rewards_enabled=settings.LIBRA_REWARDS_ENABLED,
     )
+
+
+@router.get("/shop", response_model=LibraShopResponse)
+async def libra_shop(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    settings = get_settings()
+    packages = await list_packages(db)
+    return LibraShopResponse(
+        enabled=settings.robokassa_enabled,
+        test_mode=settings.ROBOKASSA_TEST_MODE,
+        packages=[LibraPackageResponse.model_validate(package, from_attributes=True) for package in packages],
+    )
+
+
+@router.post("/payments", response_model=LibraCheckoutResponse, status_code=201)
+async def start_libra_payment(
+    payload: LibraCheckoutRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        checkout = await create_checkout(db, user=current_user, package_slug=payload.package_slug)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Пакет Либр не найден")
+    except PaymentConfigurationError:
+        raise HTTPException(status_code=503, detail="Покупка Либр пока недоступна")
+    await db.commit()
+    await db.refresh(checkout.payment)
+    return LibraCheckoutResponse(
+        payment=_payment_response(checkout.payment), payment_url=checkout.payment_url
+    )
+
+
+@router.get("/payments/{payment_id}", response_model=LibraPaymentResponse)
+async def get_libra_payment(
+    payment_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    payment = await db.get(LibraPayment, payment_id)
+    if payment is None or payment.user_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Платёж не найден")
+    return _payment_response(payment)
+
+
+@router.api_route("/payments/robokassa/result", methods=["GET", "POST"], response_class=PlainTextResponse)
+async def robokassa_result(request: Request, db: AsyncSession = Depends(get_db)):
+    values = dict(request.query_params)
+    if request.method == "POST":
+        values.update(dict(await request.form()))
+    out_sum = str(values.get("OutSum", ""))
+    inv_id = str(values.get("InvId", ""))
+    signature = str(values.get("SignatureValue", ""))
+    try:
+        verify_callback(out_sum=out_sum, inv_id=inv_id, signature=signature)
+        payment_id = int(inv_id)
+        await settle_payment(
+            db,
+            payment_id=payment_id,
+            out_sum=out_sum,
+            provider_operation_id=values.get("OpKey"),
+        )
+        await db.commit()
+    except (PaymentConfigurationError, PaymentValidationError, LookupError, ValueError):
+        await db.rollback()
+        raise HTTPException(status_code=400, detail="Некорректное уведомление Robokassa")
+    return PlainTextResponse(f"OK{payment_id}")
 
 
 @router.get("/avatar-frames", response_model=AvatarFrameShopResponse)

@@ -86,6 +86,10 @@ services:
       LIBRA_DAILY_REWARD_LIMIT: ${LIBRA_DAILY_REWARD_LIMIT:-20}
       LIBRA_REWARD_PROGRAM_VERSION: ${LIBRA_REWARD_PROGRAM_VERSION:-1}
       LIBRA_REWARDS_STARTED_AT: ${LIBRA_REWARDS_STARTED_AT:-}
+      ROBOKASSA_MERCHANT_LOGIN: ${ROBOKASSA_MERCHANT_LOGIN:-}
+      ROBOKASSA_PASSWORD1: ${ROBOKASSA_PASSWORD1:-}
+      ROBOKASSA_PASSWORD2: ${ROBOKASSA_PASSWORD2:-}
+      ROBOKASSA_TEST_MODE: ${ROBOKASSA_TEST_MODE:-true}
       # Where the browser fetches Nyora page images from, and -- through
       # Settings.site_origin -- the origin under every other absolute URL this
       # API hands out, covers included. A path rather than an origin leaves all
