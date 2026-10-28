@@ -71,6 +71,8 @@ def test_ai_crawlers_are_blocked_before_the_application():
         "GPTBot", "OAI-SearchBot", "ChatGPT-User",
         "ClaudeBot", "Claude-SearchBot", "Claude-User",
         "Amazonbot",
+        "meta-externalagent", "meta-externalfetcher",
+        "FacebookBot", "facebookexternalhit", "SemrushBot",
     ):
         assert crawler in template
     assert "robots\\.txt" in template
