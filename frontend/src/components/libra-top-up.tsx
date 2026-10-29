@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { ArrowUpRight, ShieldCheck } from "lucide-react";
 import { useMutation, useQuery } from "react-query";
 import { createLibraPayment, fetchLibraShop } from "@/lib/api";
@@ -20,6 +21,7 @@ export function LibraTopUp() {
       <strong>{new Intl.NumberFormat(locale === "ru" ? "ru-RU" : "en-US").format(item.libra_amount)} <small>{l("либр", "Libra")}</small></strong>
       <button type="button" disabled={!shop.data.enabled || checkout.isLoading} onClick={() => checkout.mutate(item.slug)}>{shop.data.enabled ? new Intl.NumberFormat(locale === "ru" ? "ru-RU" : "en-US", { style: "currency", currency: "RUB", maximumFractionDigits: 0 }).format(item.price_kopecks / 100) : l("Подключаем оплату", "Payments coming soon")}{shop.data.enabled && <ArrowUpRight aria-hidden />}</button>
     </article>)}</div>
+    <p className={styles.terms}>{l("Нажимая кнопку оплаты, вы принимаете условия", "By proceeding to payment, you accept the")} <Link href="/payment-terms">{l("публичной оферты", "public offer")}</Link>.</p>
     {checkout.isError && <p className={styles.error} role="alert">{l("Не удалось открыть оплату. Попробуйте ещё раз.", "Could not open checkout. Please try again.")}</p>}
   </section>;
 }

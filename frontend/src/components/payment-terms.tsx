@@ -1,0 +1,25 @@
+"use client";
+
+import { LegalPage } from "@/components/legal-page";
+import { HAS_SELLER_DETAILS, LEGAL_EMAIL, SELLER_INN, SELLER_LEGAL_NAME, SITE_NAME } from "@/lib/legal";
+import { localize, useUiLocale } from "@/stores/ui-locale";
+
+export function PaymentTermsContent() {
+  const locale = useUiLocale((state) => state.locale);
+  const l = (ru: string, en: string) => localize(locale, ru, en);
+
+  return (
+    <LegalPage
+      eyebrow={l("Оплата цифровых товаров", "Payment for digital goods")}
+      title={l("Публичная оферта", "Public offer")}
+      description={l("Условия покупки, начисления и возврата Либр — внутренней валюты MangaLibre.", "Terms for purchasing, crediting, and refunding Libra, MangaLibre's virtual currency.")}
+    >
+      <section><h2>{l("1. Общие положения и акцепт", "1. General provisions and acceptance")}</h2><p>{l(`Настоящий документ является предложением продавца заключить договор на указанных ниже условиях. Нажатие кнопки оплаты выбранного пакета и последующая успешная оплата означают полное и безоговорочное принятие пользователем настоящей оферты. Сервис оказывает цифровую услугу через сайт ${SITE_NAME}.`, `This document is the seller's offer to enter into an agreement on the terms below. Clicking the payment button for a selected bundle and subsequently completing payment constitutes full and unconditional acceptance of this offer. The digital service is provided through ${SITE_NAME}.`)}</p></section>
+      <section><h2>{l("2. Предмет покупки", "2. What you purchase")}</h2><p>{l("Пользователь приобретает выбранный пакет Либр по цене, указанной на странице кошелька до перехода к оплате. Либры являются внутренней виртуальной валютой сервиса: их можно использовать только для доступных на сайте цифровых функций и товаров, нельзя вывести или обменять на деньги.", "You purchase the selected Libra bundle at the price shown on the wallet page before checkout. Libra is the service's virtual currency: it can only be used for digital features and goods available on the site and cannot be withdrawn or exchanged for money.")}</p></section>
+      <section><h2>{l("3. Оплата и получение", "3. Payment and delivery")}</h2><p>{l("Оплата проводится на защищённой странице платёжного провайдера. MangaLibre не получает и не хранит реквизиты банковской карты. После подтверждения успешной оплаты провайдером Либры автоматически начисляются на баланс аккаунта. Обычно это происходит сразу; при технической задержке начисление выполняется после получения подтверждения платежа.", "Payment is completed on the payment provider's secure page. MangaLibre does not receive or store bank card details. Once the provider confirms successful payment, Libra is automatically credited to your account balance. This normally happens immediately; in case of a technical delay, crediting occurs after payment confirmation is received.")}</p></section>
+      <section><h2>{l("4. Ошибка начисления", "4. Crediting issues")}</h2><p>{l("Если деньги списаны, но Либры не появились, напишите нам с адреса электронной почты вашего аккаунта и укажите дату, сумму и номер платежа. Мы проверим статус операции и начислим купленный пакет либо оформим возврат при подтверждённой ошибке.", "If you were charged but Libra was not credited, contact us from the email address associated with your account and include the date, amount, and payment number. We will verify the transaction and either credit the purchased bundle or issue a refund if an error is confirmed.")} <a href={`mailto:${LEGAL_EMAIL}`}>{LEGAL_EMAIL}</a>.</p></section>
+      <section><h2>{l("5. Возврат", "5. Refunds")}</h2><p>{l("Запрос на возврат можно направить на электронную почту продавца. Укажите email аккаунта, номер платежа, дату, сумму и причину обращения. Возможность и размер возврата зависят от того, были ли купленные Либры уже использованы, и от требований применимого законодательства. Одобренный возврат выполняется тем же способом, которым была произведена оплата; соответствующее количество неиспользованных Либр списывается с баланса.", "You may request a refund by emailing the seller. Include your account email, payment number, date, amount, and reason. Refund eligibility and amount depend on whether the purchased Libra has been used and on applicable law. An approved refund is sent through the original payment method, and the corresponding amount of unused Libra is removed from the balance.")} <a href={`mailto:${LEGAL_EMAIL}`}>{LEGAL_EMAIL}</a>.</p></section>
+      <section><h2>{l("6. Реквизиты и контакты продавца", "6. Seller details and contact")}</h2><p>{HAS_SELLER_DETAILS ? <><strong>{SELLER_LEGAL_NAME}</strong>, {l("ИНН", "Tax ID")} {SELLER_INN}. </> : null}{l("Полные реквизиты продавца опубликованы в подвале каждой страницы сайта. Вопросы по оплате и возвратам принимаются по адресу", "Full seller details are published in the footer of every site page. Payment and refund inquiries are accepted at")} <a href={`mailto:${LEGAL_EMAIL}`}>{LEGAL_EMAIL}</a>. {l(`При обращении укажите, что платёж относится к ${SITE_NAME}.`, `When contacting us, state that the payment relates to ${SITE_NAME}.`)}</p></section>
+    </LegalPage>
+  );
+}

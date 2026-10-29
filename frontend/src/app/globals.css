@@ -381,6 +381,36 @@
   outline-offset: 3px;
 }
 
+.site-footer__seller {
+  width: min(100% - 2rem, 1540px);
+  margin-inline: auto;
+  padding-block: 1.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.site-footer__seller > span {
+  display: block;
+  margin-bottom: .55rem;
+  color: var(--muted-foreground);
+  font-size: .68rem;
+  font-weight: 700;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+}
+
+.site-footer .site-footer__seller p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem 1.15rem;
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: .8rem;
+  line-height: 1.5;
+}
+
+.site-footer__seller strong { color: var(--foreground); font-weight: 600; }
+.site-footer__seller a { color: inherit; }
+
 .legal-page {
   width: min(100% - 2rem, 920px);
   margin-inline: auto;

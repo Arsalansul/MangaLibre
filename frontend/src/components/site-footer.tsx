@@ -3,7 +3,16 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Send } from "lucide-react";
-import { LEGAL_EMAIL, SITE_NAME } from "@/lib/legal";
+import {
+  HAS_SELLER_DETAILS,
+  LEGAL_EMAIL,
+  SELLER_INN,
+  SELLER_LEGAL_NAME,
+  SELLER_LOCATION,
+  SELLER_PHONE,
+  SELLER_REGISTRATION_NUMBER,
+  SITE_NAME,
+} from "@/lib/legal";
 import { localize, useTranslations } from "@/stores/ui-locale";
 
 const telegramUrl = process.env.NEXT_PUBLIC_TELEGRAM_URL?.trim();
@@ -12,6 +21,7 @@ const legalLinks = [
   { href: "/copyright", ru: "Правообладателям", en: "Copyright Owners" },
   { href: "/dmca", ru: "DMCA", en: "DMCA" },
   { href: "/terms", ru: "Пользовательское соглашение", en: "Terms of Service" },
+  { href: "/payment-terms", ru: "Публичная оферта", en: "Public offer" },
   { href: "/privacy", ru: "Политика конфиденциальности", en: "Privacy Policy" },
 ];
 
@@ -66,6 +76,18 @@ export function SiteFooter() {
           <span aria-hidden="true">→</span>
         </Link>
       </div>
+      {HAS_SELLER_DETAILS && (
+        <div className="site-footer__seller" aria-label={l("Реквизиты продавца", "Seller details")}>
+          <span>{l("Продавец", "Seller")}</span>
+          <p>
+            <strong>{SELLER_LEGAL_NAME}</strong>
+            <span>{l("ИНН", "Tax ID")} {SELLER_INN}</span>
+            {SELLER_REGISTRATION_NUMBER && <span>{l("ОГРНИП / ОГРН", "Registration number")} {SELLER_REGISTRATION_NUMBER}</span>}
+            {SELLER_LOCATION && <span>{SELLER_LOCATION}</span>}
+            {SELLER_PHONE && <a href={`tel:${SELLER_PHONE.replace(/[^+\d]/g, "")}`}>{SELLER_PHONE}</a>}
+          </p>
+        </div>
+      )}
     </footer>
   );
 }
