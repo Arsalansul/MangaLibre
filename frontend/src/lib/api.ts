@@ -55,7 +55,7 @@ import type {
   CollectionPage, CollectionSummary, CollectionDetail, CollectionVisibility, CollectionItem, ExternalCollectionImportSummary, MangaBuffBulkImportStatus,
   RecommendationPreferences, PersonalRecommendations,
   ModerationPage, ModerationTitle,
-  AdminWallet, AdminAvatarFrame, AdminAvatarFrameCreate, AdminAvatarFrameRenderer, WalletBalance, WalletHistory, ReadingRewardResult, AvatarFrameShop, LibraShop, LibraCheckout,
+  AdminWallet, AdminLibraPackage, AdminLibraPackageCreate, AdminLibraPackageUpdate, AdminAvatarFrame, AdminAvatarFrameCreate, AdminAvatarFrameRenderer, WalletBalance, WalletHistory, ReadingRewardResult, AvatarFrameShop, LibraShop, LibraCheckout,
 } from "@/types/types";
 
 // The browser asks the origin it already has open, which is the only answer
@@ -884,6 +884,21 @@ export async function fetchAdminWallet(
 
 export async function grantAdminLibra(userId: number, amount: number, reason: string): Promise<AdminWallet> {
   const { data } = await api.post<AdminWallet>(`/api/admin/wallet/users/${userId}/grant`, { amount, reason });
+  return data;
+}
+
+export async function fetchAdminLibraPackages(): Promise<AdminLibraPackage[]> {
+  const { data } = await api.get<AdminLibraPackage[]>("/api/admin/libra-packages");
+  return data;
+}
+
+export async function createAdminLibraPackage(payload: AdminLibraPackageCreate): Promise<AdminLibraPackage> {
+  const { data } = await api.post<AdminLibraPackage>("/api/admin/libra-packages", payload);
+  return data;
+}
+
+export async function updateAdminLibraPackage(slug: string, payload: AdminLibraPackageUpdate): Promise<AdminLibraPackage> {
+  const { data } = await api.put<AdminLibraPackage>(`/api/admin/libra-packages/${encodeURIComponent(slug)}`, payload);
   return data;
 }
 

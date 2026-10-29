@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import String, cast, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app.database.session import background_session, get_db
@@ -24,6 +25,9 @@ from app.schemas.schemas import (
     AdminAvatarFrameUpdate,
     AdminAvatarFrameCreate,
     AdminAvatarFrameRendererResponse,
+    AdminLibraPackageResponse,
+    AdminLibraPackageCreate,
+    AdminLibraPackageUpdate,
     TeamCreateRequest,
     TeamMemberRequest,
     TeamPublic,
@@ -34,6 +38,10 @@ from app.services.wallet import get_balance, grant_admin_bonus, list_operations,
 from app.services.avatar_frames import (
     FrameAlreadyExistsError, UnknownFrameError, UnsupportedRendererError,
     admin_frame_catalog, admin_renderer_catalog, create_admin_frame, update_admin_frame,
+)
+from app.services.libra_package_admin import (
+    PackageAlreadyExistsError, PackageNotFoundError, StalePackageVersionError,
+    create_admin_package, list_admin_packages, update_admin_package,
 )
 from app.services.sync_service import SyncService
 from app.services.source_sweep import sweep_sources, sweepable_source_keys
@@ -53,6 +61,52 @@ from app.services.external_collections import (
 
 router = APIRouter()
 settings = get_settings()
+
+
+@router.get("/libra-packages", response_model=list[AdminLibraPackageResponse])
+async def list_libra_packages_admin(
+    current_user: User = Depends(get_current_admin), db: AsyncSession = Depends(get_db),
+):
+    return await list_admin_packages(db)
+
+
+@router.post("/libra-packages", response_model=AdminLibraPackageResponse, status_code=201)
+async def create_libra_package_admin(
+    payload: AdminLibraPackageCreate,
+    current_user: User = Depends(get_current_admin), db: AsyncSession = Depends(get_db),
+):
+    try:
+        result = await create_admin_package(db, payload.model_dump(), admin_id=current_user.id)
+        await db.commit()
+        return result
+    except PackageAlreadyExistsError:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Пакет с таким идентификатором уже существует")
+    except IntegrityError as error:
+        await db.rollback()
+        original = getattr(error, "orig", None)
+        constraint = getattr(original, "constraint_name", None)
+        if constraint == "libra_packages_pkey" or "libra_packages.slug" in str(original):
+            raise HTTPException(status_code=409, detail="Пакет с таким идентификатором уже существует")
+        logger.exception("Failed to create Libra package audit transaction")
+        raise
+
+
+@router.put("/libra-packages/{slug}", response_model=AdminLibraPackageResponse)
+async def update_libra_package_admin(
+    slug: str, payload: AdminLibraPackageUpdate,
+    current_user: User = Depends(get_current_admin), db: AsyncSession = Depends(get_db),
+):
+    try:
+        result = await update_admin_package(db, slug, payload.model_dump(), admin_id=current_user.id)
+        await db.commit()
+        return result
+    except PackageNotFoundError:
+        await db.rollback()
+        raise HTTPException(status_code=404, detail="Пакет Либр не найден")
+    except StalePackageVersionError:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Пакет уже изменён другим администратором; обновите страницу")
 logger = logging.getLogger(__name__)
 external_collection_import_lock = asyncio.Lock()
 mangabuff_bulk_status = {

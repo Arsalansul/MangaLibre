@@ -21,6 +21,7 @@ const ADMIN_LINKS = [
   { href: "/admin/moderation", label: "Карантин контента" },
   { href: "/admin/teams", label: "Команды переводчиков" },
   { href: "/admin/wallet", label: "Операции Либр" },
+  { href: "/admin/libra-packages", label: "Пакеты Либр" },
   { href: "/admin/avatar-frames", label: "Каталог рамок" },
 ];
 

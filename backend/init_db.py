@@ -139,6 +139,30 @@ async def create_tables():
                 ('library', 'Пакет 1 800 Либр', '1,800 Libra bundle', 1800, 39900, true, 30)
             ON CONFLICT (slug) DO NOTHING
         """))
+        await conn.execute(text(
+            "ALTER TABLE libra_packages ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1"
+        ))
+        await conn.execute(text("""
+            DO $$ BEGIN
+                ALTER TABLE libra_packages ADD CONSTRAINT ck_libra_package_version_positive
+                CHECK (version > 0);
+            EXCEPTION WHEN duplicate_object THEN NULL;
+            END $$
+        """))
+        await conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS libra_package_audits (
+                id SERIAL PRIMARY KEY,
+                package_slug VARCHAR(48) NOT NULL,
+                admin_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+                action VARCHAR(16) NOT NULL,
+                before JSON,
+                after JSON NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                CONSTRAINT ck_libra_package_audit_action CHECK (action IN ('create', 'update'))
+            )
+        """))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_libra_package_audits_package_slug ON libra_package_audits (package_slug)"))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_libra_package_audits_admin_id ON libra_package_audits (admin_id)"))
         for statement in BACKFILL_LIBRA_PACKAGE_NAMES:
             await conn.execute(text(statement))
         await conn.execute(text(

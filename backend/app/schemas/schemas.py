@@ -1,6 +1,7 @@
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional, List, Literal
 from datetime import datetime
+import unicodedata
 
 from app.services.cover_urls import public_cover_url
 
@@ -362,6 +363,57 @@ class LibraPackageResponse(BaseModel):
     name_en: str
     libra_amount: int
     price_kopecks: int
+
+
+class AdminLibraPackageResponse(LibraPackageResponse):
+    is_active: bool
+    sort_order: int
+    version: int
+
+
+class AdminLibraPackageCreate(BaseModel):
+    slug: str = Field(min_length=1, max_length=48, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    name_ru: str = Field(min_length=1, max_length=120)
+    name_en: str = Field(min_length=1, max_length=120)
+    libra_amount: int = Field(ge=1, le=10_000_000)
+    price_kopecks: int = Field(ge=1, le=100_000_000)
+    sort_order: int = Field(default=0, ge=-100_000, le=100_000)
+
+    @field_validator("name_ru", "name_en")
+    @classmethod
+    def trim_package_name(cls, value: str) -> str:
+        if any(unicodedata.category(char).startswith("C") for char in value):
+            raise ValueError("name must not contain control characters")
+        value = " ".join(value.split())
+        if not value:
+            raise ValueError("name must not be blank")
+        return value
+
+    class Config:
+        extra = "forbid"
+
+
+class AdminLibraPackageUpdate(BaseModel):
+    name_ru: str = Field(min_length=1, max_length=120)
+    name_en: str = Field(min_length=1, max_length=120)
+    libra_amount: int = Field(ge=1, le=10_000_000)
+    price_kopecks: int = Field(ge=1, le=100_000_000)
+    is_active: bool
+    sort_order: int = Field(ge=-100_000, le=100_000)
+    version: int = Field(ge=1)
+
+    @field_validator("name_ru", "name_en")
+    @classmethod
+    def trim_updated_package_name(cls, value: str) -> str:
+        if any(unicodedata.category(char).startswith("C") for char in value):
+            raise ValueError("name must not contain control characters")
+        value = " ".join(value.split())
+        if not value:
+            raise ValueError("name must not be blank")
+        return value
+
+    class Config:
+        extra = "forbid"
 
 
 class LibraShopResponse(BaseModel):

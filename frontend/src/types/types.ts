@@ -224,6 +224,20 @@ export interface WalletHistory {
 export interface LibraPackage {
   slug: string; name_ru: string; name_en: string; libra_amount: number; price_kopecks: number;
 }
+export interface AdminLibraPackage extends LibraPackage {
+  is_active: boolean;
+  sort_order: number;
+  version: number;
+}
+export interface AdminLibraPackageCreate {
+  slug: string;
+  name_ru: string;
+  name_en: string;
+  libra_amount: number;
+  price_kopecks: number;
+  sort_order: number;
+}
+export type AdminLibraPackageUpdate = Omit<AdminLibraPackageCreate, "slug"> & { is_active: boolean; version: number };
 export interface LibraShop { enabled: boolean; test_mode: boolean; packages: LibraPackage[]; }
 export interface LibraPayment {
   id: number; package_slug: string; package_name: string; libra_amount: number;

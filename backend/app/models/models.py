@@ -794,6 +794,7 @@ class LibraPackage(Base):
     __table_args__ = (
         CheckConstraint("libra_amount > 0", name="ck_libra_package_amount_positive"),
         CheckConstraint("price_kopecks > 0", name="ck_libra_package_price_positive"),
+        CheckConstraint("version > 0", name="ck_libra_package_version_positive"),
     )
 
     slug = Column(String(48), primary_key=True)
@@ -803,8 +804,26 @@ class LibraPackage(Base):
     price_kopecks = Column(Integer, nullable=False)
     is_active = Column(Boolean, nullable=False, default=True, server_default=sql_text("true"))
     sort_order = Column(Integer, nullable=False, default=0, server_default="0")
+    version = Column(Integer, nullable=False, default=1, server_default="1")
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class LibraPackageAudit(Base):
+    """Append-only record of every administrator catalogue mutation."""
+
+    __tablename__ = "libra_package_audits"
+    __table_args__ = (
+        CheckConstraint("action IN ('create', 'update')", name="ck_libra_package_audit_action"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    package_slug = Column(String(48), nullable=False, index=True)
+    admin_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True)
+    action = Column(String(16), nullable=False)
+    before = Column(JSON, nullable=True)
+    after = Column(JSON, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
 class LibraPayment(Base):
