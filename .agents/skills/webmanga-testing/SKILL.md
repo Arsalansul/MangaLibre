@@ -11,6 +11,7 @@ Start from the behavior or risk being verified. Inspect the changed boundary and
 
 - Backend behavior: run focused pytest paths through `backend-test`; use the full backend suite when shared services, models, configuration, startup, or synchronization changed.
 - Frontend static confidence: from `frontend/`, run `npm run type-check` first, then `npm run lint` and `npm run build` when shared components, routing, configuration, or production output are affected.
+- Frontend production-image changes: inspect the built image's command and required standalone artifacts, start it through the target Compose configuration, and exercise a real `/_next/image` URL at two widths. Confirm that optimization changes the payload or dimensions and that bounded frontend logs contain no missing-`sharp` error.
 - Browser behavior: use `$webapp-testing` when available. Test the rendered local application, wait for the dynamic page state, cover the user-visible interaction and failure state, and inspect browser console/network errors. Do not add a permanent browser-test dependency merely for an ad hoc smoke test unless the user asks for a maintained suite.
 - Compose changes: validate the exact target configuration. Production configuration always uses both `docker-compose.yml` and `docker-compose.prod.yml`.
 - MCP changes: run `ops-mcp` pytest and Python compilation, inspect registered tool schemas/annotations, and test the root wrapper's allowlisted read-only operations before considering deploy behavior.

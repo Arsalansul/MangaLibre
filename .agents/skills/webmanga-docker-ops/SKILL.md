@@ -39,6 +39,12 @@ Prefer read-only evidence first: `ps`, health response, bounded logs, container 
 
 The public health endpoint is `/api/health`. A production rollout is not verified by the homepage alone; check container health and the signals described in `docs/deploy.html`.
 
+## Next.js production image
+
+The frontend uses `output: "standalone"`. Its runtime image must copy `.next/standalone`, `.next/static`, and `public`, then start the generated `server.js` with Node; do not replace that entrypoint with `next start`. Keep `sharp` in production dependencies so `next/image` can optimize images in the standalone runtime.
+
+After changing the frontend image, inspect the resolved runtime command and verify one real `/_next/image` request at two output widths. The responses should be successful and reflect different resized payloads or dimensions, and bounded frontend logs must not contain the standalone `sharp` error.
+
 ## Data safety
 
 - Never run `docker compose down -v`.
