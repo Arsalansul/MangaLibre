@@ -25,6 +25,34 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+# These statements only rename the original editorial package names. Operators
+# may later manage the rows directly, so any customized name must survive
+# repeated startup initialization unchanged.
+BACKFILL_LIBRA_PACKAGE_NAMES = (
+    """
+        UPDATE libra_packages
+        SET name_ru = 'Пакет 300 Либр', name_en = '300 Libra bundle'
+        WHERE slug = 'folio'
+          AND name_ru = 'Первый том'
+          AND name_en = 'First volume'
+    """,
+    """
+        UPDATE libra_packages
+        SET name_ru = 'Пакет 800 Либр', name_en = '800 Libra bundle'
+        WHERE slug = 'shelf'
+          AND name_ru = 'Книжная полка'
+          AND name_en = 'Bookshelf'
+    """,
+    """
+        UPDATE libra_packages
+        SET name_ru = 'Пакет 1 800 Либр', name_en = '1,800 Libra bundle'
+        WHERE slug = 'library'
+          AND name_ru = 'Личная библиотека'
+          AND name_en = 'Personal library'
+    """,
+)
+
+
 # Hoisted out of the function so the test suite can run it: every other
 # statement here is Postgres-shaped, but this one has to be right the first
 # time it meets a real catalogue, and `CURRENT_TIMESTAMP` costs nothing over
@@ -106,11 +134,13 @@ async def create_tables():
             INSERT INTO libra_packages
                 (slug, name_ru, name_en, libra_amount, price_kopecks, is_active, sort_order)
             VALUES
-                ('folio', 'Первый том', 'First volume', 300, 9900, true, 10),
-                ('shelf', 'Книжная полка', 'Bookshelf', 800, 19900, true, 20),
-                ('library', 'Личная библиотека', 'Personal library', 1800, 39900, true, 30)
+                ('folio', 'Пакет 300 Либр', '300 Libra bundle', 300, 9900, true, 10),
+                ('shelf', 'Пакет 800 Либр', '800 Libra bundle', 800, 19900, true, 20),
+                ('library', 'Пакет 1 800 Либр', '1,800 Libra bundle', 1800, 39900, true, 30)
             ON CONFLICT (slug) DO NOTHING
         """))
+        for statement in BACKFILL_LIBRA_PACKAGE_NAMES:
+            await conn.execute(text(statement))
         await conn.execute(text(
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS active_avatar_frame VARCHAR(48)"
         ))
