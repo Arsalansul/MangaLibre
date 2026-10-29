@@ -11,7 +11,7 @@ from app.models.models import (
     Base, LibraPackage, LibraPayment, User, WalletBalance, WalletEntry, WalletOperation,
 )
 from app.services.libra_payments import (
-    PaymentValidationError, create_checkout, settle_payment, verify_callback,
+    PaymentConfigurationError, PaymentValidationError, create_checkout, settle_payment, verify_callback,
 )
 
 
@@ -28,7 +28,27 @@ def _configure(monkeypatch):
     monkeypatch.setattr(settings, "ROBOKASSA_PASSWORD1", "test-password-1")
     monkeypatch.setattr(settings, "ROBOKASSA_PASSWORD2", "test-password-2")
     monkeypatch.setattr(settings, "ROBOKASSA_TEST_MODE", True)
+    monkeypatch.setattr(settings, "LIBRA_PURCHASES_ENABLED", True)
     return settings
+
+
+@pytest.mark.asyncio
+async def test_checkout_is_rejected_when_purchases_are_hidden(monkeypatch):
+    settings = _configure(monkeypatch)
+    monkeypatch.setattr(settings, "LIBRA_PURCHASES_ENABLED", False)
+    engine, db = await _database()
+    try:
+        user = User(username="buyer", email="buyer@example.com", hashed_password="unused")
+        package = LibraPackage(slug="folio", name_ru="Первый том", name_en="First volume", libra_amount=300, price_kopecks=9900)
+        db.add_all([user, package])
+        await db.flush()
+
+        with pytest.raises(PaymentConfigurationError, match="robokassa_not_configured"):
+            await create_checkout(db, user=user, package_slug="folio")
+        assert await db.scalar(select(func.count(LibraPayment.id))) == 0
+    finally:
+        await db.close()
+        await engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -110,3 +130,11 @@ def test_callback_rejects_invalid_signature(monkeypatch):
     _configure(monkeypatch)
     with pytest.raises(PaymentValidationError, match="invalid_signature"):
         verify_callback(out_sum="99.00", inv_id="1", signature="forged")
+
+
+def test_callback_remains_valid_when_new_purchases_are_hidden(monkeypatch):
+    settings = _configure(monkeypatch)
+    monkeypatch.setattr(settings, "LIBRA_PURCHASES_ENABLED", False)
+    signature = md5(f"99.00:1:{settings.ROBOKASSA_PASSWORD2}".encode()).hexdigest()
+
+    verify_callback(out_sum="99.00", inv_id="1", signature=signature)

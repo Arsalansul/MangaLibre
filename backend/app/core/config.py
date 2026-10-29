@@ -90,6 +90,9 @@ class Settings(BaseSettings):
     # Required when issuance is enabled. Existing read-progress rows before
     # this instant form the rollout baseline and can never be rewarded later.
     LIBRA_REWARDS_STARTED_AT: str = ""
+    # Kill switch for paid Libra bundles. Unlike missing provider credentials,
+    # this intentionally hides the storefront and rejects direct checkout calls.
+    LIBRA_PURCHASES_ENABLED: bool = True
     ROBOKASSA_MERCHANT_LOGIN: str = ""
     ROBOKASSA_PASSWORD1: str = ""
     ROBOKASSA_PASSWORD2: str = ""
@@ -478,6 +481,10 @@ class Settings(BaseSettings):
             self.ROBOKASSA_PASSWORD1.strip(),
             self.ROBOKASSA_PASSWORD2.strip(),
         ))
+
+    @property
+    def libra_purchases_enabled(self) -> bool:
+        return self.LIBRA_PURCHASES_ENABLED and self.robokassa_enabled
 
     @model_validator(mode="after")
     def _thread_pool_outsizes_the_image_ceiling(self) -> "Settings":

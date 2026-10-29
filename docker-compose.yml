@@ -82,6 +82,7 @@ services:
       # Reading rewards are opt-in so deploying the code cannot silently start
       # issuing Libra before the product switch is approved.
       LIBRA_REWARDS_ENABLED: ${LIBRA_REWARDS_ENABLED:-false}
+      LIBRA_PURCHASES_ENABLED: ${LIBRA_PURCHASES_ENABLED:-true}
       LIBRA_READING_REWARD_AMOUNT: ${LIBRA_READING_REWARD_AMOUNT:-2}
       LIBRA_DAILY_REWARD_LIMIT: ${LIBRA_DAILY_REWARD_LIMIT:-20}
       LIBRA_REWARD_PROGRAM_VERSION: ${LIBRA_REWARD_PROGRAM_VERSION:-1}

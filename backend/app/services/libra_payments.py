@@ -79,7 +79,7 @@ async def create_checkout(
     db: AsyncSession, *, user: User, package_slug: str
 ) -> Checkout:
     settings = get_settings()
-    if not settings.robokassa_enabled:
+    if not settings.libra_purchases_enabled:
         raise PaymentConfigurationError("robokassa_not_configured")
     package = await db.get(LibraPackage, package_slug)
     if package is None or not package.is_active:
@@ -119,6 +119,8 @@ async def create_checkout(
 
 def verify_callback(*, out_sum: str, inv_id: str, signature: str) -> None:
     settings = get_settings()
+    # A hidden storefront must still accept a signed callback for a checkout
+    # that was created immediately before the operator disabled new sales.
     if not settings.robokassa_enabled:
         raise PaymentConfigurationError("robokassa_not_configured")
     expected = _digest(f"{out_sum}:{inv_id}:{settings.ROBOKASSA_PASSWORD2}")

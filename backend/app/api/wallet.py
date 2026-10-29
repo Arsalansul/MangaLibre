@@ -88,9 +88,9 @@ async def libra_shop(
     db: AsyncSession = Depends(get_db),
 ):
     settings = get_settings()
-    packages = await list_packages(db)
+    packages = await list_packages(db) if settings.LIBRA_PURCHASES_ENABLED else []
     return LibraShopResponse(
-        enabled=settings.robokassa_enabled,
+        enabled=settings.libra_purchases_enabled,
         test_mode=settings.ROBOKASSA_TEST_MODE,
         packages=[LibraPackageResponse.model_validate(package, from_attributes=True) for package in packages],
     )
