@@ -98,10 +98,9 @@ async def create_checkout(
 
     amount = rubles(payment.price_kopecks)
     receipt = _receipt(payment)
-    encoded_receipt = quote(receipt, safe="")
     signature = _digest(
         f"{settings.ROBOKASSA_MERCHANT_LOGIN}:{amount}:{payment.id}:"
-        f"{encoded_receipt}:{settings.ROBOKASSA_PASSWORD1}"
+        f"{receipt}:{settings.ROBOKASSA_PASSWORD1}"
     )
     params = {
         "MerchantLogin": settings.ROBOKASSA_MERCHANT_LOGIN,
@@ -114,7 +113,11 @@ async def create_checkout(
         "Culture": "ru",
         "IsTest": "1" if settings.ROBOKASSA_TEST_MODE else "0",
     }
-    return Checkout(payment, f"{settings.ROBOKASSA_PAYMENT_URL}?{urlencode(params)}")
+    # Receipt is signed as raw minimized JSON and URL-encoded only for
+    # transport. Robokassa rejects a signature calculated over its encoded
+    # representation with error 29.
+    query = urlencode(params, quote_via=quote)
+    return Checkout(payment, f"{settings.ROBOKASSA_PAYMENT_URL}?{query}")
 
 
 def verify_callback(*, out_sum: str, inv_id: str, signature: str) -> None:

@@ -1,5 +1,6 @@
 from decimal import Decimal
 from hashlib import md5
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from sqlalchemy import func, select
@@ -70,6 +71,18 @@ async def test_checkout_uses_server_package_snapshot_and_test_mode(monkeypatch):
         assert "IsTest=1" in checkout.payment_url
         assert "buyer%40example.com" in checkout.payment_url
         assert "test-password" not in checkout.payment_url
+        params = parse_qs(urlsplit(checkout.payment_url).query)
+        receipt = params["Receipt"][0]
+        expected_signature = md5(
+            (
+                f"mangalibre-test:99.00:{checkout.payment.id}:"
+                f"{receipt}:test-password-1"
+            ).encode()
+        ).hexdigest()
+        assert params["SignatureValue"] == [expected_signature]
+        encoded_receipt = checkout.payment_url.split("Receipt=", 1)[1].split("&", 1)[0]
+        assert "%20" in encoded_receipt
+        assert "+" not in encoded_receipt
     finally:
         await db.close()
         await engine.dispose()
