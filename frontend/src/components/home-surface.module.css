@@ -47,3 +47,27 @@
   .heroArt { height: 48vw; min-height: 210px; max-height: 280px; }
   .paper { padding: 24px 24px 26px; }
 }
+
+/* Continuation is a reading action, not a discovery billboard. Give the
+   chapter, progress, and CTA more weight while keeping the cover present. */
+@media (min-width: 901px) {
+  .continuationHero {
+    grid-template-columns: 54% 36% 10%;
+    min-height: clamp(370px, 40vh, 430px);
+  }
+}
+
+@media (min-width: 641px) and (max-width: 900px) {
+  .continuationHero {
+    grid-template-columns: 56% 44%;
+    min-height: clamp(370px, 40vh, 430px);
+  }
+}
+
+@media (max-width: 640px) {
+  .continuationHero .heroArt {
+    height: clamp(160px, 38vw, 210px);
+    min-height: 0;
+    max-height: 210px;
+  }
+}

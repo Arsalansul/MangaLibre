@@ -142,7 +142,7 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
     : null;
 
   return <main className={styles.surface}>
-    {lead ? <section className={styles.hero} aria-labelledby="home-lead-title">
+    {lead ? <section className={`${styles.hero} ${continuation ? styles.continuationHero : ""}`} aria-labelledby="home-lead-title">
       <div className={styles.paper}>
         <div className={styles.leadContent}>
           <p className={styles.leadLabel}>{continuation ? t("continueReading") : t("discoverStory")}</p>
