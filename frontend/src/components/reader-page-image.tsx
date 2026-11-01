@@ -41,10 +41,13 @@ interface Props {
   failedLabel: string;
   /** "Загрузить снова" — the button's visible text, and its accessible name. */
   retryLabel: string;
+  /** Refreshes chapter metadata when a signed page URL may have expired. */
+  refreshSource?: () => Promise<string | null>;
 }
 
-export function ReaderPageImage({ src, alt, loading, decoding, failedLabel, retryLabel }: Props) {
+export function ReaderPageImage({ src, alt, loading, decoding, failedLabel, retryLabel, refreshSource }: Props) {
   const [attempt, setAttempt] = useState(0);
+  const [activeSource, setActiveSource] = useState(src);
   // Different for every mount, so reloading the document cannot collide with
   // failed retry URLs retained in Safari's in-memory cache.
   const [retryKey] = useState(() => Math.random().toString(36).slice(2));
@@ -53,6 +56,7 @@ export function ReaderPageImage({ src, alt, loading, decoding, failedLabel, retr
   const [exhausted, setExhausted] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const timer = useRef<number | null>(null);
+  const retryInFlight = useRef(false);
 
   const clearTimer = () => {
     if (timer.current !== null) window.clearTimeout(timer.current);
@@ -60,14 +64,29 @@ export function ReaderPageImage({ src, alt, loading, decoding, failedLabel, retr
   };
 
   useEffect(() => clearTimer, []);
+  useEffect(() => setActiveSource(src), [src]);
 
-  const retry = useCallback(() => {
+  const retry = useCallback(async () => {
+    if (retryInFlight.current) return;
+    retryInFlight.current = true;
     // `exhausted` deliberately stays: the card holds its place and swaps the
     // button for a spinner, so a retry that fails again reads as an answer
     // rather than as a click that did nothing.
     setRetrying(true);
+    try {
+      // MWX and Nyora page links are signed and can expire while a phone has
+      // suspended this tab. Repeating that URL can never succeed, so ask the
+      // chapter endpoint for a newly signed one before remounting the image.
+      const refreshedSource = await refreshSource?.();
+      if (refreshedSource) setActiveSource(refreshedSource);
+    } catch {
+      // A metadata refresh is best-effort. Remounting the original URL still
+      // repairs ordinary network failures and the same-origin relays below
+      // receive a cache-busting query parameter.
+    }
     setAttempt((value) => value + 1);
-  }, []);
+    retryInFlight.current = false;
+  }, [refreshSource]);
 
   const handleError = useCallback(() => {
     setRetrying(false);
@@ -107,7 +126,7 @@ export function ReaderPageImage({ src, alt, loading, decoding, failedLabel, retr
     <>
       <img
         key={attempt}
-        src={retrySource(src, attempt, retryKey)}
+        src={retrySource(activeSource, attempt, retryKey)}
         alt={alt}
         className={exhausted ? "hidden" : "block h-auto w-full"}
         // Laziness has done its job by the time anything here has failed, and

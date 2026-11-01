@@ -9,7 +9,7 @@ import { ArrowLeft, ArrowRight, BookOpen, Bug, Check, ChevronLeft, ChevronRight,
 import { getLocalizedTitle, useTitleDisplayLanguage } from "@/lib/title-language";
 import { useUiLocale, type UiLocale } from "@/stores/ui-locale";
 import { useReaderPageView, type PageView } from "@/stores/page-view";
-import { claimReadingReward, fetchChapterCommentCount, fetchReadProgress, markChapterRead } from "@/lib/api";
+import { claimReadingReward, fetchChapterCommentCount, fetchChapterPages, fetchReadProgress, fetchSourceReleasePages, markChapterRead } from "@/lib/api";
 import { useBugReportConfig } from "@/lib/use-bug-report-config";
 import { AddToLibraryButton } from "@/components/add-to-library-button";
 import { BugReportDialog } from "@/components/bug-report-dialog";
@@ -262,6 +262,21 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   const titleLanguage = useTitleDisplayLanguage();
   const { kind: pageKind, view: pageView, setView: setPageView, load: loadPageView } = useReaderPageView(title?.type);
   const pages = pagesData?.pages ?? [];
+  const pageRefresh = useRef<Promise<string[]> | null>(null);
+  useEffect(() => {
+    pageRefresh.current = null;
+  }, [currentChapter?.id]);
+  const refreshPages = useCallback(() => {
+    if (!currentChapter || currentChapter.external_url) return Promise.resolve(pages);
+    if (pageRefresh.current) return pageRefresh.current;
+    const request = currentChapter.release_id
+      ? fetchSourceReleasePages(currentChapter.release_id)
+      : fetchChapterPages(currentChapter.mangadex_id);
+    pageRefresh.current = request
+      .then((fresh) => fresh.pages)
+      .finally(() => { pageRefresh.current = null; });
+    return pageRefresh.current;
+  }, [currentChapter, pages]);
   const inlineAdPositions = INLINE_AD_AFTER_PAGES.filter(
     (pageNumber) => pages.length - pageNumber >= INLINE_AD_END_BUFFER,
   );
@@ -1268,7 +1283,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
               const pageNumber = index + 1;
               const inlineIndex = inlineAdPositions.indexOf(pageNumber);
               return <Fragment key={src}>
-                <figure id={`page-${pageNumber}`} data-page={pageNumber} ref={(node) => { pageRefs.current[index] = node; }} className={`min-h-[35vh] ${immersive ? "" : "scroll-mt-14"} xl:scroll-mt-0 ${showStrip ? "" : "overflow-hidden bg-[#eadfc8] sm:rounded-[10px] sm:border sm:border-[#b69c76] sm:p-3 sm:shadow-[0_10px_28px_rgba(63,43,23,.18)]"}`}><ReaderPageImage src={src} alt={t("pageAlt", { page: pageNumber, total: pages.length })} loading={index <= page - 1 + PRELOAD_AHEAD ? "eager" : "lazy"} decoding={index ? "async" : "sync"} failedLabel={t("pageFailed")} retryLabel={t("pageRetry")} /></figure>
+                <figure id={`page-${pageNumber}`} data-page={pageNumber} ref={(node) => { pageRefs.current[index] = node; }} className={`min-h-[35vh] ${immersive ? "" : "scroll-mt-14"} xl:scroll-mt-0 ${showStrip ? "" : "overflow-hidden bg-[#eadfc8] sm:rounded-[10px] sm:border sm:border-[#b69c76] sm:p-3 sm:shadow-[0_10px_28px_rgba(63,43,23,.18)]"}`}><ReaderPageImage src={src} alt={t("pageAlt", { page: pageNumber, total: pages.length })} loading={index <= page - 1 + PRELOAD_AHEAD ? "eager" : "lazy"} decoding={index ? "async" : "sync"} failedLabel={t("pageFailed")} retryLabel={t("pageRetry")} refreshSource={() => refreshPages().then((fresh) => fresh[index] ?? null)} /></figure>
                 {inlineIndex >= 0 && <YandexAd blockId={READER_AD_BLOCK_IDS[inlineIndex + 1]} placement="reader" previewLabel={`Читалка · после страницы ${pageNumber}`} lazy />}
               </Fragment>;
             })}
