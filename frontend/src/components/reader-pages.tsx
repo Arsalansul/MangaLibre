@@ -129,9 +129,19 @@ const READER_AD_BLOCK_IDS = (process.env.NEXT_PUBLIC_YANDEX_RTB_READER_BLOCK_IDS
 const INLINE_AD_AFTER_PAGES = [12, 24, 36];
 const INLINE_AD_END_BUFFER = 6;
 
-// Long enough to cover a browser's own smooth scroll of about a screen, short
-// enough that a reader who takes the wheel back is not left with a stale aim.
-const GLIDE_MS = 700;
+// A single move leaves enough of the old frame visible for the eye to keep its
+// place. Holding a key advances at a separate, steady reading pace rather than
+// inheriting the operating system's much faster keyboard-repeat rate.
+const GLIDE_MAX_MS = 850;
+const GLIDE_SPRING_FREQUENCY = 8;
+const KEYBOARD_SCROLL_STEP_RATIO = 0.62;
+const KEYBOARD_SCROLL_HOLD_SPEED_RATIO = 0.9;
+const KEYBOARD_SCROLL_HOLD_STEP_RATIO = 0.22;
+const KEYBOARD_SCROLL_MAX_LEAD_RATIO = 0.75;
+const KEYBOARD_SCROLL_HOLD_DELAY_MS = 420;
+const KEYBOARD_SCROLL_HOLD_INTERVAL_MS = 240;
+const KEYBOARD_PAGE_HOLD_DELAY_MS = 500;
+const KEYBOARD_PAGE_HOLD_INTERVAL_MS = 650;
 
 /** A glide everywhere except where the reader has asked for less movement. */
 function scrollBehavior(): ScrollBehavior {
@@ -196,6 +206,8 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   };
   const [progress, setProgress] = useState(0);
   const [page, setPage] = useState(1);
+  const currentPage = useRef(page);
+  currentPage.current = page;
   const pageRefs = useRef<(HTMLElement | null)[]>([]);
   const [signedIn, setSignedIn] = useState(false);
   const [rewardNotice, setRewardNotice] = useState<{ amount: number; balance: number } | null>(null);
@@ -593,16 +605,62 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   // a held arrow key repeats several times per animation.
   const glidingUntil = useRef(0);
   const glideTop = useRef<number | null>(null);
+  const glideFrame = useRef<number | null>(null);
+  const glideStartedAt = useRef(0);
+  const glideVelocity = useRef(0);
 
-  const glideBy = useCallback((delta: number) => {
-    const behavior = scrollBehavior();
-    const aim = performance.now() < glidingUntil.current && glideTop.current !== null ? glideTop.current : window.scrollY;
-    const max = Math.max(document.documentElement.scrollHeight - window.innerHeight, 0);
-    const top = Math.min(Math.max(aim + delta, 0), max);
-    glideTop.current = top;
-    if (behavior === "smooth") glidingUntil.current = performance.now() + GLIDE_MS;
-    window.scrollTo({ top, behavior });
+  const stopGlide = useCallback(() => {
+    if (glideFrame.current !== null) window.cancelAnimationFrame(glideFrame.current);
+    glideFrame.current = null;
+    glideStartedAt.current = 0;
+    glideVelocity.current = 0;
+    glidingUntil.current = 0;
+    glideTop.current = null;
   }, []);
+
+  const glideTo = useCallback((top: number) => {
+    const max = Math.max(document.documentElement.scrollHeight - window.innerHeight, 0);
+    glideTop.current = Math.min(Math.max(top, 0), max);
+    if (scrollBehavior() === "auto") {
+      window.scrollTo({ top: glideTop.current, behavior: "auto" });
+      glideVelocity.current = 0;
+      glidingUntil.current = 0;
+      return;
+    }
+
+    glideStartedAt.current = performance.now();
+    glidingUntil.current = glideStartedAt.current + GLIDE_MAX_MS;
+    if (glideFrame.current !== null) return;
+
+    let previous = performance.now();
+    const step = (now: number) => {
+      const target = glideTop.current;
+      if (target === null) { glideFrame.current = null; return; }
+      const distance = target - window.scrollY;
+      if ((Math.abs(distance) < 0.5 && Math.abs(glideVelocity.current) < 2) || now - glideStartedAt.current >= GLIDE_MAX_MS) {
+        window.scrollTo({ top: target, behavior: "auto" });
+        glideVelocity.current = 0;
+        glideFrame.current = null;
+        return;
+      }
+      const elapsed = Math.min(now - previous, 32) / 1000;
+      previous = now;
+      // A critically damped spring starts at zero speed and keeps its velocity
+      // when the destination changes, so repeated presses never stop-and-jump.
+      const acceleration = GLIDE_SPRING_FREQUENCY ** 2 * distance
+        - 2 * GLIDE_SPRING_FREQUENCY * glideVelocity.current;
+      glideVelocity.current += acceleration * elapsed;
+      window.scrollTo({ top: window.scrollY + glideVelocity.current * elapsed, behavior: "auto" });
+      glideFrame.current = window.requestAnimationFrame(step);
+    };
+    glideFrame.current = window.requestAnimationFrame(step);
+  }, []);
+
+  const glideBy = useCallback((delta: number, maxLead = Number.POSITIVE_INFINITY) => {
+    const aim = performance.now() < glidingUntil.current && glideTop.current !== null ? glideTop.current : window.scrollY;
+    const top = Math.min(Math.max(aim + delta, window.scrollY - maxLead), window.scrollY + maxLead);
+    glideTo(top);
+  }, [glideTo]);
 
   // Scrolling to a page rather than to an offset: the figure carries `scroll-mt`
   // for the mobile header, so one rule decides where a page lands whether it was
@@ -612,12 +670,17 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     const index = Math.min(Math.max(value, 1), pages.length) - 1;
     const node = pageRefs.current[index];
     if (!node) return;
+    currentPage.current = index + 1;
     setPage(index + 1);
-    const behavior = glide ? scrollBehavior() : "auto";
-    glideTop.current = null;
-    glidingUntil.current = behavior === "smooth" ? performance.now() + GLIDE_MS : 0;
-    node.scrollIntoView({ block: "start", behavior });
-  }, [pages.length]);
+    if (glide) {
+      const scrollMarginTop = Number.parseFloat(window.getComputedStyle(node).scrollMarginTop) || 0;
+      glideTo(node.getBoundingClientRect().top + window.scrollY - scrollMarginTop);
+    }
+    else {
+      stopGlide();
+      node.scrollIntoView({ block: "start", behavior: "auto" });
+    }
+  }, [glideTo, pages.length, stopGlide]);
 
   // Which page the reader is on is decided by the middle band of the screen, not
   // the top edge: a strip scrolls continuously, so the current page is the one
@@ -879,6 +942,65 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
   };
 
   useEffect(() => {
+    type VerticalKey = "ArrowDown" | "ArrowUp";
+    let verticalHoldKey: VerticalKey | null = null;
+    let verticalHoldTimeout: number | null = null;
+    let verticalHoldInterval: number | null = null;
+    let verticalHoldFrame: number | null = null;
+
+    const clearVerticalHold = () => {
+      if (verticalHoldTimeout !== null) window.clearTimeout(verticalHoldTimeout);
+      if (verticalHoldInterval !== null) window.clearInterval(verticalHoldInterval);
+      if (verticalHoldFrame !== null) window.cancelAnimationFrame(verticalHoldFrame);
+      verticalHoldKey = null;
+      verticalHoldTimeout = null;
+      verticalHoldInterval = null;
+      verticalHoldFrame = null;
+    };
+
+    const moveVertically = (key: VerticalKey, holding = false) => {
+      const direction = key === "ArrowDown" ? 1 : -1;
+      if (showStrip) {
+        const ratio = holding ? KEYBOARD_SCROLL_HOLD_STEP_RATIO : KEYBOARD_SCROLL_STEP_RATIO;
+        const delta = window.innerHeight * ratio * direction;
+        if (holding) glideBy(delta, window.innerHeight * KEYBOARD_SCROLL_MAX_LEAD_RATIO);
+        else glideTo(window.scrollY + delta);
+      } else {
+        scrollToPage(currentPage.current + direction, true);
+      }
+    };
+
+    const beginVerticalHold = (key: VerticalKey) => {
+      clearVerticalHold();
+      verticalHoldKey = key;
+      moveVertically(key);
+      const delay = showStrip ? KEYBOARD_SCROLL_HOLD_DELAY_MS : KEYBOARD_PAGE_HOLD_DELAY_MS;
+      const interval = showStrip ? KEYBOARD_SCROLL_HOLD_INTERVAL_MS : KEYBOARD_PAGE_HOLD_INTERVAL_MS;
+      verticalHoldTimeout = window.setTimeout(() => {
+        if (verticalHoldKey !== key) return;
+        if (showStrip && scrollBehavior() === "smooth") {
+          const direction = key === "ArrowDown" ? 1 : -1;
+          let previous = performance.now();
+          const advance = (now: number) => {
+            if (verticalHoldKey !== key) { verticalHoldFrame = null; return; }
+            const elapsed = Math.min(now - previous, 64);
+            previous = now;
+            glideBy(
+              window.innerHeight * KEYBOARD_SCROLL_HOLD_SPEED_RATIO * elapsed / 1000 * direction,
+              window.innerHeight * KEYBOARD_SCROLL_MAX_LEAD_RATIO,
+            );
+            verticalHoldFrame = window.requestAnimationFrame(advance);
+          };
+          verticalHoldFrame = window.requestAnimationFrame(advance);
+          return;
+        }
+        // Reduced motion and page-by-page reading advance in discrete steps;
+        // neither should synthesize continuous movement.
+        moveVertically(key, true);
+        verticalHoldInterval = window.setInterval(() => moveVertically(key, true), interval);
+      }, delay);
+    };
+
     const navigate = (event: KeyboardEvent) => {
       // A modal over the reader answers its own keys. Without this, Escape in
       // the bug form both closed the dialog and sent the reader back to the
@@ -907,28 +1029,33 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
       // direction the thing being moved through actually runs.
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
-        // In the strip a page boundary is a file boundary nobody can see, and
-        // its height is arbitrary: one slice is a title band, the next is eight
-        // screens of artwork. A screenful is the move a continuous strip
-        // implies; a slice is the move a stack of sheets implies.
-        if (showStrip) glideBy(window.innerHeight * 0.9 * (event.key === "ArrowDown" ? 1 : -1));
-        else scrollToPage(page + (event.key === "ArrowDown" ? 1 : -1), true);
+        // The browser repeats a held key at a machine-specific rate. Ignore
+        // those repeats and use the reader's own slower cadence instead.
+        if (!event.repeat) beginVerticalHold(event.key);
       }
       if (event.key === "Home") { event.preventDefault(); scrollToPage(1); }
       if (event.key === "End") { event.preventDefault(); scrollToPage(pages.length); }
     };
     // The moment the reader takes the scroll back by hand, the glide stops being
     // the authority on where the page is going.
-    const release = () => { glidingUntil.current = 0; glideTop.current = null; };
+    const release = () => { clearVerticalHold(); stopGlide(); };
+    const releaseKey = (event: KeyboardEvent) => {
+      if (event.key === verticalHoldKey) clearVerticalHold();
+    };
     window.addEventListener("keydown", navigate);
+    window.addEventListener("keyup", releaseKey);
     window.addEventListener("wheel", release, { passive: true });
     window.addEventListener("touchstart", release, { passive: true });
+    window.addEventListener("blur", release);
     return () => {
+      release();
       window.removeEventListener("keydown", navigate);
+      window.removeEventListener("keyup", releaseKey);
       window.removeEventListener("wheel", release);
       window.removeEventListener("touchstart", release);
+      window.removeEventListener("blur", release);
     };
-  }, [beginChapterNavigation, bugOpen, glideBy, mobileComments, nextHref, page, pages.length, panelView, previousHref, router, scrollToPage, showStrip, titleId]);
+  }, [beginChapterNavigation, bugOpen, glideBy, glideTo, mobileComments, nextHref, pages.length, panelView, previousHref, router, scrollToPage, showStrip, stopGlide, titleId]);
 
   // Switching the view relays every image on the screen, so the page the reader
   // was on has to be found again afterwards. Without that a mid-chapter switch
