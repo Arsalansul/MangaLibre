@@ -16,6 +16,7 @@ import { TitleReadCta } from "@/components/title-read-cta";
 import { descriptionForDisplay } from "@/lib/title-description";
 import { maxChapterCount } from "@/lib/chapter-language";
 import { YandexTitleAd } from "@/components/yandex-ad";
+import { TitleCoverGallery } from "@/components/title-cover-gallery";
 import styles from "./title-page.module.css";
 
 export const dynamic = "force-dynamic";
@@ -40,7 +41,6 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
 
   const typeLabel = title.type ? TYPE_LABELS[title.type] ?? title.type : "Манга";
   const statusLabel = title.status ? STATUS_LABELS[title.status] ?? title.status : null;
-  const cover = title.cover_image || `https://placehold.co/400x560/1e1e2e/f97316?text=No+Cover`;
   const authors = title.authors ?? [];
   const titleAuthors = authors.filter((author) => author.role === "author");
   const description = title.description ? descriptionForDisplay(title.description) : "";
@@ -54,9 +54,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
         {/* Hero */}
         <div className="mb-8 flex items-start gap-6 flex-col sm:flex-row">
           {/* Cover */}
-          <div className="flex-shrink-0 w-48 sm:w-64">
-            <img src={cover} alt={title.title} className="w-full rounded-lg shadow-lg" />
-          </div>
+          <TitleCoverGallery title={title.title} titleKey={title.id} primaryCover={title.cover_image} artworks={title.artworks} />
 
           {/* Info */}
           <div className="min-w-0 flex-1">

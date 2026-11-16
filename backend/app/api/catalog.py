@@ -14,7 +14,7 @@ from typing import Annotated, Optional, List
 
 from app.database.session import async_session, background_session, get_db
 from app.models.models import Title, Genre, TitleGenre, Author, Chapter, LogicalChapter, SourceRelease, SourceTitleMapping, Team, TitleRelation, is_local_title
-from app.schemas.schemas import ChapterSourceResponse, RelatedTitleListResponse, SitemapTitleResponse, TitleResponse, TitleListResponse, TitleSourceResponse, TitleTeamResponse, ChapterResponse, TitleUpdate
+from app.schemas.schemas import ChapterSourceResponse, RelatedTitleListResponse, SitemapTitleResponse, TitleDetailResponse, TitleResponse, TitleListResponse, TitleSourceResponse, TitleTeamResponse, ChapterResponse, TitleUpdate
 from app.services.mangadex_service import mangadex_service
 from app.services.chapter_listing import (
     chapter_sort_key,
@@ -771,13 +771,13 @@ async def get_related_titles(
     }
 
 
-@router.get("/{title_id}", response_model=TitleResponse)
+@router.get("/{title_id}", response_model=TitleDetailResponse)
 async def get_title(title_id: int, db: AsyncSession = Depends(get_db)):
     result = await db.execute(
         select(Title).where(
             Title.id == title_id,
             public_title_clause(),
-        ).options(*TITLE_LOAD_OPTIONS)
+        ).options(*TITLE_LOAD_OPTIONS, selectinload(Title.artworks))
     )
     title = result.scalar_one_or_none()
     if not title:

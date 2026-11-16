@@ -130,6 +130,27 @@ BACKFILL_LEGACY_CONTENT_RATINGS = """
 async def create_tables():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # create_all handles fresh databases; this explicit, repeatable DDL is
+        # the rolling upgrade path for existing production volumes.
+        await conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS title_artworks (
+                id SERIAL PRIMARY KEY,
+                title_id INTEGER NOT NULL REFERENCES titles(id) ON DELETE CASCADE,
+                source_key VARCHAR NOT NULL,
+                source_image_id VARCHAR NOT NULL,
+                image_url VARCHAR NOT NULL,
+                kind VARCHAR NOT NULL DEFAULT 'poster',
+                sort_order INTEGER NOT NULL DEFAULT 100,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                CONSTRAINT uq_title_artwork_source_image
+                    UNIQUE (title_id, source_key, source_image_id),
+                CONSTRAINT ck_title_artwork_kind CHECK (kind IN ('poster'))
+            )
+        """))
+        await conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_title_artworks_title_id ON title_artworks (title_id)"
+        ))
         await conn.execute(text("""
             INSERT INTO libra_packages
                 (slug, name_ru, name_en, libra_amount, price_kopecks, is_active, sort_order)

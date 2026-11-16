@@ -58,6 +58,7 @@ export interface Title {
   alt_titles: string[];
   description: string | null;
   cover_image: string | null;
+  artworks?: TitleArtwork[];
   status: string | null;
   type: string | null;
   rating: number;
@@ -223,6 +224,15 @@ export interface WalletHistory {
 
 export interface LibraPackage {
   slug: string; name_ru: string; name_en: string; libra_amount: number; price_kopecks: number;
+}
+
+export interface TitleArtwork {
+  id: number;
+  source_key: string;
+  source_image_id: string;
+  image_url: string;
+  kind: "poster";
+  sort_order: number;
 }
 export interface AdminLibraPackage extends LibraPackage {
   is_active: boolean;

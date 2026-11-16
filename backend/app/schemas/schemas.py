@@ -112,6 +112,27 @@ class TitleResponse(BaseModel):
         from_attributes = True
 
 
+class TitleArtworkResponse(BaseModel):
+    id: int
+    source_key: str
+    source_image_id: str
+    image_url: str
+    kind: Literal["poster"]
+    sort_order: int
+
+    @field_validator("image_url")
+    @classmethod
+    def absolute_image_url(cls, value):
+        return public_cover_url(value)
+
+    class Config:
+        from_attributes = True
+
+
+class TitleDetailResponse(TitleResponse):
+    artworks: List[TitleArtworkResponse] = Field(default_factory=list)
+
+
 class AppliedVocabularyFilters(BaseModel):
     """The canonical spelling of the genre filter the request actually got.
 

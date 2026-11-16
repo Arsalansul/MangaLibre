@@ -79,6 +79,37 @@ class Title(Base):
     user_library = relationship("UserLibrary", back_populates="title")
     comments = relationship("Comment", back_populates="title", cascade="all, delete-orphan")
     user_ratings = relationship("UserRating", back_populates="title", cascade="all, delete-orphan")
+    artworks = relationship(
+        "TitleArtwork",
+        back_populates="title",
+        cascade="all, delete-orphan",
+        order_by="(TitleArtwork.sort_order, TitleArtwork.id)",
+    )
+
+
+class TitleArtwork(Base):
+    """A stable artwork role supplied by one title metadata source."""
+
+    __tablename__ = "title_artworks"
+    __table_args__ = (
+        UniqueConstraint(
+            "title_id", "source_key", "source_image_id",
+            name="uq_title_artwork_source_image",
+        ),
+        CheckConstraint("kind IN ('poster')", name="ck_title_artwork_kind"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    title_id = Column(Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_key = Column(String, nullable=False)
+    source_image_id = Column(String, nullable=False)
+    image_url = Column(String, nullable=False)
+    kind = Column(String, nullable=False, default="poster", server_default="poster")
+    sort_order = Column(Integer, nullable=False, default=100, server_default="100")
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+    title = relationship("Title", back_populates="artworks")
 
 
 class Chapter(Base):

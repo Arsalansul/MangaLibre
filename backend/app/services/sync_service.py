@@ -20,6 +20,7 @@ from app.models.models import (
     SourceRelease,
     SourceTitleMapping,
     Title,
+    TitleArtwork,
     TitleAuthor,
     TitleGenre,
     TitleRelation,
@@ -289,6 +290,52 @@ class SyncService:
         return ""
 
     @staticmethod
+    def _extract_artworks(manga_data: Dict[str, Any], relationships: List[Dict]) -> list[dict[str, Any]]:
+        """Normalize every portrait cover while MangaDex field names are in scope."""
+        manga_id = str(manga_data.get("id") or "").strip()
+        if not manga_id:
+            return []
+        artworks: dict[str, dict[str, Any]] = {}
+        for position, rel in enumerate(relationships):
+            if rel.get("type") != "cover_art":
+                continue
+            file_name = str(rel.get("attributes", {}).get("fileName") or "").strip()
+            if not file_name:
+                continue
+            source_image_id = str(rel.get("id") or file_name).strip()
+            artworks.setdefault(source_image_id, {
+                "source_image_id": source_image_id,
+                "image_url": upstream_cover_url(manga_id, f"{file_name}.256.jpg"),
+                "kind": "poster",
+                "sort_order": (position + 1) * 10,
+            })
+        return list(artworks.values())
+
+    async def _upsert_artworks(self, title_id: int, source_key: str, artworks: list[dict[str, Any]]) -> None:
+        """Refresh stable roles without erasing the last valid non-empty snapshot."""
+        if not artworks:
+            return
+        existing = {
+            row.source_image_id: row
+            for row in (await self.db.scalars(select(TitleArtwork).where(
+                TitleArtwork.title_id == title_id,
+                TitleArtwork.source_key == source_key,
+            ))).all()
+        }
+        for artwork in artworks:
+            row = existing.get(artwork["source_image_id"])
+            if row is None:
+                row = TitleArtwork(
+                    title_id=title_id,
+                    source_key=source_key,
+                    source_image_id=artwork["source_image_id"],
+                )
+                self.db.add(row)
+            row.image_url = artwork["image_url"]
+            row.kind = artwork["kind"]
+            row.sort_order = artwork["sort_order"]
+
+    @staticmethod
     def _extract_authors(relationships: List[Dict]) -> List[Dict[str, str]]:
         """Извлечь авторов и художников из relationships"""
         authors = []
@@ -348,6 +395,7 @@ class SyncService:
         extracted = self._extract_title(manga_data)
         relationships = manga_data.get("relationships", [])
         cover_url = self._extract_cover_url(manga_data, relationships)
+        artworks = self._extract_artworks(manga_data, relationships)
         authors = self._extract_authors(relationships)
 
         mangadex_id = extracted.pop("mangadex_id")
@@ -408,6 +456,7 @@ class SyncService:
             self.db.add(title)
 
         await self.db.flush()
+        await self._upsert_artworks(title.id, "mangadex", artworks)
         source_mapping = (await self.db.execute(
             select(SourceTitleMapping).where(
                 SourceTitleMapping.title_id == title.id,
