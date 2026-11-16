@@ -33,12 +33,12 @@ from app.services.content_rating import MATURE, SAFE, SUGGESTIVE, from_genres, m
 
 
 API_ORIGIN = "https://api.remanga.org"
-API_BASE = f"{API_ORIGIN}/api"
+API_BASE = f"{API_ORIGIN}/api/v2"
 SITE_ORIGIN = "https://remanga.org"
 CATALOG_PAGE_SIZE = 30
 CATALOG_MAX_PAGE = 1000
-CHAPTER_PAGE_SIZE = 100
-FEED_PAGE_SIZE = 100
+CHAPTER_PAGE_SIZE = 50
+FEED_PAGE_SIZE = 50
 CATALOG_REQUEST_DELAY_SECONDS = 0.75
 
 
@@ -87,6 +87,20 @@ def _best_cover(data: dict) -> str | None:
     if not isinstance(cover, dict):
         return None
     return _cover_url(cover.get("high") or cover.get("mid") or cover.get("low"))
+
+
+def _rows(payload: dict) -> list[dict]:
+    """Return list results from both the retired v1 and current v2 shapes."""
+    rows = payload.get("results")
+    if rows is None:
+        rows = payload.get("content")
+    return rows if isinstance(rows, list) else []
+
+
+def _object(payload: dict) -> dict:
+    """Return an object response from both the retired v1 and current v2 shapes."""
+    content = payload.get("content")
+    return content if isinstance(content, dict) else payload
 
 
 def _status(data: dict) -> str | None:
@@ -142,7 +156,13 @@ class ReMangaChapterProvider:
     # ReManga currently serves chapter pages from both CDN generations.
     # Keep this explicit: accepting every subdomain of reimg.org would weaken
     # the SSRF boundary used by the image proxy.
-    image_hosts = HostAllowList.from_spec(["img.reimg.org", "img.reimg2.org"])
+    image_hosts = HostAllowList.from_spec(
+        ["img.reimg.org", "img.reimg2.org", "reimg.org", "reimg2.org"],
+        [
+            {"prefix": "img", "domain": "reimg.org"},
+            {"prefix": "img", "domain": "reimg2.org"},
+        ],
+    )
     cover_hosts = HostAllowList.from_spec(["api.remanga.org", "remanga.org"])
     capabilities = ProviderCapabilities(
         provides_pages=True,
@@ -191,7 +211,7 @@ class ReMangaChapterProvider:
                 title=plain(unescape(item.get("main_name") or item.get("secondary_name") or "")),
                 cover_url=_best_cover(item),
             )
-            for item in payload.get("content") or []
+            for item in _rows(payload)
             if item.get("dir") and (item.get("main_name") or item.get("secondary_name"))
         )
 
@@ -207,7 +227,7 @@ class ReMangaChapterProvider:
                         "ordering": "id", "content": "manga",
                     })
                     self._catalog_total_pages = int(
-                        (head.get("props") or {}).get("total_pages") or 0
+                        (head.get("meta") or head.get("props") or {}).get("total_pages") or 0
                     )
                 if virtual_page > self._catalog_total_pages:
                     raise EmptyCatalogPage(
@@ -221,10 +241,10 @@ class ReMangaChapterProvider:
                 "ordering": ordering,
                 "content": "manga",
             })
-            props = payload.get("props") or {}
+            props = payload.get("meta") or payload.get("props") or {}
             if props.get("total_pages"):
                 self._catalog_total_pages = int(props["total_pages"])
-            rows = payload.get("content") or []
+            rows = _rows(payload)
             if not rows:
                 raise EmptyCatalogPage(
                     f"remanga: catalogue page {virtual_page} is empty"
@@ -241,7 +261,7 @@ class ReMangaChapterProvider:
 
     async def _detail(self, source_title_id: str) -> dict:
         payload = await self._get(f"/titles/{_slug(source_title_id)}/")
-        data = payload.get("content") or {}
+        data = _object(payload)
         if not isinstance(data, dict) or not data.get("dir"):
             raise LookupError(f"ReManga title is unavailable: {source_title_id}")
         return data
@@ -254,20 +274,32 @@ class ReMangaChapterProvider:
         localized = {"ru": names[0]}
         if len(names) > 1:
             localized["en"] = names[1]
-        creators = []
-        for rows in (data.get("creators") or {}).values():
-            if isinstance(rows, list):
-                creators.extend(
-                    plain(row.get("name", "")) for row in rows
-                    if isinstance(row, dict) and plain(row.get("name", ""))
-                )
+        creator_groups = data.get("creators") or []
+        if isinstance(creator_groups, dict):
+            creator_rows = [row for rows in creator_groups.values() if isinstance(rows, list) for row in rows]
+        elif isinstance(creator_groups, list):
+            # v2 returns publishers beside authors and artists. Type 3 is the
+            # publisher role and does not belong in the catalogue's authors.
+            creator_rows = [
+                row for row in creator_groups
+                if isinstance(row, dict) and row.get("type") != 3
+            ]
+        else:
+            creator_rows = []
+        creators = [
+            plain(row.get("name", "")) for row in creator_rows
+            if isinstance(row, dict) and plain(row.get("name", ""))
+        ]
         genres = [
             plain(row.get("name", "")) for row in data.get("genres") or []
             if isinstance(row, dict) and plain(row.get("name", ""))
         ]
+        age_limit = data.get("age_limit") or 0
+        if isinstance(age_limit, dict):
+            age_limit = age_limit.get("id") or 0
         source_rating = (
             SUGGESTIVE if data.get("is_erotic")
-            else MATURE if int(data.get("age_limit") or 0) >= 18
+            else MATURE if int(age_limit) >= 18
             else SAFE
         )
         content_rating = most_restrictive(source_rating, from_genres(genres))
@@ -337,7 +369,7 @@ class ReMangaChapterProvider:
                 "branch_id": branch["id"], "ordering": "-index",
                 "page": page, "count": CHAPTER_PAGE_SIZE,
             })
-            batch = payload.get("content") or []
+            batch = _rows(payload)
             if not batch:
                 break
             rows.extend(batch)
@@ -385,14 +417,16 @@ class ReMangaChapterProvider:
             "page": page, "count": FEED_PAGE_SIZE,
         })
         entries = []
-        for row in payload.get("content") or []:
-            slug, chapter_id = row.get("dir"), row.get("chapter_id")
-            title = plain(unescape(row.get("main_name") or row.get("secondary_name") or ""))
+        for row in _rows(payload):
+            work = row.get("title") if isinstance(row.get("title"), dict) else row
+            slug = work.get("dir")
+            chapter_id = row.get("chapter_id") or row.get("id")
+            title = plain(unescape(work.get("main_name") or work.get("secondary_name") or ""))
             chapter = str(row.get("chapter") or "").strip()
             if not slug or not title or not chapter_id:
                 continue
             candidate = SourceTitleCandidate(
-                source_id=_title_url(slug), title=title, cover_url=_best_cover(row),
+                source_id=_title_url(slug), title=title, cover_url=_best_cover(work),
             )
             releases = () if not chapter else (SourceChapter(
                 source_id=f"{_title_url(slug)}/chapter/{chapter_id}",
@@ -421,7 +455,7 @@ class ReMangaChapterProvider:
 
     async def get_pages(self, source_chapter_id: str) -> ChapterPages:
         payload = await self._get(f"/titles/chapters/{_chapter_id(source_chapter_id)}/")
-        data = payload.get("content") or {}
+        data = _object(payload)
         pages = []
         for group in data.get("pages") or []:
             for row in group if isinstance(group, list) else [group]:

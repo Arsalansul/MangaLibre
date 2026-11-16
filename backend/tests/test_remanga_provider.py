@@ -14,15 +14,15 @@ def response(request: httpx.Request, payload: dict) -> httpx.Response:
 @pytest.mark.asyncio
 async def test_search_and_metadata_use_canonical_public_url():
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/search/":
-            return response(request, {"content": [{
+        if request.url.path == "/api/v2/search/":
+            return response(request, {"results": [{
                 "dir": "example-title",
                 "main_name": "Русское имя",
                 "secondary_name": "English Name",
                 "cover": {"high": "/media/titles/example/high.webp"},
             }]})
-        assert request.url.path == "/api/titles/example-title/"
-        return response(request, {"content": {
+        assert request.url.path == "/api/v2/titles/example-title/"
+        return response(request, {
             "dir": "example-title",
             "main_name": "Русское имя",
             "secondary_name": "English Name",
@@ -32,14 +32,17 @@ async def test_search_and_metadata_use_canonical_public_url():
             "status": {"name": "Продолжается"},
             "type": {"name": "Манхва"},
             "issue_year": 2024,
-            "age_limit": 18,
+            "age_limit": {"id": 18, "name": "18+"},
             "genres": [{"name": "Фэнтези"}],
-            "creators": {"1": [{"name": "Автор"}]},
+            "creators": [
+                {"name": "Издатель", "type": 3},
+                {"name": "Автор", "type": 1},
+            ],
             "count_chapters": 12,
-        }})
+        })
 
     client = httpx.AsyncClient(
-        transport=httpx.MockTransport(handler), base_url="https://api.remanga.org/api"
+        transport=httpx.MockTransport(handler), base_url="https://api.remanga.org/api/v2"
     )
     provider = ReMangaChapterProvider(client)
     try:
@@ -58,6 +61,7 @@ async def test_search_and_metadata_use_canonical_public_url():
     assert metadata.snapshot["type"] == "manhwa"
     assert metadata.snapshot["year"] == 2024
     assert metadata.snapshot["chapter_count_hint"] == 12
+    assert metadata.snapshot["authors"] == ["Автор"]
     assert metadata.snapshot["content_rating"] == "mature"
     assert metadata.snapshot["is_adult"] is False
 
@@ -65,18 +69,18 @@ async def test_search_and_metadata_use_canonical_public_url():
 @pytest.mark.asyncio
 async def test_chapters_choose_largest_branch_and_skip_locked_rows():
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/titles/example-title/":
-            return response(request, {"content": {
+        if request.url.path == "/api/v2/titles/example-title/":
+            return response(request, {
                 "dir": "example-title", "main_name": "Название",
                 "branches": [
                     {"id": 1, "count_chapters": 2, "total_votes": 100},
                     {"id": 2, "count_chapters": 3, "total_votes": 10,
                      "publishers": [{"name": "Команда"}]},
                 ],
-            }})
-        assert request.url.path == "/api/titles/chapters/"
+            })
+        assert request.url.path == "/api/v2/titles/chapters/"
         assert request.url.params["branch_id"] == "2"
-        return response(request, {"content": [
+        return response(request, {"results": [
             {"id": 12, "chapter": "2.5", "tome": 1, "name": "Экстра",
              "is_paid": False, "upload_date": "2026-01-01T00:00:00Z"},
             {"id": 11, "chapter": "2", "tome": 1, "name": "",
@@ -86,7 +90,7 @@ async def test_chapters_choose_largest_branch_and_skip_locked_rows():
         ]})
 
     client = httpx.AsyncClient(
-        transport=httpx.MockTransport(handler), base_url="https://api.remanga.org/api"
+        transport=httpx.MockTransport(handler), base_url="https://api.remanga.org/api/v2"
     )
     provider = ReMangaChapterProvider(client)
     try:
@@ -105,17 +109,51 @@ async def test_chapters_choose_largest_branch_and_skip_locked_rows():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("image_host", ["img.reimg.org", "img.reimg2.org"])
-async def test_pages_are_flattened_and_signed_for_mwx_proxy(image_host):
+async def test_chapters_follow_v2_fifty_row_pages():
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/titles/chapters/12/"
-        return response(request, {"content": {"pages": [
-            [{"link": f"https://{image_host}/1.webp"}],
-            [{"link": f"https://{image_host}/2.webp"}],
-        ]}})
+        if request.url.path == "/api/v2/titles/example-title/":
+            return response(request, {
+                "dir": "example-title", "main_name": "Название",
+                "branches": [{"id": 2, "count_chapters": 51}],
+            })
+        assert request.url.path == "/api/v2/titles/chapters/"
+        page = int(request.url.params["page"])
+        start = 1 if page == 1 else 51
+        stop = 51 if page == 1 else 52
+        return response(request, {"results": [
+            {"id": chapter_id, "chapter": str(chapter_id), "is_paid": False}
+            for chapter_id in range(start, stop)
+        ]})
 
     client = httpx.AsyncClient(
-        transport=httpx.MockTransport(handler), base_url="https://api.remanga.org/api"
+        transport=httpx.MockTransport(handler), base_url="https://api.remanga.org/api/v2"
+    )
+    provider = ReMangaChapterProvider(client)
+    try:
+        chapters = await provider.get_chapters(
+            "https://remanga.org/manga/example-title",
+            languages=frozenset({"ru"}), limit=100,
+        )
+    finally:
+        await client.aclose()
+        await provider.close()
+
+    assert chapters.total == 51
+    assert len(chapters.items) == 51
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("image_host", ["img.reimg.org", "img.reimg2.org", "img3.reimg2.org"])
+async def test_pages_are_flattened_and_signed_for_mwx_proxy(image_host):
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v2/titles/chapters/12/"
+        return response(request, {"pages": [
+            {"link": f"https://{image_host}/1.webp"},
+            {"link": f"https://{image_host}/2.webp"},
+        ]})
+
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="https://api.remanga.org/api/v2"
     )
     provider = ReMangaChapterProvider(client)
     try:
@@ -133,15 +171,17 @@ async def test_pages_are_flattened_and_signed_for_mwx_proxy(image_host):
 @pytest.mark.asyncio
 async def test_latest_releases_supply_work_and_chapter_identity():
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/titles/last-chapters/"
-        return response(request, {"content": [{
-            "dir": "new-work", "main_name": "Новинка",
-            "chapter_id": 99, "chapter": "7", "tome": 2,
-            "cover": {"high": "/media/titles/new/high.webp"},
+        assert request.url.path == "/api/v2/titles/last-chapters/"
+        return response(request, {"results": [{
+            "id": 99, "chapter": "7", "tome": 2,
+            "title": {
+                "dir": "new-work", "main_name": "Новинка",
+                "cover": {"high": "/media/titles/new/high.webp"},
+            },
         }]})
 
     client = httpx.AsyncClient(
-        transport=httpx.MockTransport(handler), base_url="https://api.remanga.org/api"
+        transport=httpx.MockTransport(handler), base_url="https://api.remanga.org/api/v2"
     )
     provider = ReMangaChapterProvider(client)
     try:
@@ -160,16 +200,16 @@ async def test_catalog_continues_past_api_page_limit_in_reverse(monkeypatch):
     monkeypatch.setattr(remanga, "CATALOG_REQUEST_DELAY_SECONDS", 0)
 
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/search/catalog/"
+        assert request.url.path == "/api/v2/search/catalog/"
         assert request.url.params["page"] == "819"
         assert request.url.params["ordering"] == "-id"
         return response(request, {
-            "content": [{"dir": "later-title", "main_name": "Поздний тайтл"}],
-            "props": {"total_pages": 1819, "page": 819},
+            "results": [{"dir": "later-title", "main_name": "Поздний тайтл"}],
+            "meta": {"total_pages": 1819, "page": 819},
         })
 
     client = httpx.AsyncClient(
-        transport=httpx.MockTransport(handler), base_url="https://api.remanga.org/api"
+        transport=httpx.MockTransport(handler), base_url="https://api.remanga.org/api/v2"
     )
     provider = ReMangaChapterProvider(client)
     provider._catalog_total_pages = 1819
