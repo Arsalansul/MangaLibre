@@ -969,6 +969,7 @@ class SyncService:
                     created_at_since=created_at_cursor,
                     content_rating=["safe"],
                     use_cache=False,
+                    include_cover_gallery=True,
                 )
             except (httpx.HTTPStatusError, RetryError) as exc:
                 current_exc = exc

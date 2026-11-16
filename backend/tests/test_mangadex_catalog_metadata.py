@@ -42,8 +42,9 @@ class _Client:
         self.payload = payload
         self.asked = []
 
-    async def get_manga_detail(self, manga_id):
+    async def get_manga_detail(self, manga_id, *, include_cover_gallery=False):
         self.asked.append(manga_id)
+        assert include_cover_gallery is True
         return self.payload
 
 

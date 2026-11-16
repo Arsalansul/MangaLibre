@@ -211,6 +211,7 @@ class MangaDexService:
         created_at_since: Optional[str] = None,
         title: Optional[str] = None,
         use_cache: bool = True,
+        include_cover_gallery: bool = False,
     ) -> Dict[str, Any]:
         """Получить список манги."""
         if not 1 <= limit <= 100:
@@ -245,13 +246,16 @@ class MangaDexService:
 
         params = self._build_params(raw_params)
 
-        cache_key = self._cache_key("/manga", params)
+        cache_params = [*params, ("local[coverGallery]", str(include_cover_gallery).lower())]
+        cache_key = self._cache_key("/manga", cache_params)
         if use_cache:
             cached = await self._cache_get_json(cache_key)
             if cached is not None:
                 return cached
 
         data = await self._request_json("/manga", params)
+        if include_cover_gallery:
+            data = await self._with_cover_gallery(data)
 
         if use_cache:
             await self._cache_set(cache_key, json.dumps(data))
@@ -319,21 +323,86 @@ class MangaDexService:
 
         return await self._request_json("/chapter", self._build_params(raw_params))
 
-    async def get_manga_detail(self, manga_id: str) -> Dict[str, Any]:
+    async def get_manga_detail(
+        self, manga_id: str, *, include_cover_gallery: bool = False,
+    ) -> Dict[str, Any]:
         """Получить детальную информацию о тайтле"""
         params = self._build_params([
             ("includes[]", ["cover_art", "author", "artist"]),
         ])
 
-        cache_key = self._cache_key(f"/manga/{manga_id}", params)
+        cache_params = [*params, ("local[coverGallery]", str(include_cover_gallery).lower())]
+        cache_key = self._cache_key(f"/manga/{manga_id}", cache_params)
         cached = await self._cache_get_json(cache_key)
         if cached is not None:
             return cached
 
         data = await self._request_json(f"/manga/{manga_id}", params)
+        if include_cover_gallery:
+            data = await self._with_cover_gallery(data)
 
         await self._cache_set(cache_key, json.dumps(data))
         return data
+
+    async def _with_cover_gallery(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Attach every MangaDex cover to its work using a paginated batch.
+
+        `/manga` expands only the selected cover relationship. `/cover` is the
+        source of the historical/volume gallery, and accepts a whole catalogue
+        page at once, so this remains a bounded page walk rather than N+1.
+        A cover-feed outage leaves the base payload intact; synchronization
+        then preserves the last valid stored gallery.
+        """
+        works = [row for row in payload.get("data", []) if isinstance(row, dict) and row.get("id")]
+        if not works:
+            return payload
+        try:
+            cover_rows = []
+            offset = 0
+            while True:
+                params = self._build_params([
+                    ("limit", 100),
+                    ("offset", offset),
+                    ("manga[]", [row["id"] for row in works]),
+                    ("order[volume]", "desc"),
+                ])
+                page = await self._request_json("/cover", params)
+                rows = page.get("data", [])
+                cover_rows.extend(rows)
+                offset += len(rows)
+                if len(rows) < 100 or offset >= int(page.get("total", offset)):
+                    break
+        except Exception as exc:
+            logger.warning("MangaDex cover gallery request failed: %s", exc)
+            return payload
+
+        by_id = {row["id"]: row for row in works}
+        known = {
+            row["id"]: {
+                relation.get("id")
+                for relation in row.get("relationships", [])
+                if relation.get("type") == "cover_art" and relation.get("id")
+            }
+            for row in works
+        }
+        for cover in cover_rows:
+            if not isinstance(cover, dict) or not cover.get("id"):
+                continue
+            manga_id = next((
+                relation.get("id")
+                for relation in cover.get("relationships", [])
+                if relation.get("type") == "manga" and relation.get("id")
+            ), None)
+            work = by_id.get(manga_id)
+            if work is None or cover["id"] in known[manga_id]:
+                continue
+            work.setdefault("relationships", []).append({
+                "id": cover["id"],
+                "type": "cover_art",
+                "attributes": cover.get("attributes") or {},
+            })
+            known[manga_id].add(cover["id"])
+        return payload
 
     async def get_chapters(
         self,
@@ -383,6 +452,7 @@ class MangaDexService:
             limit=limit,
             order={"followedCount": "desc"},
             content_rating=["safe"],
+            include_cover_gallery=True,
         )
 
     async def get_recent_manga(self, limit: int = 25) -> Dict[str, Any]:
@@ -391,6 +461,7 @@ class MangaDexService:
             limit=limit,
             order={"createdAt": "desc"},
             content_rating=["safe"],
+            include_cover_gallery=True,
         )
 
     async def get_chapter_pages(self, chapter_id: str) -> Dict[str, Any]:

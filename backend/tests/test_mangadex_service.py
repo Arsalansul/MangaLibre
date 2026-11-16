@@ -318,6 +318,58 @@ async def test_chapter_feed_is_never_read_from_or_written_to_redis():
 
 
 @pytest.mark.asyncio
+async def test_cover_gallery_is_fetched_once_per_page_and_attached_by_manga_id():
+    service = MangaDexService()
+    service._cache_get_json = AsyncMock(return_value=None)
+    service._cache_set = AsyncMock()
+    service._request_json = AsyncMock(side_effect=[
+        {"data": [
+            {"id": "manga-a", "relationships": [{
+                "id": "cover-current", "type": "cover_art",
+                "attributes": {"fileName": "current.jpg"},
+            }]},
+            {"id": "manga-b", "relationships": []},
+        ]},
+        {"data": [
+            {"id": "cover-current", "attributes": {"fileName": "current.jpg"},
+             "relationships": [{"id": "manga-a", "type": "manga"}]},
+            {"id": "cover-old", "attributes": {"fileName": "old.jpg", "volume": "1"},
+             "relationships": [{"id": "manga-a", "type": "manga"}]},
+            {"id": "cover-b", "attributes": {"fileName": "b.jpg"},
+             "relationships": [{"id": "manga-b", "type": "manga"}]},
+        ], "total": 3},
+    ])
+
+    payload = await service.get_manga_list(
+        ids=["manga-a", "manga-b"], include_cover_gallery=True,
+    )
+
+    assert service._request_json.await_count == 2
+    assert service._request_json.await_args_list[1].args[0] == "/cover"
+    cover_params = service._request_json.await_args_list[1].args[1]
+    assert ("manga[]", "manga-a") in cover_params
+    assert ("manga[]", "manga-b") in cover_params
+    assert [r["id"] for r in payload["data"][0]["relationships"] if r["type"] == "cover_art"] == [
+        "cover-current", "cover-old",
+    ]
+    assert payload["data"][1]["relationships"][0]["id"] == "cover-b"
+
+
+@pytest.mark.asyncio
+async def test_cover_gallery_failure_preserves_the_base_metadata():
+    service = MangaDexService()
+    base = {"data": [{"id": "manga-a", "relationships": []}]}
+    service._cache_get_json = AsyncMock(return_value=None)
+    service._cache_set = AsyncMock()
+    service._request_json = AsyncMock(side_effect=[base, httpx.ConnectTimeout("covers down")])
+
+    result = await service.get_manga_list(include_cover_gallery=True)
+
+    assert result is base
+    assert result["data"][0]["relationships"] == []
+
+
+@pytest.mark.asyncio
 async def test_chapter_feed_explicitly_includes_every_content_rating():
     """An existing adult title must not look empty and retire all its chapters."""
     service = MangaDexService()

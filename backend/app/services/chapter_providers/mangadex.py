@@ -151,7 +151,9 @@ class MangaDexChapterProvider:
         """
         from app.services.sync_service import catalog_snapshot
 
-        payload = await self.client.get_manga_detail(source_title_id)
+        payload = await self.client.get_manga_detail(
+            source_title_id, include_cover_gallery=True,
+        )
         manga = payload.get("data") or {}
         if not manga.get("id"):
             raise LookupError(f"MangaDex не знает тайтл {source_title_id}")
