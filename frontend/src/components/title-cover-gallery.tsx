@@ -117,12 +117,12 @@ export function TitleCoverGallery({ title, titleKey, primaryCover, artworks = []
       </Dialog.Trigger>
     </div>
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-50 bg-background/95 data-[state=open]:animate-in data-[state=closed]:animate-out motion-reduce:animate-none" />
-      <Dialog.Content className="fixed inset-0 z-50 grid place-items-center p-4 sm:p-8" aria-describedby={undefined} onKeyDown={handleKeys} onClick={(event) => { if (event.target === event.currentTarget) setDialogOpen(false); }}>
+      <Dialog.Overlay className="fixed inset-0 z-50 bg-black/90 data-[state=open]:animate-in data-[state=closed]:animate-out motion-reduce:animate-none" />
+      <Dialog.Content className="fixed inset-0 z-[51] grid place-items-center bg-black/20 p-4 sm:p-8" aria-describedby={undefined} onKeyDown={handleKeys} onClick={(event) => { if (event.target === event.currentTarget) setDialogOpen(false); }}>
         <Dialog.Title className="sr-only">{l(`Обложки «${title}»`, `Covers for “${title}”`)}</Dialog.Title>
-        <div className="relative max-h-[calc(100dvh-2rem)] max-w-[min(92vw,52rem)] sm:max-h-[calc(100dvh-4rem)]">
-          <button type="button" className="block max-h-[inherit] max-w-[inherit] touch-pan-y focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" onClick={handleImageClick} onPointerDown={handlePointerDown} onPointerUp={handlePointerUp} onPointerCancel={() => { gestureStart.current = null; }} aria-label={multiple ? l("Следующая обложка", "Next cover") : posterAlt}>
-            <img key={images[index]} src={images[index]} alt={posterAlt} draggable={false} className="max-h-[inherit] max-w-[inherit] animate-in border border-border object-contain fade-in duration-200 motion-reduce:animate-none" />
+        <div className="relative h-[calc(100dvh-2rem)] w-[min(92vw,52rem)] sm:h-[calc(100dvh-4rem)]">
+          <button type="button" className="block h-full w-full touch-pan-y focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" onClick={handleImageClick} onPointerDown={handlePointerDown} onPointerUp={handlePointerUp} onPointerCancel={() => { gestureStart.current = null; }} aria-label={multiple ? l("Следующая обложка", "Next cover") : posterAlt}>
+            <img key={images[index]} src={images[index]} alt={posterAlt} draggable={false} className="h-full w-full animate-in object-contain fade-in duration-200 motion-reduce:animate-none" />
           </button>
           <Dialog.Close className="absolute right-2 top-2 grid min-h-11 min-w-11 place-items-center border border-white/25 bg-background/90 text-foreground hover:border-white/55" aria-label={l("Закрыть", "Close")}><X aria-hidden="true" className="h-5 w-5" /></Dialog.Close>
           {multiple && <>
