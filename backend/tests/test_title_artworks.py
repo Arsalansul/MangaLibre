@@ -6,6 +6,7 @@ from sqlalchemy import CheckConstraint, UniqueConstraint
 
 from app.models.models import Title, TitleArtwork
 from app.schemas.schemas import TitleDetailResponse, TitleResponse
+from app.services.mwx_metadata import upsert_snapshot_artwork
 from app.services.sync_service import SyncService
 
 
@@ -64,6 +65,41 @@ async def test_empty_artwork_snapshot_preserves_last_valid_rows():
     db = AsyncMock()
     await SyncService(db)._upsert_artworks(7, "mangadex", [])
     db.scalars.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mwx_snapshot_upserts_one_stable_primary_artwork_per_source():
+    existing = SimpleNamespace(
+        image_url="old", kind="poster", sort_order=999,
+    )
+    db = AsyncMock()
+    db.add = MagicMock()
+    db.scalar.side_effect = [None, existing]
+
+    await upsert_snapshot_artwork(
+        db, 7, "mwx-remanga", {"cover_image": "https://old.example/cover.jpg"},
+    )
+    inserted = db.add.call_args.args[0]
+    assert (inserted.title_id, inserted.source_key, inserted.source_image_id) == (
+        7, "mwx-remanga", "primary",
+    )
+    assert inserted.image_url == "/api/mwx/covers/7?source=mwx-remanga"
+
+    await upsert_snapshot_artwork(
+        db, 7, "mwx-remanga", {"cover_image": "https://new.example/cover.jpg"},
+    )
+    assert db.add.call_count == 1
+    assert existing.image_url == "/api/mwx/covers/7?source=mwx-remanga"
+    assert (existing.kind, existing.sort_order) == ("poster", 100)
+
+
+@pytest.mark.asyncio
+async def test_mwx_empty_snapshot_preserves_last_valid_artwork():
+    db = AsyncMock()
+
+    await upsert_snapshot_artwork(db, 7, "mwx-remanga", {"cover_image": None})
+
+    db.scalar.assert_not_awaited()
 
 
 def test_only_detail_schema_exposes_public_artwork_urls(monkeypatch):

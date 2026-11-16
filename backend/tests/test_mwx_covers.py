@@ -99,6 +99,40 @@ async def test_cover_route_skips_a_mapping_with_no_cover(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_cover_route_can_pin_the_cover_to_one_source(monkeypatch):
+    engine, factory = await _factory()
+    provider = MwxChapterProvider(SPEC)
+    provider.limits = SourceLimits.create(html=2, image=2)
+    monkeypatch.setattr(api, "async_session", factory)
+    monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(8))
+    monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
+    asked = []
+
+    async def fetch_cover(url, title_url):
+        asked.append((url, title_url))
+        return png(), url, "image/png"
+
+    monkeypatch.setattr(provider, "fetch_cover", fetch_cover)
+    try:
+        async with factory() as db:
+            title = await _title(db, snapshots=[
+                ("mwx-first", {"cover_image": "https://read.yagami.me/first.png"}),
+                ("mwx-second", {"cover_image": "https://read.yagami.me/second.png"}),
+            ])
+            title_id = title.id
+
+        response = await api.mwx_cover(title_id, source="mwx-second")
+
+        assert response.body == png()
+        assert asked == [(
+            "https://read.yagami.me/second.png",
+            "https://read.yagami.me/mwx-second",
+        )]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_cover_route_is_404_when_no_source_has_one(monkeypatch):
     engine, factory = await _factory()
     monkeypatch.setattr(api, "async_session", factory)

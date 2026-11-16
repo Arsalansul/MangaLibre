@@ -1,9 +1,10 @@
 """Image proxy for enabled MWX providers only, with source-bound signed URLs."""
 import asyncio
 import logging
+from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from jose import JWTError, jwt
 from sqlalchemy import select
 
@@ -107,11 +108,18 @@ def _registered_mwx(source_key: str):
 
 
 @router.get("/covers/{title_id}")
-async def mwx_cover(title_id: int):
-    return await mwx_cover_response(title_id, require_public=True)
+async def mwx_cover(
+    title_id: int,
+    source: Annotated[str | None, Query()] = None,
+):
+    return await mwx_cover_response(
+        title_id, require_public=True, source_key=source,
+    )
 
 
-async def mwx_cover_response(title_id: int, *, require_public: bool):
+async def mwx_cover_response(
+    title_id: int, *, require_public: bool, source_key: str | None = None,
+):
     """Proxy one title's cover from whichever mwx source still has it.
 
     No `Depends(get_db)`: that session would be held across `fetch_cover`
@@ -126,6 +134,8 @@ async def mwx_cover_response(title_id: int, *, require_public: bool):
         ]
         if require_public:
             filters.append(public_title_clause())
+        if source_key is not None:
+            filters.append(SourceTitleMapping.source_key == source_key)
         mappings = (await db.execute(select(
             SourceTitleMapping.source_key,
             SourceTitleMapping.metadata_snapshot,

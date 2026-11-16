@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app.models.models import SourceTitleMapping, Title, TitleGenre, is_local_title
+from app.models.models import SourceTitleMapping, Title, TitleArtwork, TitleGenre, is_local_title
 from app.services.chapter_providers import (
     chapter_provider_registry,
     is_mwx_provider as belongs_to_mwx,
@@ -25,14 +25,38 @@ def is_mwx_provider(provider) -> bool:
     )
 
 
-def cover_proxy_url(title_id: int) -> str:
+def cover_proxy_url(title_id: int, source_key: str | None = None) -> str:
     """Where an imported title's cover is read from, as a path.
 
     Relative on purpose: this value is stored, and an origin stored next to it
     is a domain change turned into an UPDATE. `services/cover_urls.py` puts the
     origin in front of it when the row is read.
     """
-    return f"/api/mwx/covers/{title_id}"
+    path = f"/api/mwx/covers/{title_id}"
+    return f"{path}?source={source_key}" if source_key else path
+
+
+async def upsert_snapshot_artwork(
+    db, title_id: int, source_key: str, snapshot: dict,
+) -> None:
+    """Store one stable cover role for each mapped MWX metadata source."""
+    if not snapshot.get("cover_image") or not source_key.startswith("mwx-"):
+        return
+    row = await db.scalar(select(TitleArtwork).where(
+        TitleArtwork.title_id == title_id,
+        TitleArtwork.source_key == source_key,
+        TitleArtwork.source_image_id == "primary",
+    ))
+    if row is None:
+        row = TitleArtwork(
+            title_id=title_id,
+            source_key=source_key,
+            source_image_id="primary",
+        )
+        db.add(row)
+    row.image_url = cover_proxy_url(title_id, source_key)
+    row.kind = "poster"
+    row.sort_order = 100
 
 
 def metadata_snapshot(provider, metadata: dict) -> dict:
@@ -180,6 +204,9 @@ async def refresh_mwx_metadata(db) -> dict:
                 mapping.source_title_id
             )).snapshot
             apply_snapshot(mapping.title, mapping.metadata_snapshot, snapshot)
+            await upsert_snapshot_artwork(
+                db, mapping.title_id, mapping.source_key, snapshot,
+            )
             existing_genre_ids = {genre.id for genre in mapping.title.genres}
             for name in snapshot["genres"]:
                 genre_id = await resolve_genre_id(db, name)

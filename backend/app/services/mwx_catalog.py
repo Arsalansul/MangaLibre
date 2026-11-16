@@ -13,7 +13,12 @@ from app.services.chapter_providers import chapter_provider_registry, is_mwx_pro
 from app.services.chapter_providers.base import CatalogMetadataProvider, may_create_titles
 from app.services.chapter_providers.mwx import plain
 from app.services.genres import resolve_genre_id
-from app.services.mwx_metadata import cover_proxy_url, enforce_source_age_rating, metadata_snapshot
+from app.services.mwx_metadata import (
+    cover_proxy_url,
+    enforce_source_age_rating,
+    metadata_snapshot,
+    upsert_snapshot_artwork,
+)
 from app.services.title_index import matching_titles, reconcile_name_keys, remember_names
 from app.services.title_match import confident_leader, group_key_for, rank_matches
 from app.vendor.mwx.engine import EmptyCatalogPage
@@ -227,6 +232,10 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200,
             if mapping is not None:
                 mapped_title = await db.get(Title, mapping.title_id)
                 enforce_source_age_rating(mapped_title, snapshot)
+                await upsert_snapshot_artwork(
+                    db, mapping.title_id, mapping.source_key, snapshot,
+                )
+                mapping.metadata_snapshot = snapshot
                 candidate.state, candidate.title_id, candidate.error = "imported", mapping.title_id, None
                 report["mapped_existing"] += 1
                 await db.commit()
@@ -289,6 +298,9 @@ async def enrich_mwx_metadata(db, *, budget_per_source=200,
             else:
                 report["mapped_existing"] += 1
             enforce_source_age_rating(title, snapshot)
+            await upsert_snapshot_artwork(
+                db, title.id, candidate.source_key, snapshot,
+            )
             await link_authors(db, title.id, snapshot["authors"], snapshot.get("credits"))
             # A source can expose the same work through more than one catalogue
             # URL. The title already owns this provider, so retain its canonical
@@ -399,6 +411,7 @@ async def create_title_from_snapshot(db, snapshot: dict, source_key: str) -> Tit
     await db.flush()
     if snapshot["cover_image"] and source_key.startswith("mwx-"):
         title.cover_image = cover_proxy_url(title.id)
+        await upsert_snapshot_artwork(db, title.id, source_key, snapshot)
     from app.services.content_moderation import apply_automatic_moderation
     apply_automatic_moderation(
         title, genre_names=snapshot.get("genres", []), source_snapshots=[snapshot],
@@ -440,6 +453,7 @@ async def import_mwx_title(
     ))
     if existing is not None:
         title = await db.get(Title, existing.title_id)
+        await db.refresh(title, attribute_names=["genres"])
         enforce_source_age_rating(title, {
             "content_rating": (
                 "explicit" if getattr(provider, "parser", "") == "hentai2read"
@@ -501,6 +515,7 @@ async def import_mwx_title(
     mapping.source_title_id = metadata["link"]
     mapping.confirmed = True
     mapping.metadata_snapshot = snapshot
+    await upsert_snapshot_artwork(db, title.id, source_key, snapshot)
     from app.services.content_moderation import apply_automatic_moderation
     apply_automatic_moderation(
         title, genre_names=snapshot.get("genres", []), source_snapshots=[snapshot],
