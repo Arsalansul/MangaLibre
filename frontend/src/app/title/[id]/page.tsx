@@ -64,21 +64,20 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
             )}
 
             {/* Badges */}
-            <div className="flex flex-wrap gap-2 mb-4">
-              <span className="bg-primary/20 text-primary px-2 py-0.5 rounded text-xs font-medium">
+            <ul className="mb-4 flex flex-wrap gap-2 text-xs" aria-label="Сведения и фильтры произведения">
+              <li><span className="inline-flex min-h-11 items-center rounded bg-primary/20 px-3 py-1 font-medium text-primary sm:min-h-0 sm:px-2">
                 <UiMetadataValue value={typeLabel} />
-              </span>
-              {(title.genres ?? []).map((g) => (
-                <span key={g.id} className="bg-muted px-2 py-0.5 rounded text-xs font-medium">
-                  {g.name}
-                </span>
-              ))}
+              </span></li>
+              {(title.genres ?? []).map((g) => {
+                const filter = g.kind === "genre" ? "genre" : "tag";
+                return <li key={g.id}><Link href={`/catalog?${filter}=${encodeURIComponent(g.slug)}`} className="inline-flex min-h-11 items-center rounded bg-muted px-3 py-1 font-medium text-muted-foreground transition-colors hover:bg-[#242722] hover:text-[#e9e7d9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d56447] focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-0 sm:px-2" aria-label={`Открыть каталог с фильтром «${g.name}»`}>{g.name}</Link></li>;
+              })}
               {statusLabel && (
-                <span className="bg-green-500/20 text-green-400 px-2 py-0.5 rounded text-xs font-medium">
+                <li><span className="inline-flex min-h-11 items-center rounded bg-green-500/20 px-3 py-1 font-medium text-green-400 sm:min-h-0 sm:px-2">
                   <UiMetadataValue value={statusLabel} />
-                </span>
+                </span></li>
               )}
-            </div>
+            </ul>
 
             {/* Rating */}
             <div className="mb-4"><TitleRating titleId={title.id} initialAverage={title.rating} initialVotes={title.rating_count} seedSource={title.rating_seed_source} seedSourceUrl={title.rating_seed_source_url} /></div>
@@ -86,7 +85,7 @@ export default async function TitlePage({ params }: { params: { id: string } }) 
             {/* Actions */}
             <div className={styles.titleActions}>
               <TitleReadCta titleId={title.id} chapters={chapters} sources={sources} />
-              <AddToLibraryButton titleId={title.id} />
+              <AddToLibraryButton titleId={title.id} title={title.title} />
               <FavoriteButton titleId={title.id} />
               <CollectionPicker titleId={title.id} />
             </div>

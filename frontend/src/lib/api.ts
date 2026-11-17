@@ -12,6 +12,7 @@ import type {
   TitleSource,
   TitleTeam,
   LibraryStatus,
+  CompactLibraryEntry,
   FavoriteState,
   RatingSummary,
   UserRating,
@@ -651,6 +652,20 @@ export async function fetchLibrary(statusFilter?: string): Promise<LibraryEntry[
   const params = statusFilter ? { status_filter: statusFilter } : {};
   const { data } = await api.get<LibraryEntry[]>("/api/library/", { params });
   return data;
+}
+
+export async function fetchLibraryState(): Promise<CompactLibraryEntry[]> {
+  const { data } = await api.get<CompactLibraryEntry[]>("/api/library/state");
+  return data;
+}
+
+export async function setLibraryTitleStatus(titleId: number, status: LibraryStatus): Promise<CompactLibraryEntry> {
+  const { data } = await api.put<CompactLibraryEntry>(`/api/library/titles/${titleId}`, { status });
+  return data;
+}
+
+export async function removeLibraryTitle(titleId: number): Promise<void> {
+  await api.delete(`/api/library/titles/${titleId}`);
 }
 
 export async function fetchReadingHome(): Promise<ReadingHomeItem[]> {

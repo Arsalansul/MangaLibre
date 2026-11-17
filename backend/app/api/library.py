@@ -19,7 +19,10 @@ from app.models.models import (
     UserLibrary,
     UserReadProgress,
 )
-from app.schemas.schemas import LibraryCreate, LibraryUpdate, LibraryResponse, ReadingHomeItem, TitleResponse
+from app.schemas.schemas import (
+    CompactLibraryResponse, LibraryCreate, LibraryUpdate, LibraryResponse,
+    LibraryStatusUpdate, ReadingHomeItem, TitleResponse,
+)
 from app.services.chapter_listing import stored_title_chapters
 from app.services.chapter_refresh import (
     SHELF_REFRESH_BUDGET_SECONDS,
@@ -270,6 +273,69 @@ async def get_library(
     query = query.order_by(UserLibrary.updated_at.desc())
     result = await db.execute(query)
     return result.scalars().all()
+
+
+@router.get("/state", response_model=List[CompactLibraryResponse])
+async def get_library_state(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return (await db.execute(
+        select(UserLibrary)
+        .join(Title, Title.id == UserLibrary.title_id)
+        .where(UserLibrary.user_id == current_user.id, public_title_clause())
+        .order_by(UserLibrary.id)
+    )).scalars().all()
+
+
+@router.put("/titles/{title_id}", response_model=CompactLibraryResponse)
+async def put_library_title(
+    title_id: int,
+    data: LibraryStatusUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    title_exists = await db.scalar(
+        select(Title.id).where(Title.id == title_id, public_title_clause()).with_for_update()
+    )
+    if title_exists is None:
+        raise HTTPException(status_code=404, detail="Тайтл не найден")
+
+    entry = await db.scalar(select(UserLibrary).where(
+        UserLibrary.user_id == current_user.id,
+        UserLibrary.title_id == title_id,
+    ))
+    changed = entry is None or entry.status != data.status
+    if entry is None:
+        entry = UserLibrary(user_id=current_user.id, title_id=title_id, status=data.status)
+        db.add(entry)
+    elif changed:
+        entry.status = data.status
+        if data.status == "reading":
+            entry.awareness_frontier = None
+            entry.awareness_initialized = False
+
+    if changed:
+        current_user.recommendation_profile_version += 1
+        await db.commit()
+        await db.refresh(entry)
+    return entry
+
+
+@router.delete("/titles/{title_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_library_title_route(
+    title_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    entry = await db.scalar(select(UserLibrary).where(
+        UserLibrary.user_id == current_user.id,
+        UserLibrary.title_id == title_id,
+    ))
+    if entry is not None:
+        await db.delete(entry)
+        current_user.recommendation_profile_version += 1
+        await db.commit()
 
 
 @router.post("/", response_model=LibraryResponse, status_code=status.HTTP_201_CREATED)

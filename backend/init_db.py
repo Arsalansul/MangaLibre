@@ -652,10 +652,19 @@ async def create_tables():
             "CREATE INDEX IF NOT EXISTS ix_user_recommendation_feedback_title_id "
             "ON user_recommendation_feedback (title_id)"
         ))
-        # Personalized candidate exclusion begins with this pair. Older
-        # databases may contain duplicate shelf rows, so keep it non-unique.
+        # Preserve the complete, most recently touched legacy row before
+        # enforcing the one-title-per-reader invariant.
+        await conn.execute(text("""
+            DELETE FROM user_library AS duplicate
+            USING user_library AS survivor
+            WHERE duplicate.user_id = survivor.user_id
+              AND duplicate.title_id = survivor.title_id
+              AND (COALESCE(duplicate.updated_at, duplicate.created_at, '-infinity'::timestamptz), duplicate.id)
+                < (COALESCE(survivor.updated_at, survivor.created_at, '-infinity'::timestamptz), survivor.id)
+        """))
+        await conn.execute(text("DROP INDEX IF EXISTS ix_user_library_user_title"))
         await conn.execute(text(
-            "CREATE INDEX IF NOT EXISTS ix_user_library_user_title "
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_user_library_user_title "
             "ON user_library (user_id, title_id)"
         ))
         # Imported collections keep a stable external identity, making every

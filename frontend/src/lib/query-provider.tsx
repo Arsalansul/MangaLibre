@@ -1,7 +1,7 @@
 "use client";
 
 import { QueryClient, QueryClientProvider } from "react-query";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 export function QueryProvider({ children }: { children: ReactNode }) {
   const [queryClient] = useState(
@@ -15,6 +15,15 @@ export function QueryProvider({ children }: { children: ReactNode }) {
         },
       }),
   );
+
+  useEffect(() => {
+    const clearPrivateData = () => {
+      queryClient.removeQueries("library");
+      queryClient.removeQueries("library-state");
+    };
+    window.addEventListener("auth:logout", clearPrivateData);
+    return () => window.removeEventListener("auth:logout", clearPrivateData);
+  }, [queryClient]);
 
   return (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>

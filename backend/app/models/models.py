@@ -686,6 +686,7 @@ class PasswordResetToken(Base):
 
 class UserLibrary(Base):
     __tablename__ = "user_library"
+    __table_args__ = (UniqueConstraint("user_id", "title_id", name="uq_user_library_user_title"),)
 
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)

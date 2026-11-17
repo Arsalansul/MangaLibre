@@ -29,6 +29,7 @@ export const useAuth = create<AuthState>((set) => ({
     if (typeof window !== "undefined") {
       localStorage.removeItem("access_token");
       localStorage.removeItem("refresh_token");
+      window.dispatchEvent(new Event("auth:logout"));
     }
     set({ user: null, token: null, isAuthenticated: false });
   },

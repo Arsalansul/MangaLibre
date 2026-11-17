@@ -15,6 +15,7 @@ class GenreBase(BaseModel):
 
 class GenreResponse(GenreBase):
     id: int
+    kind: Literal["genre", "tag"] = "tag"
 
     class Config:
         from_attributes = True
@@ -940,6 +941,19 @@ class LibraryUpdate(BaseModel):
     score: Optional[int] = None
     notes: Optional[str] = None
     reading_language: Optional[str] = Field(default=None, pattern=r"^[a-z]{2,3}(?:-[a-z]{2,4})?$")
+
+
+class LibraryStatusUpdate(BaseModel):
+    status: Literal["reading", "completed", "on_hold", "dropped", "plan_to_read"]
+
+
+class CompactLibraryResponse(BaseModel):
+    id: int
+    title_id: int
+    status: Literal["reading", "completed", "on_hold", "dropped", "plan_to_read"]
+
+    class Config:
+        from_attributes = True
 
 
 class LibraryResponse(BaseModel):

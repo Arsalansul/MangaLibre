@@ -75,6 +75,7 @@ export interface Genre {
   id: number;
   name: string;
   slug: string;
+  kind?: "genre" | "tag";
 }
 
 export interface Author {
@@ -809,6 +810,12 @@ export interface ChapterPages {
 
 export type TitleStatus = "ongoing" | "completed" | "hiatus" | "cancelled";
 export type LibraryStatus = "reading" | "completed" | "on_hold" | "dropped" | "plan_to_read";
+
+export interface CompactLibraryEntry {
+  id: number;
+  title_id: number;
+  status: LibraryStatus;
+}
 
 export const TYPE_LABELS: Record<string, string> = {
   manga: "Манга",
