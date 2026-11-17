@@ -285,7 +285,7 @@
       "User-Agent": "MangaWatcherX"
     },
     "add_images": {
-      "start": "class=\"reader__pages\">",
+      "start": "class=\"reader__pages\"",
       "token1": "src=\"",
       "token2": "\"",
       "end": "<div class=\"reader__footer\">"

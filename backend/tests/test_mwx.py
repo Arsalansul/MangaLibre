@@ -411,6 +411,29 @@ def test_mangapoisk_reads_embedded_page_json(monkeypatch):
     ]
 
 
+def test_mangabuff_reads_pages_when_reader_container_has_attributes(monkeypatch):
+    engine = MwxEngine("mangabuff", hosts=frozenset({"mangabuff.ru"}))
+    fixture = """
+      <div class="reader__pages"
+           data-reader-progress-url="/reader/progress"
+           data-reader-progress-server-time="1794900277750">
+        <img src="https://c3.mangabuff.ru/chapters/work/1/42/1.jpeg">
+        <img data-src="https://c3.mangabuff.ru/chapters/work/1/42/2.jpeg">
+      </div>
+      <div class="reader__footer"></div>
+    """
+    monkeypatch.setattr(engine, "fetch", lambda url, section=None: (fixture, url))
+    try:
+        pages = engine.chapter("https://mangabuff.ru/manga/work/1/42")
+    finally:
+        engine.close()
+
+    assert pages == [
+        "https://c3.mangabuff.ru/chapters/work/1/42/1.jpeg",
+        "https://c3.mangabuff.ru/chapters/work/1/42/2.jpeg",
+    ]
+
+
 def test_mangapoisk_keeps_negative_chapters_and_skips_unnumbered_extras():
     provider = MwxChapterProvider({
         "parser": "mangapoisk", "name": "MangaPoisk", "language": "ru",
