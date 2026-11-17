@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import get_current_user
+from app.core.auth import get_current_user, get_optional_user
 from app.core.config import get_settings
 from app.database.session import get_db
 from app.models.models import LibraPayment, User
@@ -84,11 +84,13 @@ async def wallet_summary(
 
 @router.get("/shop", response_model=LibraShopResponse)
 async def libra_shop(
-    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     settings = get_settings()
-    packages = await list_packages(db) if settings.LIBRA_PURCHASES_ENABLED else []
+    # The catalogue is public so buyers and payment-provider moderators can
+    # inspect the actual offer before creating an account. Checkout remains a
+    # separate authenticated endpoint and still obeys the purchase kill switch.
+    packages = await list_packages(db)
     return LibraShopResponse(
         enabled=settings.libra_purchases_enabled,
         test_mode=settings.ROBOKASSA_TEST_MODE,
@@ -152,8 +154,8 @@ async def robokassa_result(request: Request, db: AsyncSession = Depends(get_db))
 
 
 @router.get("/avatar-frames", response_model=AvatarFrameShopResponse)
-async def avatar_frame_shop(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    return await frame_shop(db, current_user.id)
+async def avatar_frame_shop(current_user: User | None = Depends(get_optional_user), db: AsyncSession = Depends(get_db)):
+    return await frame_shop(db, current_user.id if current_user else None)
 
 
 @router.post("/avatar-frames/{slug}/purchase", response_model=AvatarFrameShopResponse)

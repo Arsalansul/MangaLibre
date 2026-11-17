@@ -131,10 +131,10 @@ async def seed_avatar_frames(db: AsyncSession) -> int:
     return len(slugs) - len(existing)
 
 
-async def frame_shop(db: AsyncSession, user_id: int) -> dict:
-    owned = set((await db.scalars(select(UserAvatarFrame.frame_slug).where(UserAvatarFrame.user_id == user_id))).all())
-    user = await db.get(User, user_id)
-    balance = await db.get(WalletBalance, user_id)
+async def frame_shop(db: AsyncSession, user_id: int | None = None) -> dict:
+    owned = set((await db.scalars(select(UserAvatarFrame.frame_slug).where(UserAvatarFrame.user_id == user_id))).all()) if user_id is not None else set()
+    user = await db.get(User, user_id) if user_id is not None else None
+    balance = await db.get(WalletBalance, user_id) if user_id is not None else None
     moment = datetime.now(timezone.utc)
     available = (
         AvatarFrame.status == "active",
