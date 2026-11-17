@@ -29,6 +29,13 @@ ENV NEXT_PUBLIC_LEGAL_EMAIL=$NEXT_PUBLIC_LEGAL_EMAIL
 ARG NEXT_PUBLIC_TELEGRAM_URL=
 ENV NEXT_PUBLIC_TELEGRAM_URL=$NEXT_PUBLIC_TELEGRAM_URL
 
+# Optional GA4 web stream. Both values are baked into the browser bundle;
+# analytics stays off unless a production deployment enables it explicitly.
+ARG NEXT_PUBLIC_GA_MEASUREMENT_ID=
+ENV NEXT_PUBLIC_GA_MEASUREMENT_ID=$NEXT_PUBLIC_GA_MEASUREMENT_ID
+ARG NEXT_PUBLIC_ANALYTICS_ENABLED=false
+ENV NEXT_PUBLIC_ANALYTICS_ENABLED=$NEXT_PUBLIC_ANALYTICS_ENABLED
+
 # Public seller details required in the site footer by the payment provider.
 # These are publication data, not credentials. Empty name/INN hides the block.
 ARG NEXT_PUBLIC_SELLER_LEGAL_NAME=

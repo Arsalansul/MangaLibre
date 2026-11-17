@@ -87,6 +87,8 @@ DOMAIN=example.ru
 NEXT_PUBLIC_API_URL=https://example.ru
 NEXT_PUBLIC_SITE_URL=https://example.ru
 NEXT_PUBLIC_LEGAL_EMAIL=legal@example.ru
+NEXT_PUBLIC_GA_MEASUREMENT_ID=G-XXXXXXXXXX
+NEXT_PUBLIC_ANALYTICS_ENABLED=true
 NYORA_IMAGE_PUBLIC_URL=https://example.ru/api/nyora
 CORS_ORIGINS=["https://example.ru"]
 
@@ -96,6 +98,7 @@ TELEGRAM_BOT_TOKEN=&lt;токен от @BotFather&gt;
 TELEGRAM_BUG_CHAT_ID=-1001234567890
 TELEGRAM_ALERT_CHAT_ID=-1009876543210
 HEARTBEAT_PING_URL=</pre>
+    <p>Замените пример <code>G-XXXXXXXXXX</code> реальным GA4 Measurement ID. Аналитика встраивается в frontend при сборке и работает только при непустом валидном ID, явном <code>NEXT_PUBLIC_ANALYTICS_ENABLED=true</code> и нелокальном hostname. После изменения любого из этих двух значений пересоберите frontend production-командой с <code>--build</code>.</p>
     <p>Последние четыре строки включают оповещения — что они означают и как их читать, описано в §09. Без <code>TELEGRAM_ALERT_CHAT_ID</code> сервер собран, запущен и нем: он будет замечать поломки фоновых проходов и не сможет о них сказать. <code>HEARTBEAT_PING_URL</code> оставить пустым — это рабочее состояние, внешний выключатель подключается отдельным решением.</p>
     <p>Добровольная поддержка читателей необязательна. Чтобы включить её через ЮMoney или Boosty, добавьте обе ссылки и выберите активный сервис:</p>
     <pre>NEXT_PUBLIC_SUPPORT_PROVIDER=yoomoney  <span class="c"># yoomoney или boosty</span>

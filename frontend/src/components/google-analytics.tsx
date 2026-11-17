@@ -2,10 +2,12 @@
 
 import Script from "next/script";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
-const GA_MEASUREMENT_ID =
-  process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID ?? "G-6BC03SV5VN";
+import { canUseAnalytics, trackPageView } from "@/lib/analytics.mjs";
+
+const GA_MEASUREMENT_ID = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID?.trim() ?? "";
+const ANALYTICS_ENABLED = process.env.NEXT_PUBLIC_ANALYTICS_ENABLED;
 
 type GtagArgument = string | Date | Record<string, unknown>;
 
@@ -19,9 +21,21 @@ declare global {
 export function GoogleAnalytics() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const [analyticsEnabled, setAnalyticsEnabled] = useState(false);
 
   useEffect(() => {
-    if (process.env.NODE_ENV !== "production") return;
+    setAnalyticsEnabled(
+      canUseAnalytics({
+        enabled: ANALYTICS_ENABLED,
+        measurementId: GA_MEASUREMENT_ID,
+        hostname: window.location.hostname,
+        nodeEnv: process.env.NODE_ENV,
+      }),
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!analyticsEnabled) return;
 
     window.dataLayer = window.dataLayer ?? [];
     window.gtag =
@@ -30,15 +44,16 @@ export function GoogleAnalytics() {
         window.dataLayer?.push(args);
       };
 
-    const query = searchParams.toString();
-    const pagePath = query ? `${pathname}?${query}` : pathname;
-
-    window.gtag("config", GA_MEASUREMENT_ID, {
-      page_path: pagePath,
+    trackPageView({
+      analyticsEnabled,
+      gtag: (_command: string, pagePath: string) =>
+        window.gtag?.("config", GA_MEASUREMENT_ID, { page_path: pagePath }),
+      pathname,
+      search: searchParams.toString(),
     });
-  }, [pathname, searchParams]);
+  }, [analyticsEnabled, pathname, searchParams]);
 
-  if (process.env.NODE_ENV !== "production") return null;
+  if (!analyticsEnabled) return null;
 
   return (
     <>
@@ -54,4 +69,3 @@ gtag('js', new Date());`}
     </>
   );
 }
-
