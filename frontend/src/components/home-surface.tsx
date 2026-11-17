@@ -12,6 +12,7 @@ import styles from "./home-surface.module.css";
 import readingStyles from "./home-reading.module.css";
 import recommendationStyles from "./home-recommendations.module.css";
 import { SupportCallout } from "@/components/support-callout";
+import { LibraryStatusControl } from "@/components/library-status-control";
 import { useTranslations, useUiLocale } from "@/stores/ui-locale";
 
 type ContinueReading = { entry: LibraryEntry; chapter: Chapter | null; readCount: number; chapterCount: number };
@@ -196,7 +197,7 @@ function RecommendationCard({ item, language, locale, onDismiss }: { item: Perso
     ? (locale === "ru" ? `Потому что вам нравятся: ${item.reasons.join(" · ")}` : `Because you like: ${item.reasons.join(" · ")}`)
     : (locale === "ru" ? "По вашему читательскому вкусу" : "Matched to your reading taste");
   return <article className={recommendationStyles.card}>
-    <Link href={`/title/${item.title.id}`} className={recommendationStyles.cover} aria-label={`${locale === "ru" ? "Открыть" : "Open"} «${label}»`}><img src={item.title.cover_image!} alt="" loading="lazy" /></Link>
+    <div className={recommendationStyles.coverShell}><Link href={`/title/${item.title.id}`} className={recommendationStyles.cover} aria-label={`${locale === "ru" ? "Открыть" : "Open"} «${label}»`}><img src={item.title.cover_image!} alt="" loading="lazy" /></Link><LibraryStatusControl titleId={item.title.id} title={label} /></div>
     <button type="button" className={recommendationStyles.dismiss} onClick={() => onDismiss(item.title.id)} aria-label={locale === "ru" ? `Не рекомендовать «${label}»` : `Do not recommend “${label}”`} title={locale === "ru" ? "Не интересно" : "Not interested"}><X aria-hidden="true" /></button>
     <div className={recommendationStyles.copy}><Link href={`/title/${item.title.id}`}>{label}</Link><p>{reason}</p></div>
   </article>;
@@ -209,12 +210,12 @@ function ReadingCard({ item, language, t }: { item: ReadingHomeItem; language: P
   const href = chapter ? (chapter.external_url || `/read/${title.id}/${chapter.id}`) : `/title/${title.id}`;
   const newLabel = item.new_chapters_count > 99 ? "99+" : `+${item.new_chapters_count}`;
   return <article className={readingStyles.card}>
-    <Link href={`/title/${title.id}`} className={readingStyles.cover} aria-label={`${t("openTitle")} «${label}»`}><img src={title.cover_image || "https://placehold.co/600x840/171917/b8aa93?text=MangaLibre"} alt="" loading="lazy" />{item.new_chapters_count > 0 && <span className={readingStyles.badge}>{newLabel}</span>}</Link>
+    <div className={readingStyles.coverShell}><Link href={`/title/${title.id}`} className={readingStyles.cover} aria-label={`${t("openTitle")} «${label}»`}><img src={title.cover_image || "https://placehold.co/600x840/171917/b8aa93?text=MangaLibre"} alt="" loading="lazy" />{item.new_chapters_count > 0 && <span className={readingStyles.badge}>{newLabel}</span>}</Link><LibraryStatusControl titleId={title.id} title={label} /></div>
     <div className={readingStyles.copy}><Link href={`/title/${title.id}`} className={readingStyles.title}>{label}</Link><p>{chapter ? `${t("chapter")} ${chapter.chapter_number}` : t("openTitle")}</p><Link href={href} className={readingStyles.continueLink} target={chapter?.external_url ? "_blank" : undefined} rel={chapter?.external_url ? "noopener noreferrer" : undefined}>{t("continueReading")} <span aria-hidden="true">→</span></Link></div>
   </article>;
 }
 
 function CoverLink({ title, language, showTitle = false }: { title: Title; language: Parameters<typeof getLocalizedTitle>[1]; showTitle?: boolean }) {
   const label = getLocalizedTitle(title, language);
-  return <Link href={`/title/${title.id}`} className={styles.coverLink} aria-label={`Открыть «${label}»`}><span className={styles.coverFrame}><img src={title.cover_image!} alt="" loading="lazy" /></span>{showTitle && <span className={styles.coverTitle}>{label}</span>}</Link>;
+  return <article className={styles.coverCard}><div className={styles.coverFrame}><Link href={`/title/${title.id}`} className={styles.coverLink} aria-label={`Открыть «${label}»`}><img src={title.cover_image!} alt="" loading="lazy" /></Link><LibraryStatusControl titleId={title.id} title={label} /></div>{showTitle && <Link href={`/title/${title.id}`} className={styles.coverTitle}>{label}</Link>}</article>;
 }

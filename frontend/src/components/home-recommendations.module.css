@@ -2,3 +2,4 @@
 @media(max-width:900px){.shelf{grid-auto-columns:minmax(135px,27vw)}}
 @media(max-width:640px){.section{padding-left:4px;padding-right:4px}.shelf{grid-auto-columns:42vw;gap:12px;padding-bottom:12px}}
 @media(prefers-reduced-motion:reduce){.cover img{transition:none}}
+.coverShell{position:relative}.dismiss{z-index:13}
