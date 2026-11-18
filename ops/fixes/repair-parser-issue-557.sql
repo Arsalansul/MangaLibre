@@ -1,0 +1,231 @@
+\set ON_ERROR_STOP on
+
+BEGIN;
+
+CREATE TEMP TABLE parser_issue_link_fix (
+    issue_number integer PRIMARY KEY,
+    title_id integer NOT NULL,
+    source_key text NOT NULL,
+    old_url text NOT NULL,
+    new_url text NOT NULL,
+    UNIQUE (source_key, old_url),
+    UNIQUE (source_key, new_url)
+) ON COMMIT DROP;
+
+INSERT INTO parser_issue_link_fix (
+    issue_number, title_id, source_key, old_url, new_url
+) VALUES (
+    557,
+    79548,
+    'mwx-remanga',
+    'https://remanga.org/manga/<29.04.2026>became-a-supporter-of-villains',
+    'https://remanga.org/manga/<13.10.2026>became-a-supporter-of-villains'
+);
+
+DO $$
+DECLARE
+    fix parser_issue_link_fix%ROWTYPE;
+    mapping_count integer;
+    moved_releases integer;
+    changed_mappings integer;
+BEGIN
+    SELECT * INTO STRICT fix FROM parser_issue_link_fix;
+
+    SELECT count(*)
+    INTO mapping_count
+    FROM source_title_mappings
+    WHERE title_id = fix.title_id
+      AND source_key = fix.source_key
+      AND source_title_id IN (fix.old_url, fix.new_url);
+
+    IF mapping_count <> 1 THEN
+        RAISE EXCEPTION
+            'Issue %: expected one % mapping for title %, found %',
+            fix.issue_number,
+            fix.source_key,
+            fix.title_id,
+            mapping_count;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM source_title_mappings
+        WHERE source_key = fix.source_key
+          AND source_title_id = fix.new_url
+          AND title_id <> fix.title_id
+    ) THEN
+        RAISE EXCEPTION
+            'Issue %: new % identity is already mapped to another title',
+            fix.issue_number,
+            fix.source_key;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM mwx_catalog_candidates
+        WHERE source_key = fix.source_key
+          AND source_title_id IN (fix.old_url, fix.new_url)
+          AND title_id IS NOT NULL
+          AND title_id <> fix.title_id
+    ) THEN
+        RAISE EXCEPTION
+            'Issue %: old or new catalogue candidate belongs to another title',
+            fix.issue_number;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM source_releases AS old_release
+        JOIN logical_chapters AS chapter
+          ON chapter.id = old_release.logical_chapter_id
+        JOIN source_releases AS new_release
+          ON new_release.source_key = fix.source_key
+         AND new_release.source_chapter_id = fix.new_url
+             || substring(
+                 old_release.source_chapter_id
+                 FROM length(fix.old_url) + 1
+             )
+         AND new_release.id <> old_release.id
+        WHERE chapter.title_id = fix.title_id
+          AND old_release.source_key = fix.source_key
+          AND old_release.source_chapter_id LIKE fix.old_url || '/%'
+    ) THEN
+        RAISE EXCEPTION
+            'Issue %: old and new % release identities overlap',
+            fix.issue_number,
+            fix.source_key;
+    END IF;
+
+    UPDATE source_releases AS release
+    SET source_chapter_id = fix.new_url
+            || substring(
+                release.source_chapter_id
+                FROM length(fix.old_url) + 1
+            ),
+        updated_at = now()
+    FROM logical_chapters AS chapter
+    WHERE release.logical_chapter_id = chapter.id
+      AND chapter.title_id = fix.title_id
+      AND release.source_key = fix.source_key
+      AND release.source_chapter_id LIKE fix.old_url || '/%';
+    GET DIAGNOSTICS moved_releases = ROW_COUNT;
+
+    UPDATE source_title_mappings AS mapping
+    SET source_title_id = fix.new_url,
+        chapter_refresh_error = NULL,
+        chapter_refresh_failed_at = NULL,
+        chapters_refreshed_at = NULL,
+        updated_at = now()
+    WHERE mapping.title_id = fix.title_id
+      AND mapping.source_key = fix.source_key
+      AND mapping.source_title_id IN (fix.old_url, fix.new_url);
+    GET DIAGNOSTICS changed_mappings = ROW_COUNT;
+
+    IF changed_mappings <> 1 THEN
+        RAISE EXCEPTION
+            'Issue %: expected one mapping update, changed %',
+            fix.issue_number,
+            changed_mappings;
+    END IF;
+
+    DELETE FROM mwx_catalog_candidates AS old_candidate
+    WHERE old_candidate.source_key = fix.source_key
+      AND old_candidate.source_title_id = fix.old_url
+      AND EXISTS (
+          SELECT 1
+          FROM mwx_catalog_candidates AS new_candidate
+          WHERE new_candidate.source_key = fix.source_key
+            AND new_candidate.source_title_id = fix.new_url
+      );
+
+    UPDATE mwx_catalog_candidates AS candidate
+    SET source_title_id = fix.new_url,
+        title_id = fix.title_id,
+        state = 'imported',
+        error = NULL,
+        updated_at = now()
+    WHERE candidate.source_key = fix.source_key
+      AND candidate.source_title_id IN (fix.old_url, fix.new_url);
+
+    UPDATE titles AS title
+    SET rating_seed_source_url = fix.new_url
+    WHERE title.id = fix.title_id
+      AND title.rating_seed_source_url = fix.old_url;
+
+    RAISE NOTICE
+        'Issue % moved % title %: 1 mapping updated, % release(s) migrated',
+        fix.issue_number,
+        fix.source_key,
+        fix.title_id,
+        moved_releases;
+END $$;
+
+DO $$
+DECLARE
+    fix parser_issue_link_fix%ROWTYPE;
+BEGIN
+    SELECT * INTO STRICT fix FROM parser_issue_link_fix;
+
+    IF EXISTS (
+        SELECT 1
+        FROM source_title_mappings
+        WHERE title_id = fix.title_id
+          AND source_key = fix.source_key
+          AND source_title_id = fix.old_url
+    ) OR EXISTS (
+        SELECT 1
+        FROM source_releases AS release
+        JOIN logical_chapters AS chapter
+          ON chapter.id = release.logical_chapter_id
+        WHERE chapter.title_id = fix.title_id
+          AND release.source_key = fix.source_key
+          AND release.source_chapter_id LIKE fix.old_url || '/%'
+    ) THEN
+        RAISE EXCEPTION
+            'Issue %: old % identity remains after repair',
+            fix.issue_number,
+            fix.source_key;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM source_title_mappings
+        WHERE title_id = fix.title_id
+          AND source_key = fix.source_key
+          AND source_title_id = fix.new_url
+          AND chapter_refresh_error IS NULL
+          AND chapter_refresh_failed_at IS NULL
+    ) THEN
+        RAISE EXCEPTION
+            'Issue %: repaired mapping is missing or still failed',
+            fix.issue_number;
+    END IF;
+END $$;
+
+SELECT fix.issue_number,
+       fix.title_id,
+       fix.source_key,
+       mapping.source_title_id,
+       mapping.chapter_refresh_error,
+       count(release.id) FILTER (
+           WHERE release.source_chapter_id LIKE fix.new_url || '/%'
+       ) AS migrated_releases,
+       count(release.id) FILTER (
+           WHERE release.source_chapter_id LIKE fix.old_url || '/%'
+       ) AS stale_releases
+FROM parser_issue_link_fix AS fix
+JOIN source_title_mappings AS mapping
+  ON mapping.title_id = fix.title_id
+ AND mapping.source_key = fix.source_key
+LEFT JOIN logical_chapters AS chapter
+  ON chapter.title_id = fix.title_id
+LEFT JOIN source_releases AS release
+  ON release.logical_chapter_id = chapter.id
+ AND release.source_key = fix.source_key
+GROUP BY fix.issue_number,
+         fix.title_id,
+         fix.source_key,
+         mapping.source_title_id,
+         mapping.chapter_refresh_error;
+
+COMMIT;
