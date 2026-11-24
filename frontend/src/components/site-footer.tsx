@@ -40,7 +40,7 @@ export function SiteFooter() {
           <Link href="/" className="brand-mark" aria-label={l(`${SITE_NAME} — главная`, `${SITE_NAME} — home`)}>
             Manga<span>Libre</span>
           </Link>
-          <p>{l("Манга, манхва и маньхуа в удобном онлайн-ридере.", "Manga, manhwa, and manhua in a convenient online reader.")}</p>
+          <p>{l("Манга Либре (MangaLibre, Мангалибре) — манга, манхва и маньхуа в удобном онлайн-ридере.", "MangaLibre — manga, manhwa, and manhua in a convenient online reader.")}</p>
           {telegramUrl && (
             <a
               href={telegramUrl}
