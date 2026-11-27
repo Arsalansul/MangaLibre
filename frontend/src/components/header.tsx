@@ -5,9 +5,9 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
 import { useQuery } from "react-query";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { Menu, Search, User, BookOpen, LogOut, Database, Users, UserRoundCheck, Gem } from "lucide-react";
+import { Menu, Search, User, BookOpen, LogOut, Database, Users, UserRoundCheck, Gem, Bell } from "lucide-react";
 import { useAuth } from "@/lib/auth";
-import { fetchFriendSummary, fetchWallet } from "@/lib/api";
+import { fetchFriendSummary, fetchNotifications, fetchWallet } from "@/lib/api";
 import { SearchAutocomplete } from "@/components/search-autocomplete";
 import { FramedAvatar } from "@/components/framed-avatar";
 import { localize, UI_LOCALE_LABELS, useTranslations, useUiLocale, type UiLocale } from "@/stores/ui-locale";
@@ -61,6 +61,15 @@ export function Header() {
     retry: false,
     staleTime: 30_000,
   });
+  const notifications = useQuery(["notifications"], fetchNotifications, {
+    enabled: isAuthenticated,
+    retry: false,
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+  });
+  const unreadNotifications = notifications.data?.unread_count ?? 0;
+  const notificationCount = unreadNotifications > 99 ? "99+" : String(unreadNotifications);
   const requestCount = incomingRequests > 9 ? "9+" : String(incomingRequests);
   const friendsLabel = incomingRequests
     ? localize(locale, `Друзья, входящих заявок: ${incomingRequests}`, `Friends, incoming requests: ${incomingRequests}`)
@@ -193,6 +202,18 @@ export function Header() {
           </Link>
           {isAuthenticated ? (
             <>
+              <Link
+                href="/notifications"
+                className="header-action"
+                aria-label={localize(
+                  locale,
+                  unreadNotifications ? `Уведомления, непрочитанных: ${unreadNotifications}` : "Уведомления",
+                  unreadNotifications ? `Notifications, unread: ${unreadNotifications}` : "Notifications",
+                )}
+              >
+                <Bell className="h-5 w-5" />
+                {unreadNotifications > 0 && <span className="friend-request-count" aria-hidden="true">{notificationCount}</span>}
+              </Link>
               {user?.is_admin && (
                 <DropdownMenu.Root>
                   <DropdownMenu.Trigger className="header-action hidden sm:flex" aria-label="Администрирование">
@@ -336,6 +357,7 @@ export function Header() {
             <Link href="/collections" onClick={() => setMobileOpen(false)}>{localize(locale, "Коллекции", "Collections")}</Link>
             <Link className="min-h-11" href="/profile/libra" onClick={() => setMobileOpen(false)}><Gem className="h-4 w-4" />{localize(locale, "Либры", "Libra")}{isAuthenticated && <span className="ml-auto tabular-nums">{wallet.data ? libraAmount(wallet.data.balance, locale) : "—"}</span>}</Link>
             {isAuthenticated && <Link href="/friends" onClick={() => setMobileOpen(false)} aria-label={friendsLabel}><UserRoundCheck className="h-4 w-4" />{localize(locale, "Друзья", "Friends")}{incomingRequests > 0 && <span className="friend-request-count" aria-hidden="true">{requestCount}</span>}</Link>}
+            {isAuthenticated && <Link href="/notifications" onClick={() => setMobileOpen(false)}><Bell className="h-4 w-4" />{localize(locale, "Уведомления", "Notifications")}{unreadNotifications > 0 && <span className="friend-request-count" aria-hidden="true">{notificationCount}</span>}</Link>}
             {/* Below sm the action cluster is already four icons wide, so the
                 team entry lives here instead — flat rows, since a nested menu
                 inside the burger cannot be hit with a thumb. */}

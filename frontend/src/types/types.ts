@@ -817,6 +817,26 @@ export interface CompactLibraryEntry {
   status: LibraryStatus;
 }
 
+export interface NotificationItem {
+  id: string;
+  kind: "new_chapters" | "site_update";
+  title: string;
+  message: string;
+  href: string;
+  created_at: string;
+  is_read: boolean;
+  count: number;
+  library_id: number | null;
+  title_data: Title | null;
+  first_chapter_number: string | null;
+  latest_chapter_number: string | null;
+}
+
+export interface NotificationFeed {
+  items: NotificationItem[];
+  unread_count: number;
+}
+
 export const TYPE_LABELS: Record<string, string> = {
   manga: "Манга",
   manhwa: "Манхва",

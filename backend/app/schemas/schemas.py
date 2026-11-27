@@ -979,6 +979,26 @@ class ReadingHomeItem(BaseModel):
     new_chapters_count: int = 0
 
 
+class NotificationItem(BaseModel):
+    id: str
+    kind: Literal["new_chapters", "site_update"]
+    title: str
+    message: str
+    href: str
+    created_at: datetime
+    is_read: bool
+    count: int = 1
+    library_id: Optional[int] = None
+    title_data: Optional[TitleResponse] = None
+    first_chapter_number: Optional[str] = None
+    latest_chapter_number: Optional[str] = None
+
+
+class NotificationFeed(BaseModel):
+    items: list[NotificationItem]
+    unread_count: int
+
+
 # --- Comment Schemas ---
 
 class CommentCreate(BaseModel):

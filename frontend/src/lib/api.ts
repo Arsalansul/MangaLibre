@@ -18,6 +18,7 @@ import type {
   UserRating,
   CommentReactionState,
   ReadingHomeItem,
+  NotificationFeed,
   ReadProgress,
   RelatedTitlesResponse,
   Review,
@@ -900,6 +901,19 @@ export async function fetchAdminWallet(
 export async function grantAdminLibra(userId: number, amount: number, reason: string): Promise<AdminWallet> {
   const { data } = await api.post<AdminWallet>(`/api/admin/wallet/users/${userId}/grant`, { amount, reason });
   return data;
+}
+
+export async function fetchNotifications(): Promise<NotificationFeed> {
+  const { data } = await api.get<NotificationFeed>("/api/notifications/");
+  return data;
+}
+
+export async function markNotificationRead(id: string): Promise<void> {
+  await api.post(`/api/notifications/${encodeURIComponent(id)}/read`);
+}
+
+export async function markAllNotificationsRead(): Promise<void> {
+  await api.post("/api/notifications/read-all");
 }
 
 export async function fetchAdminLibraPackages(): Promise<AdminLibraPackage[]> {
