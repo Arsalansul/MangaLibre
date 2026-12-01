@@ -397,7 +397,7 @@ def test_mangapoisk_reads_embedded_page_json(monkeypatch):
     fixture = (
         "&quot;pages&quot;:["
         "{&quot;link&quot;:&quot;https://static2.mangapoisk.me/pages/1/2/first.jpg&quot;},"
-        "{&quot;link&quot;:&quot;https://static2.mangapoisk.me/pages/1/2/second.jpg&quot;}"
+        "{&quot;link&quot;:&quot;https://static3.mangapoisk.me/pages/1/2/second.jpg?quality=80&amp;v=1&quot;}"
         "]"
     )
     monkeypatch.setattr(engine, "fetch", lambda url, section=None: (fixture, url))
@@ -407,8 +407,19 @@ def test_mangapoisk_reads_embedded_page_json(monkeypatch):
         engine.close()
     assert pages == [
         "https://static2.mangapoisk.me/pages/1/2/first.jpg",
-        "https://static2.mangapoisk.me/pages/1/2/second.jpg",
+        "https://static3.mangapoisk.me/pages/1/2/second.jpg?quality=80&v=1",
     ]
+
+
+def test_mangapoisk_current_and_legacy_cdns_are_allowlisted():
+    spec = next(spec for spec in json.loads(MANIFEST.read_text("utf-8"))
+                if spec["parser"] == "mangapoisk")
+    hosts = HostAllowList.from_spec(spec["image_hosts"])
+
+    assert normalize_public_url("https://static2.mangapoisk.me/pages/old.jpg", hosts)
+    assert normalize_public_url("https://static3.mangapoisk.me/pages/current.jpg", hosts)
+    with pytest.raises(ValueError):
+        normalize_public_url("https://static4.mangapoisk.me/pages/unlisted.jpg", hosts)
 
 
 def test_mangabuff_reads_pages_when_reader_container_has_attributes(monkeypatch):

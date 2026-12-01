@@ -889,7 +889,7 @@ class MwxEngine(Engine):
             text, _ = self.fetch(url, self.source.data["chapter_complete"])
             decoded = html.unescape(text)
             pages = list(dict.fromkeys(re.findall(
-                r'"link":"(https://static2\.mangapoisk\.me/pages/[^"\\]+)"',
+                r'"link":"(https://static(?:2|3)\.mangapoisk\.me/pages/[^"\\]+)"',
                 decoded,
             )))
             if not 1 <= len(pages) <= 500:
