@@ -19,15 +19,37 @@ jobs:
     name: Validate Compose configuration
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      ui_smoke: ${{ steps.change-filter.outputs.ui_smoke }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Validate development configuration
         run: docker compose config --quiet
 
       - name: Validate production configuration
         run: docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet
+
+      - name: Detect UI smoke changes
+        id: change-filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          run_ui=false
+          if [ "$EVENT_NAME" != "push" ]; then
+            run_ui=true
+          elif ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            run_ui=true
+          elif git diff --name-only "$BEFORE_SHA" "$AFTER_SHA" \
+            | grep -Eq '^(frontend/|backend/|ui-tests/|run-ui-tests\.bat$|docker-compose(\.prod)?\.yml$|\.github/workflows/ci\.yml$)'; then
+            run_ui=true
+          fi
+          echo "ui_smoke=$run_ui" >> "$GITHUB_OUTPUT"
 
   frontend:
     name: Frontend checks
@@ -110,6 +132,7 @@ jobs:
   ui-smoke:
     name: Playwright UI smoke tests
     needs: compose-validation
+    if: needs.compose-validation.outputs.ui_smoke == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
