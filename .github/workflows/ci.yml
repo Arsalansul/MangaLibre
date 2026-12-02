@@ -63,7 +63,7 @@ jobs:
 
       - name: Upload frontend test report
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: frontend-junit-${{ github.run_attempt }}
           path: test-results/frontend-junit.xml
@@ -100,7 +100,7 @@ jobs:
 
       - name: Upload backend smoke test report
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: backend-smoke-junit-${{ github.run_attempt }}
           path: test-results/backend-smoke-junit.xml
@@ -126,7 +126,7 @@ jobs:
 
       - name: Upload full backend test report
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: backend-full-junit-${{ github.run_attempt }}
           path: test-results/backend-full-junit.xml
@@ -160,7 +160,7 @@ jobs:
 
       - name: Upload Ops MCP test report
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: ops-mcp-junit-${{ github.run_attempt }}
           path: test-results/ops-mcp-junit.xml
