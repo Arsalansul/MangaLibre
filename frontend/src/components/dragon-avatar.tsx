@@ -12,11 +12,10 @@ export function IllustratedAvatar({ src, fallback, className, compact, frame, as
   src?: string | null; fallback: string; className: string; compact: boolean; frame: string; assetSize: AvatarFrameAssetSize;
 }) {
   const config = avatarFrameRenderers[frame];
-  if (!config || config.kind !== "raster") return null;
   const root = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   useEffect(() => {
-    if (compact || !root.current) return;
+    if (!config || config.kind !== "raster" || compact || !root.current) return;
     let intersecting = false;
     const update = () => setVisible(intersecting && !document.hidden);
     const observer = new IntersectionObserver(([entry]) => {
@@ -29,7 +28,9 @@ export function IllustratedAvatar({ src, fallback, className, compact, frame, as
       observer.disconnect();
       document.removeEventListener("visibilitychange", update);
     };
-  }, [compact]);
+  }, [compact, config]);
+
+  if (!config || config.kind !== "raster") return null;
 
   const asset = config.assets[assetSize];
   return <div ref={root} className={`${styles.root} ${styles.illustrated} ${frame === "ember-dragon" ? styles.dragon : ""} ${className}`}
