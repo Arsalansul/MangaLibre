@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Validate development configuration
         run: docker compose config --quiet
@@ -38,10 +38,10 @@ jobs:
         working-directory: frontend
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 20
           cache: npm
@@ -57,7 +57,18 @@ jobs:
         run: npm run lint
 
       - name: Run frontend tests
-        run: npm run test:analytics
+        run: |
+          mkdir -p ../test-results
+          node --test --test-reporter=junit src/lib/analytics.test.mjs > ../test-results/frontend-junit.xml
+
+      - name: Upload frontend test report
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: frontend-junit-${{ github.run_attempt }}
+          path: test-results/frontend-junit.xml
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Build production bundle
         run: npm run build
@@ -69,20 +80,32 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Run critical backend tests
-        run: >-
-          docker compose --profile test run --rm --build backend-test
-          python -m pytest -q
-          tests/test_registration.py
-          tests/test_auth_endpoints.py
-          tests/test_auth_security.py
-          tests/test_catalog_metadata_contract.py
-          tests/test_search_fallback.py
-          tests/test_chapter_pages_route.py
-          tests/test_library_quick_state.py
-          tests/test_upload_service.py
+        run: |
+          mkdir -p test-results
+          docker compose --profile test run --rm --build \
+            --volume "$PWD/test-results:/test-results" \
+            backend-test python -m pytest -q \
+            --junitxml=/test-results/backend-smoke-junit.xml \
+            tests/test_registration.py \
+            tests/test_auth_endpoints.py \
+            tests/test_auth_security.py \
+            tests/test_catalog_metadata_contract.py \
+            tests/test_search_fallback.py \
+            tests/test_chapter_pages_route.py \
+            tests/test_library_quick_state.py \
+            tests/test_upload_service.py
+
+      - name: Upload backend smoke test report
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: backend-smoke-junit-${{ github.run_attempt }}
+          path: test-results/backend-smoke-junit.xml
+          if-no-files-found: warn
+          retention-days: 14
 
   backend-full:
     name: Full backend test suite
@@ -91,10 +114,24 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Run all backend tests
-        run: docker compose --profile test run --rm --build backend-test
+        run: |
+          mkdir -p test-results
+          docker compose --profile test run --rm --build \
+            --volume "$PWD/test-results:/test-results" \
+            backend-test python -m pytest -q \
+            --junitxml=/test-results/backend-full-junit.xml
+
+      - name: Upload full backend test report
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: backend-full-junit-${{ github.run_attempt }}
+          path: test-results/backend-full-junit.xml
+          if-no-files-found: warn
+          retention-days: 14
 
   ops-mcp-full:
     name: Ops MCP test suite
@@ -103,10 +140,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -116,4 +153,16 @@ jobs:
         run: python -m pip install -e "./ops-mcp[test]"
 
       - name: Run all Ops MCP tests
-        run: python -m pytest -q ops-mcp/tests
+        run: |
+          mkdir -p test-results
+          python -m pytest -q ops-mcp/tests \
+            --junitxml=test-results/ops-mcp-junit.xml
+
+      - name: Upload Ops MCP test report
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: ops-mcp-junit-${{ github.run_attempt }}
+          path: test-results/ops-mcp-junit.xml
+          if-no-files-found: warn
+          retention-days: 14
