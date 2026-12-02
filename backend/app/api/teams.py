@@ -619,7 +619,15 @@ async def _title_the_team_translates(db: AsyncSession, team: Team, title_id: int
         .where(SourceRelease.team_id == team.id, LogicalChapter.title_id == title_id)
         .limit(1)
     )
-    title = await db.get(Title, title_id) if hosted is not None else None
+    title = (
+        await db.scalar(
+            select(Title)
+            .where(Title.id == title_id)
+            .options(selectinload(Title.genres))
+        )
+        if hosted is not None
+        else None
+    )
     if title is None:
         raise HTTPException(status_code=404, detail="Тайтл не найден")
     return title

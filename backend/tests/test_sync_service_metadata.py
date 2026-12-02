@@ -15,6 +15,19 @@ def _db_holding(existing_title):
     a Title and fail on `.title_id`. Answering by entity keeps these tests about
     what they are about.
     """
+    # Keep the lightweight object aligned with the model fields used by the
+    # shared sync path. Individual tests only spell out values relevant to
+    # their assertion; automatic moderation still needs its persisted state.
+    defaults = {
+        "moderation_override": False,
+        "moderation_status": "public",
+        "moderation_reason": None,
+        "moderation_evidence": [],
+    }
+    for name, value in defaults.items():
+        if not hasattr(existing_title, name):
+            setattr(existing_title, name, value)
+
     def execute(statement, *args, **kwargs):
         entity = statement.column_descriptions[0]["entity"]
         found = None if entity is SourceTitleMapping else existing_title
