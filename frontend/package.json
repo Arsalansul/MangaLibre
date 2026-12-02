@@ -38,5 +38,13 @@
     "eslint-config-next": "14.2.35",
     "postcss": "^8.4.0",
     "typescript": "^5.5.0"
+  },
+  "overrides": {
+    "@next/eslint-plugin-next": {
+      "glob": "14.0.7"
+    },
+    "glob": {
+      "minimatch": "11.0.10"
+    }
   }
 }
