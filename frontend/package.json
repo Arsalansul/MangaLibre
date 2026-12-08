@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "next lint",
     "type-check": "tsc --noEmit",
-    "test:analytics": "node --test src/lib/analytics.test.mjs"
+    "test:analytics": "node --test src/lib/analytics.test.mjs",
+    "test:home": "node --test src/lib/home-continuation.test.mjs"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.0",

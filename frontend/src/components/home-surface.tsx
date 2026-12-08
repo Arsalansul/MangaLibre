@@ -7,6 +7,7 @@ import { dismissPersonalRecommendation, fetchLibrary, fetchPersonalRecommendatio
 import { getLocalizedTitle, useTitleDisplayLanguage } from "@/lib/title-language";
 import { descriptionForDisplay } from "@/lib/title-description";
 import { maxChapterCount } from "@/lib/chapter-language";
+import { selectHomeContinuation } from "@/lib/home-continuation.mjs";
 import type { Chapter, LibraryEntry, PersonalRecommendations, ReadingHomeItem, Title } from "@/types/types";
 import styles from "./home-surface.module.css";
 import readingStyles from "./home-reading.module.css";
@@ -38,9 +39,7 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
     const loadContinuation = async () => {
       try {
         const library = await fetchLibrary();
-        const ordered = library
-          .filter((entry) => entry.title.cover_image)
-          .sort((a, b) => Number(b.status === "reading") - Number(a.status === "reading"));
+        const active = library.filter((entry) => entry.status === "reading" && entry.title.cover_image);
         let latest: { titleId: number; chapterId: number } | null = null;
         try {
           const stored = localStorage.getItem("webmanga:last-reading");
@@ -53,22 +52,22 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
         } catch {
           // Fall back to the library ordering when storage is unavailable or malformed.
         }
-        const latestEntry = latest ? ordered.find((entry) => entry.title_id === latest.titleId) : undefined;
+        const latestEntry = latest
+          ? active.find((entry) => entry.title_id === latest.titleId)
+          : undefined;
         const candidatesToResolve = latestEntry
-          ? [latestEntry, ...ordered.filter((entry) => entry.id !== latestEntry.id)]
-          : ordered;
+          ? [latestEntry, ...active.filter((entry) => entry.id !== latestEntry.id)]
+          : active;
         const resolved = await Promise.allSettled(
           candidatesToResolve.map(async (entry) => ({ entry, progress: await fetchReadProgress(entry.title_id) })),
         );
         const candidates = resolved.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
-        const selected = (latest ? candidates.find(({ entry }) => entry.title_id === latest?.titleId) : undefined)
-          ?? candidates.find(({ entry, progress }) => entry.status === "reading" && progress.read_logical_chapters.length > 0)
-          ?? candidates.find(({ entry }) => entry.status === "reading")
-          ?? candidates.find(({ progress }) => progress.read_logical_chapters.length > 0)
-          ?? candidates[0];
+        const selected = selectHomeContinuation(candidates, latest?.titleId ?? null);
         if (!selected || cancelled) return;
 
-        let lastChapterId: number | null = latest?.titleId === selected.entry.title_id ? latest.chapterId : null;
+        let lastChapterId: number | null = latest && latest.titleId === selected.entry.title_id
+          ? latest.chapterId
+          : null;
         try {
           const stored = localStorage.getItem(`webmanga:last-chapter:${selected.entry.title_id}`);
           if (stored) {
