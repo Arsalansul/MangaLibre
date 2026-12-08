@@ -1,5 +1,7 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { cache } from "react";
 import { Header } from "@/components/header";
 import { LocalizedTitle } from "@/components/localized-title";
 import { fetchTitle, fetchTitleChapters, fetchTitleSources, fetchTitleTeams, fetchComments, fetchReviews } from "@/lib/api";
@@ -15,16 +17,98 @@ import { TitleTeams } from "@/components/title-teams";
 import { TitleReadCta } from "@/components/title-read-cta";
 import { descriptionForDisplay } from "@/lib/title-description";
 import { maxChapterCount } from "@/lib/chapter-language";
+import { SITE_NAME, SITE_URL } from "@/lib/legal";
 import { YandexTitleAd } from "@/components/yandex-ad";
 import { TitleCoverGallery } from "@/components/title-cover-gallery";
 import styles from "./title-page.module.css";
 
 export const dynamic = "force-dynamic";
 
+const getTitle = cache((id: number) => fetchTitle(id));
+const SEO_TYPE_LABELS: Record<string, string> = {
+  manga: "мангу",
+  manhwa: "манхву",
+  manhua: "маньхуа",
+  oneshot: "мангу",
+};
+
+function metadataTitleName(title: Awaited<ReturnType<typeof fetchTitle>>): string {
+  return title.localized_titles?.ru?.trim() || title.title.trim();
+}
+
+function truncateDescription(value: string, maxLength = 160): string {
+  const normalized = value.replace(/\s+/g, " ").trim();
+  if (normalized.length <= maxLength) return normalized;
+
+  const shortened = normalized.slice(0, maxLength - 1);
+  const lastSpace = shortened.lastIndexOf(" ");
+  return `${shortened.slice(0, lastSpace > 100 ? lastSpace : maxLength - 1).trimEnd()}…`;
+}
+
+function metadataDescription(
+  title: Awaited<ReturnType<typeof fetchTitle>>,
+  name: string,
+): string {
+  const sourceDescription = title.description
+    ? descriptionForDisplay(title.description)
+    : "";
+  if (sourceDescription) return truncateDescription(sourceDescription);
+
+  const typeLabel = title.type ? SEO_TYPE_LABELS[title.type] ?? "мангу" : "мангу";
+  const genreNames = (title.genres ?? []).slice(0, 3).map((genre) => genre.name);
+  const genres = genreNames.length ? ` Жанры: ${genreNames.join(", ")}.` : "";
+  return truncateDescription(
+    `Читайте ${typeLabel} «${name}» онлайн на ${SITE_NAME}. Описание, авторы и доступные главы на русском языке.${genres}`,
+  );
+}
+
+export async function generateMetadata(
+  { params }: { params: { id: string } },
+): Promise<Metadata> {
+  const id = Number(params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    return { title: `Тайтл не найден | ${SITE_NAME}`, robots: { index: false, follow: false } };
+  }
+
+  const title = await getTitle(id).catch(() => null);
+  if (!title) {
+    return { title: `Тайтл не найден | ${SITE_NAME}`, robots: { index: false, follow: false } };
+  }
+
+  const name = metadataTitleName(title);
+  const typeLabel = title.type ? SEO_TYPE_LABELS[title.type] ?? "мангу" : "мангу";
+  const pageTitle = `${name} — читать ${typeLabel} онлайн | ${SITE_NAME}`;
+  const description = metadataDescription(title, name);
+  const canonical = `${SITE_URL}/title/${title.id}`;
+  const images = title.cover_image
+    ? [{ url: title.cover_image, alt: `Обложка «${name}»` }]
+    : undefined;
+
+  return {
+    title: pageTitle,
+    description,
+    alternates: { canonical },
+    openGraph: {
+      type: "article",
+      url: canonical,
+      siteName: SITE_NAME,
+      title: pageTitle,
+      description,
+      images,
+    },
+    twitter: {
+      card: title.cover_image ? "summary_large_image" : "summary",
+      title: pageTitle,
+      description,
+      images: title.cover_image ? [title.cover_image] : undefined,
+    },
+  };
+}
+
 export default async function TitlePage({ params }: { params: { id: string } }) {
   const id = Number(params.id);
   const [title, chapters, sources, teams, comments, reviews] = await Promise.all([
-    fetchTitle(id).catch(() => null),
+    getTitle(id).catch(() => null),
     fetchTitleChapters(id).catch(() => []),
     // Fetched here rather than in the chapter list because the counts above the
     // tabs need it too, and one request feeding both beats the list mounting and
