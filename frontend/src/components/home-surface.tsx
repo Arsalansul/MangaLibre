@@ -7,7 +7,7 @@ import { dismissPersonalRecommendation, fetchLibrary, fetchPersonalRecommendatio
 import { getLocalizedTitle, useTitleDisplayLanguage } from "@/lib/title-language";
 import { descriptionForDisplay } from "@/lib/title-description";
 import { maxChapterCount } from "@/lib/chapter-language";
-import { selectHomeContinuation } from "@/lib/home-continuation.mjs";
+import { isLastAvailableChapterRead, rankHomeContinuations } from "@/lib/home-continuation.mjs";
 import type { Chapter, LibraryEntry, PersonalRecommendations, ReadingHomeItem, Title } from "@/types/types";
 import styles from "./home-surface.module.css";
 import readingStyles from "./home-reading.module.css";
@@ -39,7 +39,10 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
     const loadContinuation = async () => {
       try {
         const library = await fetchLibrary();
-        const active = library.filter((entry) => entry.status === "reading" && entry.title.cover_image);
+        const candidates = library.filter(
+          (entry) => (entry.status === "reading" || entry.status === "plan_to_read") && entry.title.cover_image,
+        );
+        const active = candidates.filter((entry) => entry.status === "reading");
         let latest: { titleId: number; chapterId: number } | null = null;
         try {
           const stored = localStorage.getItem("webmanga:last-reading");
@@ -56,49 +59,55 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
           ? active.find((entry) => entry.title_id === latest.titleId)
           : undefined;
         const candidatesToResolve = latestEntry
-          ? [latestEntry, ...active.filter((entry) => entry.id !== latestEntry.id)]
-          : active;
+          ? [latestEntry, ...candidates.filter((entry) => entry.id !== latestEntry.id)]
+          : candidates;
         const resolved = await Promise.allSettled(
           candidatesToResolve.map(async (entry) => ({ entry, progress: await fetchReadProgress(entry.title_id) })),
         );
-        const candidates = resolved.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
-        const selected = selectHomeContinuation(candidates, latest?.titleId ?? null);
-        if (!selected || cancelled) return;
-
-        let lastChapterId: number | null = latest && latest.titleId === selected.entry.title_id
-          ? latest.chapterId
-          : null;
-        try {
-          const stored = localStorage.getItem(`webmanga:last-chapter:${selected.entry.title_id}`);
-          if (stored) {
-            const parsed = Number(stored);
-            if (Number.isInteger(parsed)) lastChapterId = parsed;
+        const resolvedCandidates = resolved.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+        const ranked = rankHomeContinuations(resolvedCandidates, latest?.titleId ?? null);
+        for (const selected of ranked) {
+          let lastChapterId: number | null = latest && latest.titleId === selected.entry.title_id
+            ? latest.chapterId
+            : null;
+          try {
+            const stored = localStorage.getItem(`webmanga:last-chapter:${selected.entry.title_id}`);
+            if (stored) {
+              const parsed = Number(stored);
+              if (Number.isInteger(parsed)) lastChapterId = parsed;
+            }
+          } catch {
+            // Storage can be unavailable; fall back to server-side read progress.
           }
-        } catch {
-          // Storage can be unavailable; fall back to server-side read progress.
-        }
-        // Ask for the list of the source that chapter came from: a reader who
-        // picked a source other than the title's default would otherwise be
-        // offered the first chapter of the default one instead of their place.
-        const [chapters, sources] = await Promise.all([
-          fetchTitleChapters(selected.entry.title_id, { forChapter: lastChapterId ?? undefined }),
+          // Ask for the list of the source that chapter came from: a reader who
+          // picked a source other than the title's default would otherwise be
+          // offered the first chapter of the default one instead of their place.
+          const chapters = await fetchTitleChapters(selected.entry.title_id, {
+            forChapter: lastChapterId ?? undefined,
+          });
+          if (cancelled) return;
+          // Reading the latest available chapter finishes this title for the
+          // hero even if an older gap remains. The library status itself stays
+          // untouched, so a newly published chapter makes it eligible again.
+          if (isLastAvailableChapterRead(selected.progress, chapters)) continue;
+          const sources = await fetchTitleSources(selected.entry.title_id).catch(() => []);
+          if (cancelled) return;
+          // Progress names logical chapters, not the per-source rows the list is
+          // made of: the same chapter arrives with a different `id` from every
+          // source, so matching on `id` would call an already-read chapter unread
+          // the moment the reader switched sources.
+          const readIds = new Set(selected.progress.read_logical_chapters);
+          const lastChapter = lastChapterId === null ? null : chapters.find((chapter) => chapter.id === lastChapterId) ?? null;
+          const firstUnread = chapters.find((chapter) => !chapter.logical_chapter_id || !readIds.has(chapter.logical_chapter_id)) ?? null;
           // Only for the total below; a title read in two languages must not
           // report a total the title page never shows.
-          fetchTitleSources(selected.entry.title_id).catch(() => []),
-        ]);
-        if (cancelled) return;
-        // Progress names logical chapters, not the per-source rows the list is
-        // made of: the same chapter arrives with a different `id` from every
-        // source, so matching on `id` would call an already-read chapter unread
-        // the moment the reader switched sources.
-        const readIds = new Set(selected.progress.read_logical_chapters);
-        const lastChapter = lastChapterId === null ? null : chapters.find((chapter) => chapter.id === lastChapterId) ?? null;
-        const firstUnread = chapters.find((chapter) => !chapter.logical_chapter_id || !readIds.has(chapter.logical_chapter_id)) ?? null;
-        // `chapters` is one translation per language, so its length adds the
-        // languages together: 116 English plus 2 Russian read as 118 chapters
-        // of a story that has 116. Progress counts logical chapters, so the
-        // total must too -- and it is then the number the title page shows.
-        setContinuation({ entry: selected.entry, chapter: lastChapter ?? firstUnread, readCount: selected.progress.total_read, chapterCount: maxChapterCount(chapters, sources) });
+          // `chapters` is one translation per language, so its length adds the
+          // languages together: 116 English plus 2 Russian read as 118 chapters
+          // of a story that has 116. Progress counts logical chapters, so the
+          // total must too -- and it is then the number the title page shows.
+          setContinuation({ entry: selected.entry, chapter: lastChapter ?? firstUnread, readCount: selected.progress.total_read, chapterCount: maxChapterCount(chapters, sources) });
+          return;
+        }
       } catch {
         // Keep the discovery hero for expired auth and unavailable library data.
       }
