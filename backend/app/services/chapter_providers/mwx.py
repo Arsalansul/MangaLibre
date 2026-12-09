@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 from jose import jwt
@@ -61,6 +61,36 @@ VOLUME_LOCAL_CHAPTER_SOURCES = frozenset({
 })
 DUPLICATE_CHAPTER_SOURCES = frozenset({"mangapoisk", "weebcentral"})
 UNNUMBERED_EXTRA_SOURCES = frozenset({"mangapoisk", "yaoipoisk"})
+
+MANGAPOISK_HOST_REPLACEMENTS = {
+    "mangapoisk.me": "mangapoisk.net",
+    "static2.mangapoisk.me": "static2.mangapoisk.net",
+    "static3.mangapoisk.me": "static3.mangapoisk.net",
+}
+
+
+def canonical_mwx_url(parser: str, url: str) -> str:
+    """Move legacy provider URLs to the host the adapter currently serves.
+
+    Source identifiers are persisted, so a provider domain change cannot be
+    deployed atomically with every database row.  Keeping the rewrite at the
+    provider boundary makes old mappings and releases usable before and after
+    the reviewed production repair is applied.
+    """
+    if parser != "mangapoisk" or not isinstance(url, str):
+        return url
+    parts = urlsplit(url)
+    # Leave invalid credential-bearing URLs untouched so the shared public URL
+    # validator rejects them; rewriting the netloc must never sanitize them.
+    if parts.username is not None or parts.password is not None:
+        return url
+    replacement = MANGAPOISK_HOST_REPLACEMENTS.get((parts.hostname or "").lower())
+    if replacement is None:
+        return url
+    netloc = replacement
+    if parts.port is not None:
+        netloc = f"{netloc}:{parts.port}"
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
 
 def plain(value: str) -> str:
@@ -889,9 +919,10 @@ class MwxEngine(Engine):
             text, _ = self.fetch(url, self.source.data["chapter_complete"])
             decoded = html.unescape(text)
             pages = list(dict.fromkeys(re.findall(
-                r'"link":"(https://static(?:2|3)\.mangapoisk\.me/pages/[^"\\]+)"',
+                r'"link":"(https://static(?:2|3)\.mangapoisk\.(?:net|me)/pages/[^"\\]+)"',
                 decoded,
             )))
+            pages = [canonical_mwx_url(self.parser, page) for page in pages]
             if not 1 <= len(pages) <= 500:
                 raise ParserError("MangaPoisk chapter has no valid embedded page list")
             return pages
@@ -1000,6 +1031,7 @@ class MwxChapterProvider:
     def _run(self, operation, url, **kwargs):
         engine = self._engine(budget=MWX_WALK_BUDGET_SECONDS)
         try:
+            url = canonical_mwx_url(self.parser, url)
             return getattr(engine, operation)(normalize_public_url(url, self.html_hosts), **kwargs)
         finally:
             engine.close()
@@ -1292,6 +1324,8 @@ class MwxChapterProvider:
         return ChapterPages(source_chapter_id, tuple(self.image_url(url, source_chapter_id) for url in pages))
 
     def image_url(self, url, chapter_url):
+        url = canonical_mwx_url(self.parser, url)
+        chapter_url = canonical_mwx_url(self.parser, chapter_url)
         url = normalize_public_url(url, self.image_hosts)
         chapter_url = normalize_public_url(chapter_url, self.html_hosts)
         settings = get_settings()
@@ -1302,6 +1336,8 @@ class MwxChapterProvider:
         return f"{origin}/api/mwx/images/{token}"
 
     async def fetch_image(self, url, chapter_url):
+        url = canonical_mwx_url(self.parser, url)
+        chapter_url = canonical_mwx_url(self.parser, chapter_url)
         normalize_public_url(chapter_url, self.html_hosts)
         config = self._source_config()
         headers = source_headers(config, config.get("chapter_complete"))
@@ -1309,6 +1345,8 @@ class MwxChapterProvider:
                                         headers=headers, image=True)
 
     async def fetch_cover(self, url, title_url):
+        url = canonical_mwx_url(self.parser, url)
+        title_url = canonical_mwx_url(self.parser, title_url)
         normalize_public_url(title_url, self.html_hosts)
         config = self._source_config()
         # Cover CDNs are rarely the chapter image hosts, which is why this list

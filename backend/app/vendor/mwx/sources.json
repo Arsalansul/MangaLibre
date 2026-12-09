@@ -81,18 +81,18 @@
     "name": "MangaPoisk",
     "language": "ru",
     "html_hosts": [
-      "mangapoisk.me"
+      "mangapoisk.net"
     ],
     "image_hosts": [
-      "static2.mangapoisk.me",
-      "static3.mangapoisk.me"
+      "static2.mangapoisk.net",
+      "static3.mangapoisk.net"
     ],
     "cover_hosts": [
-      "static2.mangapoisk.me",
-      "static3.mangapoisk.me"
+      "static2.mangapoisk.net",
+      "static3.mangapoisk.net"
     ],
     "enabled": true,
-    "test_url": "https://mangapoisk.me/manga/the-solo-leveling-ragnarok-abs3boq",
+    "test_url": "https://mangapoisk.net/manga/the-solo-leveling-ragnarok-abs3boq",
     "adult": false
   },
   {
