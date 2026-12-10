@@ -2,7 +2,10 @@ import type { MetadataRoute } from "next";
 import { SITE_URL } from "@/lib/legal";
 
 const SITEMAP_PAGE_SIZE = 45_000;
-const STATIC_PATHS = ["", "/catalog", "/search", "/collections", "/friends", "/terms", "/privacy", "/copyright", "/dmca"] as const;
+// Keep the sitemap focused on pages meant to acquire search traffic. Utility,
+// account, legal and user-generated pages remain reachable through navigation
+// but do not compete with catalogue pages for crawl attention.
+const STATIC_PATHS = ["", "/catalog"] as const;
 type SitemapTitle = { id: number; updated_at: string | null };
 const apiBaseUrl = process.env.API_URL_INTERNAL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 

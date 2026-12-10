@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { Header } from "@/components/header";
 import { CatalogFilters, type CatalogFilterValues } from "@/components/catalog-filters";
 import { CatalogInfinite } from "@/components/catalog-infinite";
@@ -5,12 +6,26 @@ import { CatalogEmpty } from "@/components/catalog-empty";
 import { CatalogCanonicalUrl } from "@/components/catalog-canonical-url";
 import { fetchCatalog, fetchGenres } from "@/lib/api";
 import { UiText } from "@/components/ui-text";
+import { SITE_NAME } from "@/lib/legal";
 
 export const dynamic = "force-dynamic";
 const INITIAL_PAGE_SIZE = 24;
 const LANGUAGES = ["ru", "en", "ja", "ko", "zh"];
 
 type SearchParams = { [key: string]: string | string[] | undefined };
+
+export function generateMetadata({ searchParams }: { searchParams: SearchParams }): Metadata {
+  const hasParameters = Object.values(searchParams).some((value) => (
+    Array.isArray(value) ? value.length > 0 : Boolean(value)
+  ));
+
+  return {
+    title: `Каталог манги, манхвы и маньхуа | ${SITE_NAME}`,
+    description: "Каталог манги, манхвы и маньхуа на русском и других языках: жанры, статусы, рейтинги и доступные главы.",
+    alternates: { canonical: "/catalog" },
+    robots: hasParameters ? { index: false, follow: true } : undefined,
+  };
+}
 
 /**
  * Put every label in the control that stocks it.
