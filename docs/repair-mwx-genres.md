@@ -1,5 +1,61 @@
 # Восстановление жанров MWX
 
+## Автоматический проход (рекомендуется после проверки первой партии)
+
+Требуется уже установленный backend с исправлением `fe7e105` и проверенная
+резервная копия из инструкции ниже. Новый runner запускается отдельным процессом
+на том же образе, с подключённым файлом скрипта: пересборка backend не нужна.
+Сначала отправить новый коммит в origin, затем на сервере:
+
+```bash
+cd /opt/mangalibre/MangaLibre
+git pull --ff-only
+install -d -m 700 /opt/mangalibre/genre-repair-state
+docker compose -f docker-compose.yml -f docker-compose.prod.yml run -d --no-deps \
+  --name mangalibre-genre-repair \
+  -v /opt/mangalibre/MangaLibre/backend/app/scripts/repair_mwx_genres_auto.py:/app/app/scripts/repair_mwx_genres_auto.py:ro \
+  -v /opt/mangalibre/genre-repair-state:/repair-state \
+  backend python -u -m app.scripts.repair_mwx_genres_auto \
+  --source all --state /repair-state/progress.json --batch-size 100 --write
+```
+
+Команда проходит четыре источника последовательно, начиная с нулевого курсора;
+тайтлы с уже сохранёнными жанрами автоматически исключаются. Это позволяет не
+угадывать, какая из ручных партий уже записана. Отдельные ошибки сохраняются в
+`/opt/mangalibre/genre-repair-state/progress.json`, проход продолжается.
+Повторная обработка ошибок после завершения — через старую адресную команду
+с `--title-id`; автоматически повторять их бесконечно runner не будет.
+
+```bash
+docker logs -f --tail 30 mangalibre-genre-repair
+```
+
+Ctrl+C прекращает только просмотр лога. SSH можно закрыть. Контейнер намеренно
+не удаляется автоматически: его результат и лог остаются доступны.
+Итог `complete: true` означает завершение прохода, но не отсутствие ошибок;
+смотреть также поле `errors`. Состояние контейнера:
+
+```bash
+docker inspect --format '{{.State.Status}} exit={{.State.ExitCode}}' mangalibre-genre-repair
+```
+
+При 5 ошибках подряд, 10 ошибках среди последних 20 тайтлов одного источника,
+HTTP 429 или попытке скрытия тайтла runner сохраняет `stopped` и выходит с кодом 2.
+Изменение видимости откатывается до записи. Проверить причину; после её устранения
+возобновить **остановленный** контейнер с сохранённого места:
+
+```bash
+docker start mangalibre-genre-repair
+```
+
+Для ручной остановки: `docker stop -t 60 mangalibre-genre-repair`.
+После прерывания прогресс сохраняется; уже закоммиченная запись при повторе
+будет пропущена даже при прерывании между commit и сохранением курсора.
+Не удалять файл состояния и не запускать второй runner с другим файлом параллельно.
+Блокировка защищает от одновременного запуска с одним и тем же файлом состояния.
+Без `--write` доступен автоматический предпросмотр, но для него нужен отдельный
+файл состояния: менять режим существующего checkpoint запрещено.
+
 Исправление касается MangaPoisk, MangaRawClub, UniComics и WeebCentral.
 YaoiPoisk остаётся включённым; Hentai2Read не включается в восстановление.
 Команды ниже выполняются в shell сервера, не внутри psql (`\q` для выхода).
