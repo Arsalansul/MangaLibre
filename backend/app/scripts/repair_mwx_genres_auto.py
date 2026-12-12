@@ -76,8 +76,11 @@ async def run(args):
                             result["http_status"] = exc.response.status_code
                     event.update(result)
                     failed = result["status"] == "error"
-                    recent.append(failed)
-                    consecutive = consecutive + 1 if failed else 0
+                    # Missing individual pages are recorded for later mapping
+                    # review; they do not establish an outage of the source.
+                    outage = failed and result.get("http_status") not in {404, 410}
+                    recent.append(outage)
+                    consecutive = consecutive + 1 if outage else 0
                     stop = (result["status"] == "visibility_stop"
                             or result.get("http_status") == 429
                             or consecutive >= 5

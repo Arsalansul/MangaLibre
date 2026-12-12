@@ -93,3 +93,23 @@ async def test_rate_limit_stops_without_advancing_cursor(monkeypatch, tmp_path):
     state = json.loads((tmp_path / "state.json").read_text())
     assert state["stopped"]["http_status"] == 429
     assert state["cursors"] == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [404, 410])
+async def test_missing_pages_are_recorded_without_stopping(monkeypatch, tmp_path, status):
+    args = arguments(tmp_path)
+    response = httpx.Response(status, request=httpx.Request("GET", "https://example.test"))
+    error = httpx.HTTPStatusError("missing", request=response.request, response=response)
+
+    async def rows(source, cursor, limit):
+        return [(i, i, "url") for i in range(cursor + 1, min(cursor + limit, 25) + 1)]
+
+    monkeypatch.setattr(job, "fetch_rows", rows)
+    monkeypatch.setattr(job, "process_one", AsyncMock(side_effect=error))
+    monkeypatch.setattr(job.asyncio, "sleep", AsyncMock())
+    assert await job.run(args) == 0
+    state = json.loads((tmp_path / "state.json").read_text())
+    assert state["cursors"][args.source] == 25
+    assert len(state["errors"]) == 25
+    assert "stopped" not in state
