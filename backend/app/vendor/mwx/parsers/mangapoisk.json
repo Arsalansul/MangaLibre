@@ -167,7 +167,7 @@
       "start": ">Жанр:<",
       "end": "\">Год:</b>",
       "token1": "\">",
-      "token2": "</"
+      "token2": "</a>"
     },
     "is_mature": {
       "values": [

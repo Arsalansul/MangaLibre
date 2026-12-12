@@ -182,9 +182,12 @@
       "token2": "\""
     },
     "add_tag": {
-      "after": "href=\"/browse-comics/?genre",
-      "token1": "\">",
-      "token2": "</"
+      "token1": "href=\"/browse-comics/?genre",
+      "token2": "</a>",
+      "replace": [
+        {"match": "^[^>]*>", "text": ""},
+        {"match": "<[^>]*>", "text": ""}
+      ]
     },
     "chapters_from_page": {
       "before": "All Chapters</",

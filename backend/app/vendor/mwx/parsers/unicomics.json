@@ -105,13 +105,12 @@
       "token2": "\""
     },
     "add_tag": {
-      "after": "<a href=\"search/1030-1/",
-      "token1": ">",
-      "token2": "</",
-      "replace": {
-        "match": "<.*?>",
-        "text": ""
-      }
+      "token1": "href=\"search/1030-1/",
+      "token2": "</a>",
+      "replace": [
+        {"match": "^[^>]*>", "text": ""},
+        {"match": "<[^>]*>", "text": ""}
+      ]
     },
     "chapters_from_page": {
       "before": "class=\"btn-read-first\"",

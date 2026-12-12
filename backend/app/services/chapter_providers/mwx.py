@@ -912,6 +912,13 @@ class MwxEngine(Engine):
                 html.unescape(name).strip() for name in re.findall(
                     r'<a href="https://mangabuff\.ru/genres/[^"]+" class="tags__item">([^<]+)</a>',
                     getattr(self, "title_html", ""))))
+        if self.parser in {"mangapoisk", "unicomics", "mangarawclub", "weebcentral"}:
+            # These recipes extract genre/category links into tags. The neutral
+            # snapshot consumes genres, so carry those labels across this boundary.
+            # Keep tags intact and let metadata_snapshot validate/bound the list.
+            result["genres"] = [
+                *result.get("genres", []), *result.get("tags", []),
+            ]
         return result
 
     def chapter(self, url):
