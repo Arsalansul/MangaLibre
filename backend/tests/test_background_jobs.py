@@ -76,6 +76,7 @@ def _interval(now=None):
 def test_every_recurring_pass_is_registered():
     jobs = _registered()
     assert set(jobs) == {
+        "source_redirect_reports",
         "mwx_catalog_sync",
         "mwx_catalog_metadata_sync",
         "source_feed_sync",
@@ -402,11 +403,10 @@ def test_the_heartbeat_watches_exactly_the_passes_that_leave_a_row():
     `heartbeat.WATCHED_PASSES` is a constant, so nothing but this keeps it in
     step with the scheduler: an eighth pass added without an expectation
     would be watched by nothing, and a renamed job would be watched for ever
-    under a name that never reports again. Three jobs are excluded and each
-    for its own reason -- the memory canary writes no row, and the heartbeat
-    and the digest are not passes.
+    under a name that never reports again. The redirect queue and the memory
+    canary write no heartbeat row, and the heartbeat and digest are not passes.
     """
-    writes_no_row = {"process_memory_check", "heartbeat", "daily_digest"}
+    writes_no_row = {"process_memory_check", "source_redirect_reports", "heartbeat", "daily_digest"}
     assert set(_interval()) - writes_no_row == set(heartbeat.WATCHED_PASSES)
 
 

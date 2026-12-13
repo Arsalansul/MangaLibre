@@ -17,7 +17,7 @@ import httpx
 import pillow_avif  # noqa: F401
 from PIL import Image
 
-from app.services.source_failures import SourceDeadlineExceeded
+from app.services.source_failures import BlockedSourceRedirect, SourceDeadlineExceeded
 
 IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"}
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
@@ -84,6 +84,21 @@ def normalize_public_url(url: str, hosts: frozenset[str] | HostAllowList | None)
         raise ValueError(f"Source host is not enabled: {host}")
     # Legacy configurations contain HTTP URLs. Transport always uses TLS.
     return urlunsplit(("https", host, parts.path or "/", parts.query, ""))
+
+
+def redirect_target(url: str, response: httpx.Response,
+                    hosts: frozenset[str] | HostAllowList | None) -> str:
+    target = urljoin(url, response.headers["location"])
+    # Validate the URL before reporting an unlisted hostname. Temporary
+    # redirects often lead to sign-in pages and aren't evidence of a move.
+    if hosts is not None and response.status_code in (301, 308):
+        host = urlsplit(normalize_public_url(target, None)).hostname
+        if host not in hosts and host and len(host) <= 253 and re.fullmatch(
+            r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?",
+            host,
+        ):
+            raise BlockedSourceRedirect(urlsplit(url).hostname, host, response.status_code)
+    return target
 
 
 def _reject_private_addresses(addresses) -> None:
@@ -180,7 +195,7 @@ def fetch_public(client: httpx.Client, url: str, *, hosts: frozenset[str] | Host
             visited.add(urlsplit(url).hostname)
         with client.stream("GET", url, headers=headers, timeout=timeout) as response:
             if response.is_redirect:
-                url = urljoin(url, response.headers["location"])
+                url = redirect_target(url, response, hosts)
                 continue
             media_type = _accepted_media_type(response, image=image, limit=limit)
             # Streamed rather than read whole: Content-Length is only the fast
@@ -215,7 +230,7 @@ async def fetch_public_async(client: httpx.AsyncClient, url: str, *,
         # permanent -- capacity would decay one redirect at a time.
         async with client.stream("GET", url, headers=headers) as response:
             if response.is_redirect:
-                url = urljoin(url, response.headers["location"])
+                url = redirect_target(url, response, hosts)
                 continue
             media_type = _accepted_media_type(response, image=image, limit=limit)
             data = bytearray()

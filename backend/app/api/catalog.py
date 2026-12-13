@@ -38,6 +38,8 @@ from app.services.storage import StorageBackend, absolute_media_url, get_storage
 from app.core.config import get_settings
 from app.services.page_cache import page_list_cache
 from app.services.redis_lock import redis_lock_manager
+from app.services.source_failures import blocked_source_redirect
+from app.services.source_redirect_reports import record_blocked_redirect
 from app.services.sync_service import SyncService
 
 router = APIRouter()
@@ -676,7 +678,7 @@ async def get_source_release_pages(release_id: int):
     """
     async with async_session() as db:
         row = (await db.execute(
-            select(SourceRelease.source_key, SourceRelease.source_chapter_id)
+            select(SourceRelease.source_key, SourceRelease.source_chapter_id, LogicalChapter.title_id)
             .join(LogicalChapter, LogicalChapter.id == SourceRelease.logical_chapter_id)
             .join(Title, Title.id == LogicalChapter.title_id)
             .where(
@@ -687,7 +689,7 @@ async def get_source_release_pages(release_id: int):
         )).first()
     if row is None:
         raise HTTPException(status_code=404, detail="Глава не найдена")
-    source_key, source_chapter_id = row
+    source_key, source_chapter_id, title_id = row
 
     try:
         provider = chapter_provider_registry.get(source_key)
@@ -708,8 +710,11 @@ async def get_source_release_pages(release_id: int):
             timeout=12,
         )
     except (httpx.HTTPError, ValueError, OSError, asyncio.TimeoutError) as exc:
-        logger.warning("Chapter page provider failed for release_id=%s source=%s",
-                       release_id, source_key, exc_info=True)
+        if blocked_source_redirect(exc) is not None:
+            await record_blocked_redirect(source_key, f"/read/{title_id}/-{release_id}", exc)
+        else:
+            logger.warning("Chapter page provider failed for release_id=%s source=%s",
+                           release_id, source_key, exc_info=True)
         raise HTTPException(status_code=502, detail="Источник страниц временно недоступен") from exc
     pages = list(chapter_pages.pages)
     return {"pages": pages, "total": len(pages), "chapter_id": str(release_id)}

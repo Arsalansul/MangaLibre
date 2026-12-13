@@ -24,6 +24,7 @@ from app.services.page_cache import page_list_cache
 from app.services.personal_recommendations import personal_recommendation_service
 from app.services.rate_limit import rate_limiter
 from app.services import canaries, external_identity, github_issues, heartbeat, telegram
+from app.services.source_redirect_reports import DELIVERY_INTERVAL_MINUTES, drain_source_redirect_reports
 from app.services.transactional_email import close_email_sender
 from app.services.redis_lock import redis_lock_manager
 from app.services.mwx_catalog import discover_mwx_catalog, enrich_mwx_metadata
@@ -812,6 +813,13 @@ def register_background_jobs(scheduler, *, now=None) -> None:
     is the only part of this that is a decision rather than a number.
     """
     now = now or datetime.now(timezone.utc)
+    scheduler.add_job(
+        drain_source_redirect_reports,
+        "interval",
+        minutes=DELIVERY_INTERVAL_MINUTES,
+        id="source_redirect_reports",
+        next_run_time=now + timedelta(seconds=90),
+    )
     scheduler.add_job(
         sync_mwx_catalog_job,
         "interval",

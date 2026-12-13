@@ -37,7 +37,10 @@ from app.models.models import SourceTitleMapping
 from app.services.chapter_listing import registered_provider
 from app.services.github_issues import report_parser_failure
 from app.services.redis_lock import redis_lock_manager
-from app.services.source_failures import SourceFailure, classify
+from app.services.source_failures import (
+    BlockedSourceRedirect, SourceFailure, blocked_source_redirect, classify,
+)
+from app.services.source_redirect_reports import record_blocked_redirect
 from app.services.source_sweep import NEVER_SWEPT
 from app.services.sync_service import SyncService
 from app.services.telegram import build_message, send_bug_report
@@ -236,8 +239,11 @@ async def _refresh_one(
                     SyncService(db).sync_title_chapters(title_id, source_key),
                     timeout=SOURCE_REFRESH_TIMEOUT_SECONDS,
                 )
-            except ParserError as exc:
+            except (ParserError, BlockedSourceRedirect) as exc:
                 await db.rollback()
+                if blocked_source_redirect(exc) is not None:
+                    await record_blocked_redirect(source_key, f"/title/{title_id}?tab=chapters", exc)
+                    return
                 # The MWX engine wraps HTTP/network failures in ParserError.
                 # Those are transient; malformed or ambiguous source data is not.
                 # Deliberately not `classify`, which reads the wrapped status:

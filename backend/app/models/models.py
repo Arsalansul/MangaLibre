@@ -6,6 +6,21 @@ class Base(DeclarativeBase):
     pass
 
 
+class SourceRedirectReport(Base):
+    __tablename__ = "source_redirect_reports"
+
+    source_key = Column(String(96), primary_key=True)
+    from_host = Column(String(253), primary_key=True)
+    to_host = Column(String(253), primary_key=True)
+    status = Column(Integer, nullable=False)
+    example_path = Column(String(120), nullable=False)
+    occurrences = Column(Integer, nullable=False)
+    last_seen_at = Column(DateTime(timezone=True), nullable=False)
+    next_attempt_at = Column(DateTime(timezone=True), nullable=False)
+    post_started = Column(Boolean, nullable=False)
+    issue_number = Column(Integer, nullable=True)
+
+
 # A title a team brought in themselves still needs a value in the column every
 # join, unique index and sync path is built on, so it gets a synthetic one.
 # The prefix is what tells the MangaDex-facing code -- relation imports,

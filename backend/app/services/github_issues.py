@@ -5,6 +5,7 @@ import asyncio
 import base64
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -111,6 +112,65 @@ async def _ensure_label(client: httpx.AsyncClient, repository: str,
     # issue without its queue label is effectively invisible to automation.
     if response.status_code not in (201, 422):
         response.raise_for_status()
+
+
+async def deliver_source_redirect(
+    *, source_key: str, from_host: str, to_host: str, status: int, example_path: str,
+    post_started: bool, mark_post_started: Callable[[bool], Awaitable[None]],
+) -> int | None:
+    """Reconcile against open and closed issues before any POST."""
+    repository = get_settings().GITHUB_ISSUES_REPOSITORY.strip()
+    client = await _get_client()
+    headers = {"Authorization": f"Bearer {await _installation_token()}"}
+    path = f"/repos/{repository}/issues"
+    marker = f"<!-- parser-redirect:{source_key}:{from_host}:{to_host} -->"
+    params = {"state": "all", "labels": f"source:{source_key}", "per_page": 100}
+    page = 1
+    while True:
+        response = await client.get(path, params={**params, "page": page}, headers=headers)
+        response.raise_for_status()
+        issues = response.json()
+        for issue in issues:
+            if "pull_request" not in issue and marker in (issue.get("body") or ""):
+                return int(issue["number"])
+        if "next" not in response.links:
+            break
+        page += 1
+    if post_started:
+        # A previous POST may have succeeded even if the answer never reached
+        # us. Reconcile on later passes without risking a duplicate POST.
+        return None
+
+    await _ensure_label(
+        client, repository, headers, name="parser-error", color="d73a4a",
+        description="Terminal parser failure reported by production",
+    )
+    await _ensure_label(
+        client, repository, headers, name=f"source:{source_key}", color="5319e7",
+        description=f"Parser source {source_key}",
+    )
+    await mark_post_started(True)
+    try:
+        response = await client.post(path, headers=headers, json={
+            "title": f"[Parser] {source_key} · {from_host} → {to_host}",
+            "body": (
+                f"{marker}\n"
+                f"Источник вернул HTTP {status}: `{from_host}` → `{to_host}`.\n"
+                "Новый домен отсутствует в списке разрешённых.\n\n"
+                f"Пример в MangaLibre: `{example_path}`."
+            ),
+            "labels": ["parser-error", f"source:{source_key}"],
+        })
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+        # These failures occur before the POST can be sent.
+        await mark_post_started(False)
+        raise
+    if 400 <= response.status_code < 500 and response.status_code != 408:
+        # Explicit rejection. A timeout or server-side failure can occur
+        # after an issue was written, so leave those in reconciliation mode.
+        await mark_post_started(False)
+    response.raise_for_status()
+    return int(response.json()["number"])
 
 
 async def report_parser_failure(*, title_id: int, source_key: str,

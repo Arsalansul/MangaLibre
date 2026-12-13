@@ -28,8 +28,9 @@ from app.core.config import get_settings
 from app.models.models import SourceTitleMapping, Title
 from app.services.content_moderation import public_title_clause
 from app.services.source_failures import (
-    SourceFailure, blames_the_source, classify,
+    SourceFailure, blames_the_source, blocked_source_redirect, classify,
 )
+from app.services.source_redirect_reports import record_blocked_redirect
 from app.services.chapter_providers import chapter_provider_registry
 
 logger = logging.getLogger(__name__)
@@ -228,6 +229,8 @@ async def sweep_sources(db, *, budget_per_source: int, budget_overrides=None,
                     # -- which no longer exists to be held against.
                     continue
                 report["failed"] += 1
+                if blocked_source_redirect(exc) is not None:
+                    await record_blocked_redirect(source_key, f"/title/{title_id}?tab=chapters", exc)
                 logger.warning(
                     "Sweep refresh failed for title_id=%s source=%s verdict=%s",
                     title_id, source_key, verdict and verdict.value,

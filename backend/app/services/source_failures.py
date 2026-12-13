@@ -86,6 +86,24 @@ class UnexpectedSourcePageError(RuntimeError):
     """
 
 
+class BlockedSourceRedirect(ValueError):
+    """An allowed source sent a permanent redirect to an unlisted hostname."""
+
+    def __init__(self, from_host: str, to_host: str, status: int):
+        self.from_host = from_host
+        self.to_host = to_host
+        self.status = status
+        super().__init__(f"Blocked source redirect HTTP {status}: {from_host} → {to_host}")
+
+
+def blocked_source_redirect(exc: BaseException) -> BlockedSourceRedirect | None:
+    if isinstance(exc, BlockedSourceRedirect):
+        return exc
+    if isinstance(exc, ParserError) and isinstance(exc.__cause__, BlockedSourceRedirect):
+        return exc.__cause__
+    return None
+
+
 # Answered, but not with the page: the row is wrong, not the site.
 MISSING_STATUSES = frozenset({404, 410})
 # "Not now" rather than "not ever". Retrying is the documented response to all
@@ -115,7 +133,7 @@ def classify(exc: BaseException) -> SourceFailure | None:
     """
     if isinstance(
         exc,
-        (SourceLoginRefused, SourceDeadlineExceeded, UnexpectedSourcePageError),
+        (SourceLoginRefused, SourceDeadlineExceeded, UnexpectedSourcePageError, BlockedSourceRedirect),
     ):
         # Nothing about the drawn mapping: the site never got as far as being
         # asked for it, or we stopped asking. Reported as UNAVAILABLE rather
