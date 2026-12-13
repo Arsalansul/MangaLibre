@@ -117,7 +117,8 @@
     "name": "MangaTown",
     "language": "en",
     "html_hosts": [
-      "www.mangatown.com"
+      "www.mangatown.com",
+      "sso.mangatown.com"
     ],
     "image_hosts": [
       "zjcdn.mangahere.org"
