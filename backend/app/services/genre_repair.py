@@ -3,7 +3,7 @@ from sqlalchemy import exists, select
 from sqlalchemy.orm import selectinload
 
 from app.models.models import SourceTitleMapping, Title, TitleGenre
-from app.services.content_moderation import apply_automatic_moderation, is_title_public, public_title_clause
+from app.services.content_moderation import QUARANTINED, apply_automatic_moderation, is_title_public, public_title_clause
 from app.services.genres import resolve_genre_id
 from app.services.mwx_metadata import enforce_source_age_rating
 
@@ -54,5 +54,10 @@ async def restore(db, mapping_id, source, source_title_id, snapshot):
     mapping.metadata_snapshot = {**(mapping.metadata_snapshot or {}), "genres": snapshot["genres"]}
     enforce_source_age_rating(title, snapshot)
     apply_automatic_moderation(title, genre_names=snapshot["genres"], source_snapshots=[snapshot])
+    public_after = is_title_public(title)
+    if not public_after and title.moderation_status != QUARANTINED:
+        title.moderation_status = QUARANTINED
+        title.moderation_reason = "restricted_content_rating"
     await db.flush()
-    return {"status": "restored", "added": len(ids), "public_after": is_title_public(title)}
+    return {"status": "restored", "added": len(ids), "public_after": public_after,
+            "moderation_status": title.moderation_status}

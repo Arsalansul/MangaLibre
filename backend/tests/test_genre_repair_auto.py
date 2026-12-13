@@ -62,7 +62,7 @@ async def test_errors_stop_and_resume_retries_trigger(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_visibility_change_rolls_back_before_commit(monkeypatch):
+async def test_visibility_change_commits_with_genres(monkeypatch):
     db = SimpleNamespace(rollback=AsyncMock(), commit=AsyncMock())
 
     class Session:
@@ -77,9 +77,9 @@ async def test_visibility_change_rolls_back_before_commit(monkeypatch):
     monkeypatch.setattr(job.chapter_provider_registry, "get", lambda source: provider)
     monkeypatch.setattr(job, "restore", AsyncMock(return_value={"public_after": False, "added": 3}))
     result = await job.process_one(job.SOURCES[0], (1, 2, "url"), True)
-    assert result["status"] == "visibility_stop"
-    db.rollback.assert_awaited_once()
-    db.commit.assert_not_awaited()
+    assert result["public_after"] is False
+    db.rollback.assert_not_awaited()
+    db.commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio

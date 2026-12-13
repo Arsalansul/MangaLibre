@@ -29,9 +29,6 @@ async def process_one(source, row, write):
     snapshot = (await chapter_provider_registry.get(source).catalog_metadata(url)).snapshot
     async with async_session() as db:
         result = await restore(db, mid, source, url, snapshot)
-        if result.get("public_after") is False:
-            await db.rollback()
-            return {"status": "visibility_stop", "added": 0}
         if write:
             await db.commit()
         else:
@@ -81,11 +78,10 @@ async def run(args):
                     outage = failed and result.get("http_status") not in {404, 410}
                     recent.append(outage)
                     consecutive = consecutive + 1 if outage else 0
-                    stop = (result["status"] == "visibility_stop"
-                            or result.get("http_status") == 429
+                    stop = (result.get("http_status") == 429
                             or consecutive >= 5
                             or (len(recent) == 20 and sum(recent) >= 10))
-                    if failed or result["status"] == "visibility_stop":
+                    if failed:
                         state["errors"].append(event)
                     if stop:
                         # Do not advance past the triggering title: resume retries it.

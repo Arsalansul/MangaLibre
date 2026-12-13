@@ -33,6 +33,7 @@ async def test_repair_preview_commit_repeat_and_identity_guard(rating):
             result = await restore(db, mid, "mwx-weebcentral", "https://example.test/a", snapshot)
             assert result["added"] == 1
             assert result["public_after"] is (rating == "safe")
+            assert result["moderation_status"] == ("public" if rating == "safe" else "quarantined")
             await db.rollback()
         async with sessions() as db:
             assert await db.scalar(select(func.count()).select_from(TitleGenre)) == 0
