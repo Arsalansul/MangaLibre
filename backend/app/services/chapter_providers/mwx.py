@@ -63,9 +63,12 @@ DUPLICATE_CHAPTER_SOURCES = frozenset({"mangapoisk", "weebcentral"})
 UNNUMBERED_EXTRA_SOURCES = frozenset({"mangapoisk", "yaoipoisk"})
 
 MANGAPOISK_HOST_REPLACEMENTS = {
-    "mangapoisk.me": "mangapoisk.net",
-    "static2.mangapoisk.me": "static2.mangapoisk.net",
-    "static3.mangapoisk.me": "static3.mangapoisk.net",
+    "mangapoisk.me": "mangapoisk.dev",
+    "mangapoisk.net": "mangapoisk.dev",
+    "static2.mangapoisk.me": "static2.mangapoisk.dev",
+    "static2.mangapoisk.net": "static2.mangapoisk.dev",
+    "static3.mangapoisk.me": "static3.mangapoisk.dev",
+    "static3.mangapoisk.net": "static3.mangapoisk.dev",
 }
 
 
@@ -73,9 +76,8 @@ def canonical_mwx_url(parser: str, url: str) -> str:
     """Move legacy provider URLs to the host the adapter currently serves.
 
     Source identifiers are persisted, so a provider domain change cannot be
-    deployed atomically with every database row.  Keeping the rewrite at the
-    provider boundary makes old mappings and releases usable before and after
-    the reviewed production repair is applied.
+    deployed atomically with every database row. Rewrite URLs at the provider
+    boundary so that old mappings and releases remain usable.
     """
     if parser != "mangapoisk" or not isinstance(url, str):
         return url
@@ -91,6 +93,16 @@ def canonical_mwx_url(parser: str, url: str) -> str:
     if parts.port is not None:
         netloc = f"{netloc}:{parts.port}"
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
+def mwx_url_identity(parser: str, url: str) -> str:
+    # MangaPoisk mappings and releases are keyed by URL. Keep the persisted
+    # .net identity while the transport uses the current domain.
+    if parser == "mangapoisk":
+        parts = urlsplit(url)
+        if parts.netloc == "mangapoisk.dev":
+            return parts._replace(netloc="mangapoisk.net").geturl()
+    return url
 
 
 def plain(value: str) -> str:
@@ -925,11 +937,11 @@ class MwxEngine(Engine):
         if self.parser == "mangapoisk":
             text, _ = self.fetch(url, self.source.data["chapter_complete"])
             decoded = html.unescape(text)
-            pages = list(dict.fromkeys(re.findall(
-                r'"link":"(https://static(?:2|3)\.mangapoisk\.(?:net|me)/pages/[^"\\]+)"',
-                decoded,
-            )))
-            pages = [canonical_mwx_url(self.parser, page) for page in pages]
+            page_url = r'(https://static[23]\.mangapoisk\.(?:dev|net|me)/pages/[^"\\]+)'
+            links = re.findall(r'"link":"' + page_url + '"', decoded)
+            if not links:
+                links = re.findall(r'\ssrc="' + page_url + '"', decoded)
+            pages = list(dict.fromkeys(canonical_mwx_url(self.parser, link) for link in links))
             if not 1 <= len(pages) <= 500:
                 raise ParserError("MangaPoisk chapter has no valid embedded page list")
             return pages
@@ -1039,7 +1051,10 @@ class MwxChapterProvider:
         engine = self._engine(budget=MWX_WALK_BUDGET_SECONDS)
         try:
             url = canonical_mwx_url(self.parser, url)
-            return getattr(engine, operation)(normalize_public_url(url, self.html_hosts), **kwargs)
+            result = getattr(engine, operation)(normalize_public_url(url, self.html_hosts), **kwargs)
+            if operation == "manga" and self.parser == "mangapoisk":
+                result["link"] = mwx_url_identity(self.parser, result["link"])
+            return result
         finally:
             engine.close()
 
@@ -1073,6 +1088,7 @@ class MwxChapterProvider:
                 section = section[0]
             if not isinstance(section, dict):
                 return None
+            url = canonical_mwx_url(self.parser, url)
             page, _ = engine.fetch(normalize_public_url(url, self.html_hosts), section)
             return aggregate_rating_from_html(page)
         finally:
@@ -1087,7 +1103,11 @@ class MwxChapterProvider:
     def _catalog(self, max_pages, start_page):
         engine = self._engine(budget=MWX_WALK_BUDGET_SECONDS)
         try:
-            return engine.catalog(max_pages=max_pages, start_page=start_page)
+            rows = engine.catalog(max_pages=max_pages, start_page=start_page)
+            if self.parser == "mangapoisk":
+                for row in rows:
+                    row["link"] = mwx_url_identity(self.parser, row["link"])
+            return rows
         finally:
             engine.close()
 
@@ -1114,7 +1134,8 @@ class MwxChapterProvider:
         # Bounded by api/search.py at 12s; see get_catalog.
         rows = await run_blocking(self._search, query, slot=self.limits.html_slots)
         return tuple(SourceTitleCandidate(
-            source_id=item["link"], title=plain(item["title"]), cover_url=item.get("cover") or None,
+            source_id=mwx_url_identity(self.parser, item["link"]),
+            title=plain(item["title"]), cover_url=item.get("cover") or None,
         ) for item in rows)
 
     def _search(self, query):
@@ -1208,7 +1229,7 @@ class MwxChapterProvider:
             # healthy title into a permanent parser failure.
             if is_placeholder_chapter(item, self.parser):
                 continue
-            url = normalize_public_url(item["link"], self.html_hosts)
+            url = mwx_url_identity(self.parser, normalize_public_url(item["link"], self.html_hosts))
             number = unicomics_trailing_numbers.get(item.get("link", ""))
             volume = None
             try:

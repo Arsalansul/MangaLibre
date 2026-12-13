@@ -393,22 +393,44 @@ def test_mangahere_reads_every_chapter_list_block():
 
 
 def test_mangapoisk_reads_embedded_page_json(monkeypatch):
-    engine = MwxEngine("mangapoisk", hosts=frozenset({"mangapoisk.net"}))
+    engine = MwxEngine("mangapoisk", hosts=frozenset({"mangapoisk.dev"}))
     fixture = (
         "&quot;pages&quot;:["
-        "{&quot;link&quot;:&quot;https://static2.mangapoisk.net/pages/1/2/first.jpg&quot;},"
-        "{&quot;link&quot;:&quot;https://static3.mangapoisk.net/pages/1/2/second.jpg?quality=80&amp;v=1&quot;}"
+        "{&quot;link&quot;:&quot;https://static2.mangapoisk.dev/pages/1/2/first.jpg&quot;},"
+        "{&quot;link&quot;:&quot;https://static3.mangapoisk.dev/pages/1/2/second.jpg?quality=80&amp;v=1&quot;}"
         "]"
     )
     monkeypatch.setattr(engine, "fetch", lambda url, section=None: (fixture, url))
     try:
-        pages = engine.chapter("https://mangapoisk.net/manga/test/chapter/1-1")
+        pages = engine.chapter("https://mangapoisk.dev/manga/test/chapter/1-1")
     finally:
         engine.close()
     assert pages == [
-        "https://static2.mangapoisk.net/pages/1/2/first.jpg",
-        "https://static3.mangapoisk.net/pages/1/2/second.jpg?quality=80&v=1",
+        "https://static2.mangapoisk.dev/pages/1/2/first.jpg",
+        "https://static3.mangapoisk.dev/pages/1/2/second.jpg?quality=80&v=1",
     ]
+
+
+@pytest.mark.asyncio
+async def test_mangapoisk_reads_new_chapter_from_persisted_release(monkeypatch):
+    provider = chapter_provider_registry.get("mwx-mangapoisk")
+    path = "/manga/remarried-empress-abs3wIE/chapter/1-21"
+    saved_url = f"https://mangapoisk.net{path}"
+    current_url = f"https://mangapoisk.dev{path}"
+    page_url = "https://static2.mangapoisk.dev/pages/1/21/first.jpg"
+
+    def fetch(self, url, section=None):
+        assert url == current_url
+        return f'<img src="{page_url}">', url
+
+    monkeypatch.setattr(MwxEngine, "fetch", fetch)
+    pages = await provider.get_pages(saved_url)
+    assert len(pages.pages) == 1
+    assert "/api/mwx/images/" in pages.pages[0]
+    releases = provider.chapters_from_metadata({
+        "chapters": [{"link": current_url, "title": "Том 1 Глава 21"}],
+    })
+    assert [release.source_id for release in releases] == [saved_url]
 
 
 def test_mangapoisk_manifest_uses_current_hosts():
@@ -416,9 +438,9 @@ def test_mangapoisk_manifest_uses_current_hosts():
                 if spec["parser"] == "mangapoisk")
     hosts = HostAllowList.from_spec(spec["image_hosts"])
 
-    assert spec["html_hosts"] == ["mangapoisk.net"]
-    assert normalize_public_url("https://static2.mangapoisk.net/pages/old.jpg", hosts)
-    assert normalize_public_url("https://static3.mangapoisk.net/pages/current.jpg", hosts)
+    assert spec["html_hosts"] == ["mangapoisk.dev"]
+    assert normalize_public_url("https://static2.mangapoisk.dev/pages/old.jpg", hosts)
+    assert normalize_public_url("https://static3.mangapoisk.dev/pages/current.jpg", hosts)
     with pytest.raises(ValueError):
         normalize_public_url("https://static3.mangapoisk.me/pages/legacy.jpg", hosts)
 
@@ -428,28 +450,28 @@ def test_mangapoisk_reads_identity_and_cover_from_embedded_state():
     section = source.data["manga_complete"]
     fixture = (
         "&quot;url&quot;:&quot;/manga/remarried-empress-abs3wIE&quot;,"
-        "&quot;link_mini&quot;:&quot;https://static3.mangapoisk.net/"
+        "&quot;link_mini&quot;:&quot;https://static3.mangapoisk.dev/"
         "posters/5123/cover_mini.jpg&quot;"
     )
 
     assert get_string(fixture, section["uniq"]) == "remarried-empress-abs3wIE"
     assert get_string(fixture, section["cover"]) == (
-        "https://static2.mangapoisk.net/posters/5123/cover_mini.jpg"
+        "https://static2.mangapoisk.dev/posters/5123/cover_mini.jpg"
     )
 
 
 @pytest.mark.parametrize(("legacy", "canonical"), [
     (
         "https://mangapoisk.me/manga/work/chapter/1-2?quality=80",
-        "https://mangapoisk.net/manga/work/chapter/1-2?quality=80",
+        "https://mangapoisk.dev/manga/work/chapter/1-2?quality=80",
     ),
     (
         "https://static2.mangapoisk.me/pages/1/2/page.jpg",
-        "https://static2.mangapoisk.net/pages/1/2/page.jpg",
+        "https://static2.mangapoisk.dev/pages/1/2/page.jpg",
     ),
     (
         "https://static3.mangapoisk.me/posters/1/cover.jpg",
-        "https://static3.mangapoisk.net/posters/1/cover.jpg",
+        "https://static3.mangapoisk.dev/posters/1/cover.jpg",
     ),
 ])
 def test_mangapoisk_legacy_urls_are_canonicalized(legacy, canonical):
@@ -461,7 +483,8 @@ def test_mangapoisk_canonicalization_does_not_sanitize_credentials():
     assert canonical_mwx_url("mangapoisk", url) == url
 
 
-def test_mangapoisk_run_rewrites_a_persisted_legacy_identity(monkeypatch):
+@pytest.mark.parametrize("old_domain", ["mangapoisk.me", "mangapoisk.net"])
+def test_mangapoisk_run_rewrites_a_persisted_legacy_identity(monkeypatch, old_domain):
     spec = next(spec for spec in json.loads(MANIFEST.read_text("utf-8"))
                 if spec["parser"] == "mangapoisk")
     provider = MwxChapterProvider(spec)
@@ -478,10 +501,10 @@ def test_mangapoisk_run_rewrites_a_persisted_legacy_identity(monkeypatch):
     monkeypatch.setattr(provider, "_engine", lambda **kwargs: EngineStub())
 
     assert provider._run(
-        "manga", "https://mangapoisk.me/manga/persisted", include_chapters=False,
+        "manga", f"https://{old_domain}/manga/persisted", include_chapters=False,
     ) == {"link": "https://mangapoisk.net/manga/persisted"}
     assert calls == [
-        ("https://mangapoisk.net/manga/persisted", {"include_chapters": False}),
+        ("https://mangapoisk.dev/manga/persisted", {"include_chapters": False}),
         "closed",
     ]
 
@@ -1612,8 +1635,8 @@ async def test_proxy_retries_transient_source_failure(monkeypatch):
 
 
 POISK_SPEC = {"parser": "mangapoisk", "name": "MangaPoisk", "language": "ru",
-              "html_hosts": ["mangapoisk.net"], "image_hosts": ["static2.mangapoisk.net"],
-              "cover_hosts": ["static2.mangapoisk.net"], "enabled": True}
+              "html_hosts": ["mangapoisk.dev"], "image_hosts": ["static2.mangapoisk.dev"],
+              "cover_hosts": ["static2.mangapoisk.dev"], "enabled": True}
 
 
 def proxy_app():
