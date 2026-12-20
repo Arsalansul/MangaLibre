@@ -1372,8 +1372,11 @@ class MwxChapterProvider:
         return await fetch_public_async(self.image_client.get(), url, hosts=self.image_hosts,
                                         headers=headers, image=True)
 
+    def normalize_cover_url(self, url):
+        return normalize_public_url(canonical_mwx_url(self.parser, url), self.cover_hosts)
+
     async def fetch_cover(self, url, title_url):
-        url = canonical_mwx_url(self.parser, url)
+        url = self.normalize_cover_url(url)
         title_url = canonical_mwx_url(self.parser, title_url)
         normalize_public_url(title_url, self.html_hosts)
         config = self._source_config()

@@ -14,7 +14,7 @@ from app.models.models import SourceTitleMapping, Title
 from app.services.content_moderation import public_title_clause
 from app.services.chapter_providers import chapter_provider_registry, is_mwx_provider
 from app.services.image_proxy import ImagePolicy, image_budget, image_response
-from app.services.mwx_transport import MAX_IMAGE_BYTES, normalize_public_url
+from app.services.mwx_transport import MAX_IMAGE_BYTES
 
 router = APIRouter()
 # Process-wide ceiling on third-party image traffic. The fetch itself is async
@@ -161,8 +161,7 @@ async def mwx_cover_response(
         provider = chapter_provider_registry.get(mapping.source_key)
         if not is_mwx_provider(provider):
             raise ValueError("Not an enabled MWX provider")
-        cover_url = normalize_public_url(mapping.metadata_snapshot["cover_image"],
-                                         provider.cover_hosts)
+        cover_url = provider.normalize_cover_url(mapping.metadata_snapshot["cover_image"])
     except (ValueError, KeyError, LookupError) as exc:
         # A host this source is not known to serve covers from is a verdict, not
         # an outage, and 502 is not cacheable: the catalogue would ask the

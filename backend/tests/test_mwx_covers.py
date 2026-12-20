@@ -27,7 +27,7 @@ from app.api import mwx as api
 from app.core.config import Settings
 from app.models.models import Base, SourceTitleMapping, Title
 from app.services.chapter_providers.base import SourceLimits
-from app.services.chapter_providers.mwx import MwxChapterProvider
+from app.services.chapter_providers.mwx import MwxChapterProvider, build_mwx_providers
 
 SPEC = {"parser": "yagami", "name": "Yagami", "language": "ru", "html_hosts": ["read.yagami.me"],
         "image_hosts": ["read.yagami.me"], "cover_hosts": ["read.yagami.me"], "enabled": True}
@@ -148,6 +148,35 @@ async def test_cover_route_is_404_when_no_source_has_one(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("host", ["static2.mangapoisk.me", "static3.mangapoisk.net", "static2.mangapoisk.dev"])
+async def test_mangapoisk_cover_route_normalizes_saved_host_before_validation(monkeypatch, host):
+    engine, factory = await _factory()
+    provider = next(p for p in build_mwx_providers() if p.parser == "mangapoisk")
+    monkeypatch.setattr(api, "async_session", factory)
+    monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(8))
+    monkeypatch.setattr(api.chapter_provider_registry, "get", lambda key: provider)
+    expected = f"https://{host.split('.')[0]}.mangapoisk.dev/posters/123/cover.jpg"
+    asked = []
+
+    async def fetch_cover(url, title_url):
+        asked.append(url)
+        return png(), url, "image/png"
+
+    monkeypatch.setattr(provider, "fetch_cover", fetch_cover)
+    try:
+        async with factory() as db:
+            title = await _title(db, snapshots=[
+                ("mwx-mangapoisk", {"cover_image": f"https://{host}/posters/123/cover.jpg"}),
+            ])
+            title_id = title.id
+        response = await api.mwx_cover(title_id)
+        assert response.body == png()
+        assert asked == [expected]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_a_cover_from_an_unlisted_host_is_a_cacheable_404(monkeypatch):
     """A host this source does not serve covers from is a verdict, not an outage.
 
@@ -230,9 +259,9 @@ async def test_a_disabled_source_does_not_hide_a_working_siblings_cover(monkeypa
     """
     engine, factory = await _factory()
     sibling = MwxChapterProvider({**SPEC, "parser": "mangapoisk", "name": "MangaPoisk",
-                                  "html_hosts": ["mangapoisk.me"],
-                                  "image_hosts": ["static2.mangapoisk.me"],
-                                  "cover_hosts": ["static2.mangapoisk.me"]})
+                                  "html_hosts": ["mangapoisk.dev"],
+                                  "image_hosts": ["static2.mangapoisk.dev"],
+                                  "cover_hosts": ["static2.mangapoisk.dev"]})
     sibling.limits = SourceLimits.create(html=2, image=2)
     monkeypatch.setattr(api, "async_session", factory)
     monkeypatch.setattr(api, "_image_slots", asyncio.Semaphore(8))
@@ -259,7 +288,7 @@ async def test_a_disabled_source_does_not_hide_a_working_siblings_cover(monkeypa
             title_id = title.id
         response = await api.mwx_cover(title_id)
         assert response.body == png()
-        assert asked == ["https://static2.mangapoisk.me/cover.png"]
+        assert asked == ["https://static2.mangapoisk.dev/cover.png"]
     finally:
         await engine.dispose()
 
