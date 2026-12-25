@@ -1,5 +1,6 @@
 "use client";
 
+import { ReadingStreak } from './reading-streak';
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
@@ -171,6 +172,7 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
       <div className={styles.spine} aria-hidden="true"><span>{leadTitle}</span><i /></div>
     </section> : <section className={styles.emptyLead}><h1>{t("nextStory")}</h1><p>{t("catalogUnavailable")}</p><Link href="/catalog" className={styles.primaryAction}>{t("goToCatalog")} <span aria-hidden="true">→</span></Link></section>}
 
+    <ReadingStreak />
     {readingShelf.length > 0 && <section className={readingStyles.section} aria-labelledby="reading-heading">
       <div className={styles.sectionHeading}><h2 id="reading-heading">{uiLocale === "ru" ? "Читаю" : "Reading"}</h2><Link href="/library?status=reading">{t("viewAll")} <span aria-hidden="true">→</span></Link></div>
       <div className={readingStyles.shelf}>{readingShelf.map((item) => <ReadingCard key={item.library_id} item={item} language={language} t={t} />)}</div>

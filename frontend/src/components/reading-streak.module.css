@@ -1,0 +1,39 @@
+.strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem 2rem;
+  padding: 1.35rem 0;
+  border-bottom: 1px solid var(--line);
+  font: .875rem/1.45 system-ui, sans-serif;
+  color: var(--muted-foreground);
+}
+.strip h2 {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  margin: 0;
+  color: var(--paper);
+  font: 400 1.6rem Georgia, serif;
+}
+.strip h2 svg { color: #ef8965; }
+.strip p { margin: .35rem 0 0; }
+.calendar { width: min(100%, 20rem); font-size: .78rem; }
+.calendar span { float: right; }
+.calendar ol {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: .3rem;
+  list-style: none;
+  margin: .35rem 0 0;
+  padding: 0;
+  text-align: center;
+}
+.calendar b { display: block; margin-top: .2rem; background: #202822; font-size: 1rem; }
+.calendar b[data-done="true"] { background: var(--rust); color: var(--paper); }
+.calendar li[aria-current] { color: var(--paper); font-weight: 700; }
+.calendar li[aria-current] b { outline: 1px solid #ef8965; }
+@media (max-width: 720px) {
+  .calendar { width: 100%; }
+}

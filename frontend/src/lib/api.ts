@@ -1160,3 +1160,13 @@ export async function fetchBugReportConfig(): Promise<BugReportConfig> {
 export async function submitBugReport(payload: BugReportPayload): Promise<void> {
   await api.post("/api/feedback/bug", payload);
 }
+
+export async function fetchReadingStreak() {
+  const { data } = await api.get<{
+    current: number;
+    best: number;
+    today_index: number;
+    week: boolean[];
+  }>("/api/users/me/reading-streak");
+  return data;
+}

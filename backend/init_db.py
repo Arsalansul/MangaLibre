@@ -129,6 +129,7 @@ BACKFILL_LEGACY_CONTENT_RATINGS = """
 
 async def create_tables():
     async with engine.begin() as conn:
+        # Includes reading_days on both fresh and existing installations.
         await conn.run_sync(Base.metadata.create_all)
         # create_all handles fresh databases; this explicit, repeatable DDL is
         # the rolling upgrade path for existing production volumes.

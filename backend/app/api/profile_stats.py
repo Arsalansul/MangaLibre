@@ -9,11 +9,13 @@ from app.database.session import get_db
 from app.models.models import Genre, Title, TitleGenre, User, UserLibrary, UserRating, UserReadProgress
 from app.schemas.schemas import (
     PersonalProfileStatsResponse,
+    ReadingStreakResponse,
     ProfilePrivacyResponse,
     ProfilePrivacyUpdate,
     PublicLibraryResponse,
     PublicProfileResponse,
 )
+from app.services.reading_streak import reading_streak
 from app.services.storage import StorageBackend, absolute_media_url, get_storage
 
 router = APIRouter()
@@ -22,6 +24,14 @@ LIBRARY_STATUSES = ("reading", "completed", "on_hold", "dropped", "plan_to_read"
 
 def utc_today():
     return datetime.now(timezone.utc).date()
+
+
+@router.get("/me/reading-streak", response_model=ReadingStreakResponse)
+async def get_reading_streak(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await reading_streak(db, current_user.id, utc_today())
 
 
 @router.get("/me/profile-stats", response_model=PersonalProfileStatsResponse)

@@ -1222,3 +1222,9 @@ class CanarySnapshot(Base):
     streak = Column(Integer, nullable=False, default=0, server_default="0")
     observed_at = Column(DateTime(timezone=True), server_default=func.now(),
                          onupdate=func.now(), nullable=False)
+
+class ReadingDay(Base):
+    __tablename__ = "reading_days"
+
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    day = Column(Date, primary_key=True)

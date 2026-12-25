@@ -297,3 +297,38 @@ async def test_public_library_unavailable_states_share_the_same_404(
     finally:
         await db.close()
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_reading_days_survive_reinitialization_and_isolate_users(monkeypatch):
+    from app.services.reading_streak import record_completion
+
+    engine, db = await make_db()
+    try:
+        user = User(username="reader", email="reader@example.com", hashed_password="unused")
+        title = Title(mangadex_id="streak", title="Test", content_rating="safe", moderation_status="public")
+        db.add_all([user, title])
+        await db.flush()
+        chapter = LogicalChapter(title_id=title.id, chapter_number="1")
+        db.add(chapter)
+        await db.flush()
+        today = date(2026, 10, 5)
+        for offset in (6, 5, 4, 1, 1):
+            await record_completion(db, user.id, chapter.id, today - timedelta(days=offset))
+        await record_completion(db, user.id, -1, today)
+        await db.commit()
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        monkeypatch.setattr(profile_stats, "utc_today", lambda: today)
+        assert await profile_stats.get_reading_streak(user, db) == {
+            "current": 1, "best": 3, "today_index": 0, "week": [False] * 7,
+        }
+        await record_completion(db, user.id, chapter.id, today)
+        result = await profile_stats.get_reading_streak(user, db)
+        assert result["current"] == 2 and result["week"][0]
+        assert (await profile_stats.get_reading_streak(User(id=user.id + 1), db))["best"] == 0
+        today += timedelta(days=2)
+        assert (await profile_stats.get_reading_streak(user, db))["current"] == 0
+    finally:
+        await db.close()
+        await engine.dispose()

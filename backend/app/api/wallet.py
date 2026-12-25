@@ -22,6 +22,7 @@ from app.schemas.schemas import (
     LibraPaymentResponse,
     LibraShopResponse,
 )
+from app.services.reading_streak import record_completion
 from app.services.wallet import (
     claim_reading_reward,
     daily_earned,
@@ -234,11 +235,13 @@ async def complete_chapter_for_reward(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    completed_at = datetime.now(timezone.utc)
     try:
         result = await claim_reading_reward(
-            db, user_id=current_user.id, logical_chapter_id=logical_chapter_id
+            db, user_id=current_user.id, logical_chapter_id=logical_chapter_id, now=completed_at
         )
     except LookupError:
         raise HTTPException(status_code=404, detail="Глава не найдена")
+    await record_completion(db, current_user.id, logical_chapter_id, completed_at.date())
     await db.commit()
     return ReadingRewardResponse(**result.__dict__)

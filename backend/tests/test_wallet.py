@@ -275,3 +275,29 @@ async def test_admin_bonus_is_audited_in_bonus_bucket():
     finally:
         await db.close()
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_completion_counts_without_libra_and_includes_previous_claim(monkeypatch):
+    from app.api.wallet import complete_chapter_for_reward
+    from app.services.reading_streak import reading_streak
+
+    engine, db = await _database()
+    try:
+        monkeypatch.setattr(get_settings(), "LIBRA_REWARDS_ENABLED", False)
+        user, chapters = await _reader_with_chapters(db)
+        today = datetime.now(timezone.utc).date()
+        db.add(ReadingRewardClaim(
+            user_id=user.id, logical_chapter_id=chapters[0].id,
+            reward_date=today - timedelta(days=1), amount=0,
+        ))
+        await db.commit()
+        assert (await reading_streak(db, user.id, today))["current"] == 1
+        for _ in range(2):
+            result = await complete_chapter_for_reward(chapters[0].id, user, db)
+            assert not result.awarded
+        assert (await reading_streak(db, user.id, today))["current"] == 2
+        assert await db.scalar(select(func.count()).select_from(ReadingRewardClaim)) == 1
+    finally:
+        await db.close()
+        await engine.dispose()

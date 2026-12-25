@@ -646,6 +646,13 @@ class ProfileGenreStat(BaseModel):
     percent: float
 
 
+class ReadingStreakResponse(BaseModel):
+    current: int
+    best: int
+    today_index: int
+    week: list[bool]
+
+
 class PersonalProfileStatsResponse(BaseModel):
     summary: ProfileStatsSummary
     library_statuses: dict[str, int]
