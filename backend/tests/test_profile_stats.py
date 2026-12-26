@@ -365,12 +365,14 @@ async def test_streak_leaders_privacy_ties_and_own_place(monkeypatch):
         await db.commit()
         top = await profile_stats.get_streak_leaders(None, db)
         assert len(top) == 10
-        assert top[0] == dict(username="reader0", place=1, days=3, is_me=False)
+        assert top[0] == dict(username="reader0", avatar=None, place=1, days=3, is_me=False)
         assert all(row["days"] == 2 and row["place"] == 2 for row in top[1:])
         assert {row["username"] for row in top} == {r.username for r in readers[:10]}
         mine = await profile_stats.get_streak_leaders(readers[10], db)
         assert mine[:10] == top
-        assert mine[10] == dict(username="reader10", place=11, days=1, is_me=True)
+        assert await profile_stats.get_streak_leaders(readers[10], db, offset=10) == mine[10:]
+        assert await profile_stats.get_streak_leaders(None, db, offset=11) == []
+        assert mine[10] == dict(username="reader10", avatar=None, place=11, days=1, is_me=True)
         assert await profile_stats.get_streak_leaders(readers[11], db) == top
         assert (await profile_stats.get_streak_leaders(readers[0], db))[0]["is_me"]
     finally:

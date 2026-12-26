@@ -1366,3 +1366,4 @@ class StreakLeader(BaseModel):
     place: int
     days: int
     is_me: bool
+    avatar: str | None = None

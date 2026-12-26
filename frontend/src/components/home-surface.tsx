@@ -153,6 +153,7 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
     : null;
 
   return <main className={styles.surface}>
+    <div className={styles.opening}>
     {lead ? <section className={`${styles.hero} ${continuation ? styles.continuationHero : ""}`} aria-labelledby="home-lead-title">
       <div className={styles.paper}>
         <div className={styles.leadContent}>
@@ -170,10 +171,11 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
         </div>
       </div>
       <Link href={continuationHref} className={styles.heroArt} aria-label={`${continuation?.chapter ? t("continue") : t("open")} «${leadTitle}»`}><img src={lead.cover_image!} alt="" /><span className={styles.heroShade} /></Link>
-      <div className={styles.spine} aria-hidden="true"><span>{leadTitle}</span><i /></div>
     </section> : <section className={styles.emptyLead}><h1>{t("nextStory")}</h1><p>{t("catalogUnavailable")}</p><Link href="/catalog" className={styles.primaryAction}>{t("goToCatalog")} <span aria-hidden="true">→</span></Link></section>}
 
     <ReadingStreak />
+    <StreakLeaders />
+    </div>
     {readingShelf.length > 0 && <section className={readingStyles.section} aria-labelledby="reading-heading">
       <div className={styles.sectionHeading}><h2 id="reading-heading">{uiLocale === "ru" ? "Читаю" : "Reading"}</h2><Link href="/library?status=reading">{t("viewAll")} <span aria-hidden="true">→</span></Link></div>
       <div className={readingStyles.shelf}>{readingShelf.map((item) => <ReadingCard key={item.library_id} item={item} language={language} t={t} />)}</div>
@@ -194,7 +196,7 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
       {shelf.length ? <div className={styles.shelf}>{shelf.map((title) => <CoverLink key={title.id} title={title} language={language} showTitle />)}</div> : <p className={styles.empty}>{t("popularPending")}</p>}
     </section>
 
-    <StreakLeaders />
+
 
     <section className={styles.catalogSection} aria-labelledby="new-heading">
       <div className={styles.catalogTop}><h2 id="new-heading">{t("newArrivals")}</h2><Link href="/catalog?sort=created_at">{t("entireCatalog")} <span aria-hidden="true">→</span></Link></div>

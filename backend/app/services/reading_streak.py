@@ -48,7 +48,7 @@ def summarize_days(days: set[date], today: date):
     }
 
 
-async def streak_leaders(db: AsyncSession, today: date, viewer_id: int | None):
+async def streak_leaders(db: AsyncSession, today: date, viewer_id: int | None, offset: int | None = None):
     from sqlalchemy import Integer, cast, func, or_
     from app.models.models import User
 
@@ -80,13 +80,18 @@ async def streak_leaders(db: AsyncSession, today: date, viewer_id: int | None):
         func.rank().over(order_by=active.c.length.desc()).label("place"),
         func.row_number().over(order_by=(active.c.length.desc(), active.c.user_id)).label("row_num"),
     ).cte("ranked")
+    # The home preview includes the viewer. Dialog pages use one lookahead row.
+    visible = (
+        or_(ranked.c.row_num <= 10, ranked.c.user_id == viewer_id)
+        if offset is None else ranked.c.row_num.between(offset + 1, offset + 21)
+    )
     rows = await db.execute(
-        select(User.username, ranked.c.place, ranked.c.length, ranked.c.user_id)
+        select(User.username, User.avatar, ranked.c.place, ranked.c.length, ranked.c.user_id)
         .join(User, User.id == ranked.c.user_id)
-        .where(or_(ranked.c.row_num <= 10, ranked.c.user_id == viewer_id))
+        .where(visible)
         .order_by(ranked.c.row_num)
     )
     return [
-        dict(username=row.username, place=row.place, days=row.length, is_me=row.user_id == viewer_id)
+        dict(username=row.username, avatar=row.avatar, place=row.place, days=row.length, is_me=row.user_id == viewer_id)
         for row in rows
     ]

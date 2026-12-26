@@ -1171,12 +1171,13 @@ export async function fetchReadingStreak() {
   return data;
 }
 
-export async function fetchStreakLeaders() {
+export async function fetchStreakLeaders(offset?: number) {
   const { data } = await api.get<Array<{
     username: string;
     place: number;
+    avatar: string | null;
     days: number;
     is_me: boolean;
-  }>>("/api/users/streak-leaders");
+  }>>("/api/users/streak-leaders", { params: { offset } });
   return data;
 }

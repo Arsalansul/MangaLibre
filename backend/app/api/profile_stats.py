@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import distinct, func, select
@@ -267,5 +268,9 @@ async def get_public_library(
 async def get_streak_leaders(
     current_user: User | None = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
+    offset: Annotated[int | None, Query(ge=0, le=2147483600)] = None,
 ):
-    return await streak_leaders(db, utc_today(), current_user.id if current_user else None)
+    rows = await streak_leaders(db, utc_today(), current_user.id if current_user else None, offset)
+    for row in rows:
+        row["avatar"] = absolute_media_url(row["avatar"])
+    return rows
