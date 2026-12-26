@@ -4,18 +4,19 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import get_current_user
+from app.core.auth import get_current_user, get_optional_user
 from app.database.session import get_db
 from app.models.models import Genre, Title, TitleGenre, User, UserLibrary, UserRating, UserReadProgress
 from app.schemas.schemas import (
     PersonalProfileStatsResponse,
     ReadingStreakResponse,
+    StreakLeader,
     ProfilePrivacyResponse,
     ProfilePrivacyUpdate,
     PublicLibraryResponse,
     PublicProfileResponse,
 )
-from app.services.reading_streak import reading_streak
+from app.services.reading_streak import reading_streak, streak_leaders
 from app.services.storage import StorageBackend, absolute_media_url, get_storage
 
 router = APIRouter()
@@ -260,3 +261,11 @@ async def get_public_library(
             for entry, title in rows
         ],
     }
+
+
+@router.get("/streak-leaders", response_model=list[StreakLeader])
+async def get_streak_leaders(
+    current_user: User | None = Depends(get_optional_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await streak_leaders(db, utc_today(), current_user.id if current_user else None)

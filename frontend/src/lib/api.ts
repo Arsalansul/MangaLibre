@@ -1170,3 +1170,13 @@ export async function fetchReadingStreak() {
   }>("/api/users/me/reading-streak");
   return data;
 }
+
+export async function fetchStreakLeaders() {
+  const { data } = await api.get<Array<{
+    username: string;
+    place: number;
+    days: number;
+    is_me: boolean;
+  }>>("/api/users/streak-leaders");
+  return data;
+}

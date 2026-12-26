@@ -752,6 +752,7 @@ export function ReaderPages({ title, titleId, chapters, chapterSources, currentC
     claimReadingReward(logicalId)
       .then((result) => {
         void queryClient.invalidateQueries(['reading-streak']);
+        void queryClient.invalidateQueries(['streak-leaders']);
         if (!result.awarded) return;
         setRewardNotice({ amount: result.amount, balance: result.balance });
         void queryClient.invalidateQueries(["libra-wallet"]);

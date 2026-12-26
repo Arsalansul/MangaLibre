@@ -1,6 +1,7 @@
 "use client";
 
 import { ReadingStreak } from './reading-streak';
+import { StreakLeaders } from './streak-leaders';
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
@@ -192,6 +193,8 @@ export function HomeSurface({ popular, newest }: { popular: Title[]; newest: Tit
       <div className={styles.sectionHeading}><h2 id="popular-heading">{t("popular")}</h2><Link href="/catalog?sort=rating">{t("viewAll")} <span aria-hidden="true">→</span></Link></div>
       {shelf.length ? <div className={styles.shelf}>{shelf.map((title) => <CoverLink key={title.id} title={title} language={language} showTitle />)}</div> : <p className={styles.empty}>{t("popularPending")}</p>}
     </section>
+
+    <StreakLeaders />
 
     <section className={styles.catalogSection} aria-labelledby="new-heading">
       <div className={styles.catalogTop}><h2 id="new-heading">{t("newArrivals")}</h2><Link href="/catalog?sort=created_at">{t("entireCatalog")} <span aria-hidden="true">→</span></Link></div>

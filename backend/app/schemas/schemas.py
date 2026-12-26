@@ -1359,3 +1359,10 @@ class BugReportRequest(BaseModel):
 # UserResponse names TeamMembershipResponse before it exists, so the reference is
 # resolved once the whole module is defined.
 UserResponse.model_rebuild()
+
+
+class StreakLeader(BaseModel):
+    username: str
+    place: int
+    days: int
+    is_me: bool

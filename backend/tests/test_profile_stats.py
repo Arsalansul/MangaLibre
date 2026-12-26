@@ -332,3 +332,47 @@ async def test_reading_days_survive_reinitialization_and_isolate_users(monkeypat
     finally:
         await db.close()
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_streak_leaders_privacy_ties_and_own_place(monkeypatch):
+    from app.models.models import ReadingDay, ReadingRewardClaim
+
+    engine, db = await make_db()
+    try:
+        today = date(2026, 1, 2)
+        monkeypatch.setattr(profile_stats, "utc_today", lambda: today)
+        assert await profile_stats.get_streak_leaders(None, db) == []
+        readers = [
+            User(username=f"reader{i}", email=f"{i}@example.org", hashed_password="unused",
+                 profile_is_public=i != 11, profile_show_activity=i != 12, is_active=i != 13)
+            for i in range(15)
+        ]
+        db.add_all(readers)
+        title = Title(title="Test", mangadex_id="test")
+        db.add(title)
+        await db.flush()
+        chapter = LogicalChapter(title_id=title.id, chapter_number="1")
+        db.add(chapter)
+        await db.flush()
+        for i, reader in enumerate(readers):
+            offsets = [2, 3, 4] if i == 14 else [1] if i == 10 else [0, 1, 4]
+            for offset in offsets:
+                db.add(ReadingDay(user_id=reader.id, day=today - timedelta(days=offset)))
+        for i, offset in enumerate([2, 0]):
+            db.add(ReadingRewardClaim(user_id=readers[i].id, logical_chapter_id=chapter.id,
+                                      reward_date=today - timedelta(days=offset), amount=0))
+        await db.commit()
+        top = await profile_stats.get_streak_leaders(None, db)
+        assert len(top) == 10
+        assert top[0] == dict(username="reader0", place=1, days=3, is_me=False)
+        assert all(row["days"] == 2 and row["place"] == 2 for row in top[1:])
+        assert {row["username"] for row in top} == {r.username for r in readers[:10]}
+        mine = await profile_stats.get_streak_leaders(readers[10], db)
+        assert mine[:10] == top
+        assert mine[10] == dict(username="reader10", place=11, days=1, is_me=True)
+        assert await profile_stats.get_streak_leaders(readers[11], db) == top
+        assert (await profile_stats.get_streak_leaders(readers[0], db))[0]["is_me"]
+    finally:
+        await db.close()
+        await engine.dispose()

@@ -46,3 +46,47 @@ def summarize_days(days: set[date], today: date):
         "today_index": today.weekday(),
         "week": [i <= today.weekday() and monday + i * step in days for i in range(7)],
     }
+
+
+async def streak_leaders(db: AsyncSession, today: date, viewer_id: int | None):
+    from sqlalchemy import Integer, cast, func, or_
+    from app.models.models import User
+
+    # UNION deduplicates both multiple rewards and days present in both sources.
+    days = select(ReadingDay.user_id, ReadingDay.day).where(ReadingDay.day <= today).union(
+        select(ReadingRewardClaim.user_id, ReadingRewardClaim.reward_date)
+        .where(ReadingRewardClaim.reward_date <= today)
+    ).cte("days")
+    # Consecutive dates have the same day number minus their position.
+    day_number = (
+        func.julianday(days.c.day) if db.get_bind().dialect.name == "sqlite"
+        else days.c.day - date(1970, 1, 1)
+    )
+    position = func.row_number().over(partition_by=days.c.user_id, order_by=days.c.day)
+    runs = (
+        select(days.c.user_id, days.c.day, (day_number - cast(position, Integer)).label("run"))
+        .join(User, User.id == days.c.user_id)
+        .where(User.is_active, User.profile_is_public, User.profile_show_activity)
+        .cte("runs")
+    )
+    active = (
+        select(runs.c.user_id, func.count().label("length"))
+        .group_by(runs.c.user_id, runs.c.run)
+        .having(func.max(runs.c.day) >= today - timedelta(days=1))
+        .cte("active")
+    )
+    ranked = select(
+        active,
+        func.rank().over(order_by=active.c.length.desc()).label("place"),
+        func.row_number().over(order_by=(active.c.length.desc(), active.c.user_id)).label("row_num"),
+    ).cte("ranked")
+    rows = await db.execute(
+        select(User.username, ranked.c.place, ranked.c.length, ranked.c.user_id)
+        .join(User, User.id == ranked.c.user_id)
+        .where(or_(ranked.c.row_num <= 10, ranked.c.user_id == viewer_id))
+        .order_by(ranked.c.row_num)
+    )
+    return [
+        dict(username=row.username, place=row.place, days=row.length, is_me=row.user_id == viewer_id)
+        for row in rows
+    ]
