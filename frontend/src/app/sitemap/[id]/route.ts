@@ -2,6 +2,9 @@ import type { MetadataRoute } from "next";
 import { SITE_URL } from "@/lib/legal";
 
 const SITEMAP_PAGE_SIZE = 45_000;
+// Production checkout of cd672bd, which introduced per-title metadata.
+const TITLE_METADATA_DATE = "2026-12-08";
+const titleMetadataTimestamp = Date.parse("2026-12-08T16:22:54Z");
 // Keep the sitemap focused on pages meant to acquire search traffic. Utility,
 // account, legal and user-generated pages remain reachable through navigation
 // but do not compete with catalogue pages for crawl attention.
@@ -25,16 +28,19 @@ export async function GET(_request: Request, { params }: { params: { id: string 
     );
     if (!response.ok) throw new Error(`Sitemap API returned ${response.status}`);
     const titles = await response.json() as SitemapTitle[];
-    entries.push(...titles.map((title) => ({
-      url: `${SITE_URL}/title/${title.id}`,
-      ...(title.updated_at ? { lastModified: new Date(title.updated_at) } : {}),
-    })));
+    for (const title of titles) {
+      const updated = title.updated_at ? Date.parse(title.updated_at) : NaN;
+      entries.push({
+        url: `${SITE_URL}/title/${title.id}`,
+        lastModified: updated > titleMetadataTimestamp ? new Date(updated).toISOString() : TITLE_METADATA_DATE,
+      });
+    }
   } catch {
     // Static discovery remains available while the catalogue API recovers.
   }
 
   const body = entries.map(({ url, lastModified }) => {
-    const modified = lastModified ? `\n    <lastmod>${new Date(lastModified).toISOString()}</lastmod>` : "";
+    const modified = lastModified ? `\n    <lastmod>${lastModified}</lastmod>` : "";
     return `  <url>\n    <loc>${escapeXml(url)}</loc>${modified}\n  </url>`;
   }).join("\n");
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>`;
