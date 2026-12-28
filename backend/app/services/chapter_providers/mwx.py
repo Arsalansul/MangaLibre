@@ -29,6 +29,7 @@ from app.services.mwx_transport import (
     source_headers,
 )
 from app.services.source_failures import (
+    SourceTitleRedirectedToSearch,
     SourceDeadlineExceeded, SourceLoginRefused, UnexpectedSourcePageError,
 )
 from app.vendor.mwx.engine import Engine, ParserError, load_source
@@ -731,6 +732,14 @@ class MwxEngine(Engine):
                     and "/chapters/" in url and re.search(r"[?&]page=(?:[2-9]|[1-9][0-9]+)(?:&|$)", url)):
                 return "", url
             raise
+        if (
+            self.parser == "mangatown"
+            and re.fullmatch(r"/manga/[^/]+/?", urlsplit(url).path)
+            and urlsplit(final).path.rstrip("/") == "/search"
+        ):
+            # A missing title can redirect to search and end in HTTP 200.
+            # Keep it out of sync so that it cannot hide the saved releases.
+            raise SourceTitleRedirectedToSearch("MangaTown title redirected to search")
         return data.decode(self.source.data.get("encoding") or "utf-8", errors="replace"), final
 
     def _keep_page(self, text, final) -> None:

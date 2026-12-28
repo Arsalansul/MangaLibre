@@ -19,7 +19,9 @@ from app.services.chapter_providers.mwx import (
     MANIFEST, MwxChapterProvider, MwxEngine, UnexpectedSourcePageError, chapter_number,
     canonical_mwx_url, mwx_published_at,
 )
-from app.services.source_failures import SourceFailure, SourceLoginRefused, classify
+from app.services.source_failures import (
+    SourceFailure, SourceLoginRefused, SourceTitleRedirectedToSearch, blames_the_source, classify,
+)
 from app.services.mwx_transport import (
     HostAllowList, fetch_public, fetch_public_async, normalize_public_url, source_headers,
 )
@@ -741,6 +743,32 @@ def test_unicomics_uses_available_series_cards_when_first_issue_is_gone(monkeypa
             "title": "Нелюдь №2 | Inhuman #2",
             "uniq": "inhuman-02",
         }]
+    finally:
+        engine.close()
+
+
+def test_mangatown_title_redirect_to_search_is_a_mapping_failure(monkeypatch):
+    host = "www.mangatown.com"
+    title_url = f"https://{host}/manga/stale/"
+    search_url = f"https://{host}/search?stype=1&name=stale"
+
+    def respond(request):
+        if request.url.path == "/manga/stale/":
+            return httpx.Response(302, headers={"Location": search_url})
+        assert str(request.url) == search_url
+        return httpx.Response(200, text="<html><title>Search Results</title></html>")
+
+    monkeypatch.setattr("app.services.mwx_transport.check_public_dns", lambda url: None)
+    engine = MwxEngine("mangatown", hosts=frozenset({host}))
+    engine.client.close()
+    engine.client = httpx.Client(transport=httpx.MockTransport(respond))
+    try:
+        with pytest.raises(SourceTitleRedirectedToSearch) as failed:
+            engine.manga(title_url)
+        verdict = classify(failed.value)
+        assert verdict is SourceFailure.MISSING
+        assert not blames_the_source(verdict)
+        assert "Search Results" in engine.fetch(search_url)[0]
     finally:
         engine.close()
 

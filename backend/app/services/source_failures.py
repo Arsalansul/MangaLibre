@@ -77,6 +77,10 @@ class SourceDeadlineExceeded(Exception):
     """
 
 
+class SourceTitleRedirectedToSearch(ParserError):
+    """The source returned a search page in place of one mapped title."""
+
+
 class UnexpectedSourcePageError(RuntimeError):
     """A successful HTTP response that is a temporary service page.
 
@@ -142,6 +146,8 @@ def classify(exc: BaseException) -> SourceFailure | None:
         return SourceFailure.UNAVAILABLE
     if isinstance(exc, LookupError):
         return SourceFailure.GONE
+    if isinstance(exc, SourceTitleRedirectedToSearch):
+        return SourceFailure.MISSING
     if isinstance(exc, ParserError):
         cause = exc.__cause__
         verdict = classify(cause) if cause is not None else None
