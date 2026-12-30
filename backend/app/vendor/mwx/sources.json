@@ -121,7 +121,8 @@
       "sso.mangatown.com"
     ],
     "image_hosts": [
-      "zjcdn.mangahere.org"
+      "zjcdn.mangahere.org",
+      "zjcdn.mangatown.com"
     ],
     "cover_hosts": [
       "fmcdn.mangahere.com"
